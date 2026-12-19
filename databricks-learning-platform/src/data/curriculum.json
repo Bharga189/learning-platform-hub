@@ -1,0 +1,3009 @@
+{
+  "meta": {
+    "topic": "Databricks",
+    "slug": "databricks",
+    "documentedVersion": "December 2026 snapshot: Databricks Data Intelligence Platform (serverless and classic compute, Delta Lake, Unity Catalog, Lakeflow Declarative Pipelines, Databricks Asset Bundles)",
+    "generatedAt": "2026-12-19",
+    "authorNote": "Covers the Databricks lakehouse from first workspace to production operations. Examples use standard notebooks, PySpark, Databricks SQL, Unity Catalog, and Databricks Asset Bundles. Cloud consoles and vendor-specific identity setup are named where they matter but not taught click by click."
+  },
+  "tiers": [
+    {
+      "id": "basic",
+      "title": "Basic — Foundations",
+      "level": 1,
+      "summary": "After this tier you can open a workspace, run a notebook, shape data with Spark, and store it in Delta tables.",
+      "assumes": "Basic familiarity with SQL or Python. No prior Spark or cloud data platform experience.",
+      "modules": [
+        {
+          "id": "b1-what-is-databricks",
+          "title": "What Databricks Is and How It Fits Together",
+          "plainSummary": "Databricks is a cloud service that stores big data in cheap storage and runs Spark, SQL, and notebooks on it with one shared security model.",
+          "analogy": "Think of a city library: books sit in a warehouse, and reading rooms are opened only when people arrive. The analogy stops at the costs: in Databricks you pay for each reading room by the minute, and the shelves are cloud storage you already own.",
+          "estimatedMinutes": 14,
+          "tags": [
+            "core",
+            "concepts",
+            "lakehouse"
+          ],
+          "explanation": [
+            {
+              "type": "p",
+              "text": "Databricks is a cloud data platform built on Apache Spark. Spark is an engine that splits large data work across many machines. Databricks adds notebooks, managed compute, a table format, and permissions around Spark."
+            },
+            {
+              "type": "p",
+              "text": "Databricks calls its design a lakehouse. A lakehouse stores files in cheap cloud storage, such as Amazon S3 or Azure Data Lake Storage. A table layer on top adds transactions, schema checks, and fast queries."
+            },
+            {
+              "type": "h",
+              "text": "Control plane and compute plane"
+            },
+            {
+              "type": "p",
+              "text": "The control plane is the part Databricks runs for you. It holds the web UI, the notebook editor, the job scheduler, and the metadata about tables and users."
+            },
+            {
+              "type": "p",
+              "text": "The compute plane is where your code runs. Classic compute runs on virtual machines in your own cloud account. Serverless compute runs in a Databricks-managed account. Your data stays in your cloud storage in both cases."
+            },
+            {
+              "type": "h",
+              "text": "The parts you will use"
+            },
+            {
+              "type": "list",
+              "items": [
+                "Workspace: the web home for notebooks, folders, jobs, and settings.",
+                "Compute: clusters (machines that run Spark) and SQL warehouses (machines that run SQL).",
+                "Notebooks: cells of Python, SQL, or Scala mixed with notes.",
+                "Delta Lake tables: tables stored as files plus a transaction log.",
+                "Unity Catalog: the catalog and permission layer for data and AI assets.",
+                "Jobs: scheduled runs of notebooks, pipelines, and other tasks."
+              ]
+            },
+            {
+              "type": "callout",
+              "variant": "info",
+              "text": "You do not install Spark or a database server. You sign in to a workspace URL. The free Community Edition limits compute; paid workspaces add Unity Catalog, job scheduling, and serverless compute."
+            },
+            {
+              "type": "p",
+              "text": "You need the Databricks CLI to script workspace actions. Check it with `databricks --version`. Then connect it with `databricks auth login --host https://my-workspace.cloud.databricks.com`. Run `databricks current-user me` to confirm which account the CLI uses."
+            },
+            {
+              "type": "p",
+              "text": "A workspace also exposes a REST API for the same actions. The CLI wraps that API, so anything the CLI does is also available to scripts and CI tools."
+            }
+          ],
+          "diagram": {
+            "engine": "animated-svg",
+            "title": "A query from notebook to storage",
+            "caption": "The browser talks to the control plane. Your query runs on a cluster, and the data stays in your cloud storage.",
+            "steps": [
+              {
+                "label": "Open notebook",
+                "detail": "The browser loads the notebook from the Databricks control plane over HTTPS."
+              },
+              {
+                "label": "Send command",
+                "detail": "Running a cell sends the code to the cluster driver, the coordinator machine of the cluster."
+              },
+              {
+                "label": "Plan and split",
+                "detail": "The driver builds a query plan and splits the work into tasks for the worker machines."
+              },
+              {
+                "label": "Read storage",
+                "detail": "Workers read Parquet files from cloud storage, often in parallel across many files."
+              },
+              {
+                "label": "Return result",
+                "detail": "Workers send partial results to the driver. The driver combines them and shows the table in your notebook."
+              }
+            ],
+            "staticFrame": "Five stages: browser, control plane, cluster driver, workers, and cloud storage."
+          },
+          "examples": [
+            {
+              "title": "Run Spark from a Python notebook cell",
+              "lang": "python",
+              "code": "numbers = spark.range(0, 1000000)\nprint(numbers.count())\nprint(numbers.filter(numbers.id % 2 == 0).count())",
+              "explain": "`spark` is already defined in a Databricks notebook. `range` makes a DataFrame of ids on the cluster, and `count` is an action that forces the work to run.",
+              "output": "1000000\n500000"
+            },
+            {
+              "title": "Check the CLI connection",
+              "lang": "bash",
+              "linux": "databricks current-user me",
+              "windows": "databricks current-user me",
+              "explain": "This CLI call asks the workspace who owns the current connection. It prints your user name and email as JSON.",
+              "output": "{\n  \"userName\": \"learner@company.com\",\n  \"displayName\": \"Data Learner\",\n  \"active\": true\n}"
+            }
+          ],
+          "terminal": {
+            "welcome": "This is a safe simulator of the Databricks CLI. Try `databricks --version` first.",
+            "cwd": {
+              "linux": "~/databricks-lab",
+              "windows": "C:\\Users\\learner\\databricks-lab"
+            },
+            "commands": [
+              {
+                "name": "databricks --version",
+                "description": "Print the installed Databricks CLI version.",
+                "linux": "databricks --version",
+                "windows": "databricks --version",
+                "output": "Databricks CLI v0.230.0"
+              },
+              {
+                "name": "databricks auth login",
+                "description": "Connect the CLI to a workspace with browser sign-in.",
+                "linux": "databricks auth login --host https://my-workspace.cloud.databricks.com",
+                "windows": "databricks auth login --host https://my-workspace.cloud.databricks.com",
+                "output": "Opening browser for login...\nProfile \"DEFAULT\" was successfully saved. Token stored in local cache."
+              },
+              {
+                "name": "databricks current-user me",
+                "description": "Show the user that the CLI is connected as.",
+                "linux": "databricks current-user me",
+                "windows": "databricks current-user me",
+                "output": "{\n  \"userName\": \"learner@company.com\",\n  \"displayName\": \"Data Learner\",\n  \"active\": true\n}"
+              }
+            ]
+          },
+          "useCases": {
+            "good": [
+              "Joining large order and customer files that do not fit on one laptop",
+              "Running scheduled data pipelines with monitoring and retries",
+              "Sharing governed tables between SQL analysts and Python engineers",
+              "Training and serving models next to the same data"
+            ],
+            "avoid": [
+              {
+                "when": "One analyst needs to inspect a 5 MB CSV once",
+                "instead": "a local pandas notebook or spreadsheet",
+                "why": "Starting a cluster adds minutes of wait time for a task a laptop finishes at once."
+              },
+              {
+                "when": "A web app needs single-row writes on every click",
+                "instead": "a transactional database such as PostgreSQL",
+                "why": "Spark and Delta are built for large batch and streaming jobs, not per-click updates."
+              },
+              {
+                "when": "The company runs everything inside AWS and only needs a small warehouse",
+                "instead": "Amazon Athena or Redshift",
+                "why": "Databricks adds a new platform to govern and pay for when one cloud service already fits."
+              }
+            ]
+          },
+          "alternatives": {
+            "baseline": "Databricks lakehouse",
+            "rows": [
+              {
+                "approach": "Snowflake",
+                "pros": [
+                  "Strong SQL warehouse",
+                  "Simple data sharing"
+                ],
+                "cons": [
+                  "Separate engine for Python and ML workloads",
+                  "Storage and compute model differs from Spark"
+                ],
+                "performance": "Very fast for SQL on medium to large data",
+                "ecosystem": "Large SQL and BI partner network",
+                "bestFor": "SQL-first analytics teams"
+              },
+              {
+                "approach": "Self-managed Spark on Kubernetes",
+                "pros": [
+                  "Full control of the environment",
+                  "No platform licence fee"
+                ],
+                "cons": [
+                  "You patch Spark and Kubernetes",
+                  "You build logging, auth, and upgrade tooling"
+                ],
+                "performance": "Depends heavily on tuning and operations skill",
+                "ecosystem": "Open source, broad but unmanaged",
+                "bestFor": "Teams with a strong platform group and strict control needs"
+              },
+              {
+                "approach": "Microsoft Fabric",
+                "pros": [
+                  "Tight Office and Power BI integration",
+                  "One billing model on Azure"
+                ],
+                "cons": [
+                  "Best fit on Azure only",
+                  "Spark and SQL experiences are still maturing"
+                ],
+                "performance": "Good for Power BI and Azure data flows",
+                "ecosystem": "Strong Microsoft ecosystem",
+                "bestFor": "Azure-only organisations using Power BI daily"
+              }
+            ]
+          },
+          "references": [
+            {
+              "title": "Databricks documentation: Platform introduction",
+              "url": "https://docs.databricks.com/aws/en/introduction/",
+              "kind": "official"
+            },
+            {
+              "title": "Databricks documentation: Getting started",
+              "url": "https://docs.databricks.com/aws/en/getting-started/",
+              "kind": "official"
+            },
+            {
+              "title": "Apache Spark documentation",
+              "url": "https://spark.apache.org/docs/latest/",
+              "kind": "official"
+            },
+            {
+              "title": "Lakehouse: A New Generation of Open Platforms (CIDR 2021 paper)",
+              "url": "https://www.cidrdb.org/cidr2021/papers/cidr2021_paper17.pdf",
+              "kind": "article"
+            },
+            {
+              "title": "Databricks documentation: Compute overview",
+              "url": "https://docs.databricks.com/aws/en/compute/",
+              "kind": "official"
+            }
+          ]
+        },
+        {
+          "id": "b2-workspace-notebooks-clusters",
+          "title": "Workspace, Notebooks, and Compute",
+          "plainSummary": "A workspace is your web folder of notebooks, and a cluster is the set of machines that runs the code you write there.",
+          "analogy": "A notebook is a kitchen recipe, and a cluster is the kitchen you rent by the hour. The analogy stops at sharing: in Databricks many cooks can use one kitchen, and a job can open a private kitchen just for one dish.",
+          "estimatedMinutes": 16,
+          "tags": [
+            "workspace",
+            "notebooks",
+            "clusters"
+          ],
+          "explanation": [
+            {
+              "type": "p",
+              "text": "A Databricks workspace is a folder tree in the browser. It holds notebooks, files, Git folders, jobs, clusters, and SQL warehouses. Each workspace belongs to one cloud region."
+            },
+            {
+              "type": "p",
+              "text": "A notebook is a list of cells. A cell can hold Python, SQL, Scala, R, or Markdown notes. Run a cell with Shift+Enter. The result appears under that cell."
+            },
+            {
+              "type": "h",
+              "text": "Magic commands"
+            },
+            {
+              "type": "list",
+              "items": [
+                "`%md` writes formatted text notes.",
+                "`%sql` runs a SQL statement in the same notebook.",
+                "`%python` switches a cell back to Python.",
+                "`%run ./helpers` runs another notebook first, so its variables and functions load into this one.",
+                "`%pip install pandas-gbq` installs a Python package on the current cluster.",
+                "`%sh` runs a shell command on the driver machine only."
+              ]
+            },
+            {
+              "type": "p",
+              "text": "The `dbutils` helper object is available in notebooks. Use `dbutils.widgets.text(\"run_date\", \"2026-12-19\")` to read a job parameter. Read it with `dbutils.widgets.get(\"run_date\")`. Store secrets with `dbutils.secrets.get(scope=\"prod\", key=\"db-password\")` instead of writing them in code."
+            },
+            {
+              "type": "h",
+              "text": "Cluster types"
+            },
+            {
+              "type": "p",
+              "text": "An all-purpose cluster is for interactive work. You start it, attach notebooks, and it stops after an idle timeout. A job cluster is created for one job run and deleted at the end. It is cheaper and isolated."
+            },
+            {
+              "type": "p",
+              "text": "A SQL warehouse runs SQL only. It serves dashboards, alerts, and the SQL editor. Serverless compute starts fast and bills per second of use. Classic compute lets you pick worker sizes and network settings."
+            },
+            {
+              "type": "p",
+              "text": "Pick a runtime such as a Databricks Runtime LTS release. An LTS release gets fixes for a long support window. Turn on autoscaling for variable workloads, and set a short auto-termination time for learning clusters."
+            },
+            {
+              "type": "p",
+              "text": "Install the CLI on your own machine. On Linux use the install script, and on Windows use `winget install Databricks.DatabricksCLI`. Then run `databricks workspace list /Users/me` to list your notebooks from a terminal."
+            }
+          ],
+          "diagram": {
+            "engine": "animated-svg",
+            "title": "Attaching a notebook to a cluster",
+            "caption": "A notebook stores text and code only. Nothing runs until a cluster is attached and a cell is executed.",
+            "steps": [
+              {
+                "label": "Open notebook",
+                "detail": "The workspace loads the notebook file. No compute is running yet."
+              },
+              {
+                "label": "Attach cluster",
+                "detail": "The browser asks the cluster for a Spark session. A new session appears only after the cluster is running."
+              },
+              {
+                "label": "Start cluster",
+                "detail": "The cloud starts a driver and worker machines. This takes a few seconds on serverless and one to five minutes on classic compute."
+              },
+              {
+                "label": "Run cell",
+                "detail": "The cell code travels to the driver and runs there. Results return to the browser."
+              },
+              {
+                "label": "Stop cluster",
+                "detail": "After the idle timeout the cluster shuts down. Notebook state is kept only if the cluster stays in memory."
+              }
+            ],
+            "staticFrame": "Five states: notebook open, attach requested, cluster starting, cell running, cluster stopped."
+          },
+          "examples": [
+            {
+              "title": "Read a widget parameter in Python",
+              "lang": "python",
+              "code": "dbutils.widgets.text(\"run_date\", \"2026-12-19\", \"Run date\")\nrun_date = dbutils.widgets.get(\"run_date\")\nprint(f\"Loading orders for {run_date}\")",
+              "explain": "The widget shows an input box at the top of the notebook. A job can pass the same value as a parameter when it runs the notebook.",
+              "output": "Loading orders for 2026-12-19"
+            },
+            {
+              "title": "Install the CLI on your own machine",
+              "lang": "bash",
+              "linux": "curl -fsSL https://raw.githubusercontent.com/databricks/setup-cli/main/install.sh | sh",
+              "windows": "winget install Databricks.DatabricksCLI",
+              "explain": "The official installer adds the `databricks` command to your PATH. Open a new terminal after install, then run `databricks --version`.",
+              "output": "Databricks CLI v0.230.0"
+            }
+          ],
+          "terminal": {
+            "welcome": "Practice the CLI from this module. All commands are simulated locally.",
+            "cwd": {
+              "linux": "~/databricks-lab",
+              "windows": "C:\\Users\\learner\\databricks-lab"
+            },
+            "commands": [
+              {
+                "name": "databricks workspace list",
+                "description": "List files and notebooks in a workspace folder.",
+                "linux": "databricks workspace list /Users/learner@company.com",
+                "windows": "databricks workspace list /Users/learner@company.com",
+                "output": "DIRECTORY  /Users/learner@company.com/orders-lab\nNOTEBOOK   /Users/learner@company.com/explore-orders\n"
+              },
+              {
+                "name": "databricks clusters list",
+                "description": "Show all-purpose clusters in the workspace.",
+                "linux": "databricks clusters list",
+                "windows": "databricks clusters list",
+                "output": "ID            NAME              STATE     NODES\n0101-a1b2c3   learner-lab       RUNNING   1"
+              },
+              {
+                "name": "databricks fs ls",
+                "description": "List files in a volume or DBFS path.",
+                "linux": "databricks fs ls dbfs:/Volumes/main/raw/landing",
+                "windows": "databricks fs ls dbfs:/Volumes/main/raw/landing",
+                "output": "orders_2026-12-18.json\norders_2026-12-19.json"
+              }
+            ]
+          },
+          "useCases": {
+            "good": [
+              "Exploring data and sharing readable notebooks with your team",
+              "Running a Python or SQL task on a schedule with a job cluster",
+              "Testing a transformation before adding it to a pipeline"
+            ],
+            "avoid": [
+              {
+                "when": "A production ETL runs every night from a notebook by hand",
+                "instead": "a Databricks job with a job cluster",
+                "why": "Manual runs have no retry, no alert, and no run history to debug."
+              },
+              {
+                "when": "The team only runs SQL dashboards",
+                "instead": "a SQL warehouse",
+                "why": "A general cluster costs more and starts slower than a warehouse built for SQL."
+              },
+              {
+                "when": "Data fits in one machine and the task takes seconds",
+                "instead": "local Python or a small database",
+                "why": "Cluster startup time is longer than the whole task."
+              }
+            ]
+          },
+          "alternatives": {
+            "baseline": "All-purpose cluster",
+            "rows": [
+              {
+                "approach": "Job cluster",
+                "pros": [
+                  "Starts fresh for each run",
+                  "Cheaper per job hour"
+                ],
+                "cons": [
+                  "Cannot be shared with interactive work",
+                  "Has startup delay on each run"
+                ],
+                "performance": "Same engine, isolated per run",
+                "ecosystem": "Used by Databricks Jobs and bundles",
+                "bestFor": "Scheduled production tasks"
+              },
+              {
+                "approach": "Serverless compute",
+                "pros": [
+                  "Fast start",
+                  "No cluster sizing to manage"
+                ],
+                "cons": [
+                  "Less control over virtual machines",
+                  "Some library installs behave differently"
+                ],
+                "performance": "Good for most SQL and Python tasks",
+                "ecosystem": "Managed by Databricks, recent runtime versions",
+                "bestFor": "Teams that want less ops work"
+              },
+              {
+                "approach": "SQL warehouse",
+                "pros": [
+                  "Optimised for SQL and dashboards",
+                  "Scales for many concurrent queries"
+                ],
+                "cons": [
+                  "Runs SQL only",
+                  "Not for PySpark notebooks"
+                ],
+                "performance": "Fast for SQL, photon engine by default",
+                "ecosystem": "Connects to BI tools over JDBC and ODBC",
+                "bestFor": "Analysts and dashboards"
+              }
+            ]
+          },
+          "references": [
+            {
+              "title": "Databricks documentation: Notebooks",
+              "url": "https://docs.databricks.com/aws/en/notebooks/",
+              "kind": "official"
+            },
+            {
+              "title": "Databricks documentation: Compute",
+              "url": "https://docs.databricks.com/aws/en/compute/",
+              "kind": "official"
+            },
+            {
+              "title": "Databricks documentation: Databricks CLI",
+              "url": "https://docs.databricks.com/aws/en/dev-tools/cli/",
+              "kind": "official"
+            },
+            {
+              "title": "Databricks documentation: Widgets",
+              "url": "https://docs.databricks.com/aws/en/notebooks/widgets",
+              "kind": "official"
+            },
+            {
+              "title": "Databricks CLI source code (GitHub)",
+              "url": "https://github.com/databricks/cli",
+              "kind": "source"
+            }
+          ]
+        },
+        {
+          "id": "b3-spark-dataframes-and-sql",
+          "title": "Spark DataFrames, SQL, and Transformations",
+          "plainSummary": "A DataFrame is a table that Spark holds as a plan of steps; you build the plan with methods, then run it with an action like show or count.",
+          "analogy": "A DataFrame works like a shopping list. Writing the list changes nothing until you actually go to the store and buy the items. The analogy stops at the plan: Spark rewrites your list to find a cheaper route before it starts.",
+          "estimatedMinutes": 18,
+          "tags": [
+            "spark",
+            "dataframes",
+            "sql"
+          ],
+          "explanation": [
+            {
+              "type": "p",
+              "text": "A DataFrame is a table with named columns and a schema. It has rows spread across the cluster, not in one machine's memory. You can create one from files, tables, or `spark.range()`."
+            },
+            {
+              "type": "p",
+              "text": "DataFrame methods come in two groups. Transformations build a new plan, such as `filter`, `select`, `withColumn`, and `groupBy`. Actions run the plan, such as `count`, `show`, `collect`, and `write`."
+            },
+            {
+              "type": "p",
+              "text": "Transformations are lazy. Spark records them and waits for an action. Then the optimizer combines them into one plan. This lets Spark skip unused columns and push filters down to the file scan."
+            },
+            {
+              "type": "h",
+              "text": "Read with an explicit schema"
+            },
+            {
+              "type": "code",
+              "lang": "python",
+              "caption": "Read a JSON file with a typed schema",
+              "code": "from pyspark.sql import types as T\n\nschema = T.StructType([\n    T.StructField(\"order_id\", T.StringType(), False),\n    T.StructField(\"customer_id\", T.StringType(), True),\n    T.StructField(\"amount\", T.DecimalType(10, 2), True),\n    T.StructField(\"order_date\", T.DateType(), True),\n])\n\norders = (\n    spark.read.schema(schema)\n    .option(\"dateFormat\", \"yyyy-MM-dd\")\n    .json(\"/Volumes/main/raw/landing/orders\")\n)"
+            },
+            {
+              "type": "callout",
+              "variant": "warning",
+              "text": "Avoid schema inference on every run. Inference reads all files, costs time, and can guess a wrong type. A declared schema is faster and catches bad files early."
+            },
+            {
+              "type": "h",
+              "text": "Narrow and wide steps"
+            },
+            {
+              "type": "p",
+              "text": "A narrow step works on one input partition at a time, such as `filter` or `select`. A wide step needs data from many partitions, such as `groupBy` or `join`. Wide steps cause a shuffle, which is the most expensive part of most Spark jobs."
+            },
+            {
+              "type": "h",
+              "text": "SQL in the same notebook"
+            },
+            {
+              "type": "p",
+              "text": "Create a temporary view with `orders.createOrReplaceTempView(\"orders\")`. Then query it in a `%sql` cell. Temporary views last only for the notebook session. Tables registered in Unity Catalog last for everyone who has access."
+            },
+            {
+              "type": "p",
+              "text": "Copy local sample files with `databricks fs cp ./orders.json dbfs:/Volumes/main/raw/landing/orders.json`. List them with `databricks fs ls dbfs:/Volumes/main/raw/landing`. SQL users can also list tables with `databricks tables list main sales`."
+            }
+          ],
+          "diagram": {
+            "engine": "animated-svg",
+            "title": "Lazy plan to running tasks",
+            "caption": "Methods only build a plan. One action triggers the optimizer and the real work.",
+            "steps": [
+              {
+                "label": "Build plan",
+                "detail": "filter and groupBy append logical steps to the DataFrame. No data moves yet."
+              },
+              {
+                "label": "Call action",
+                "detail": "count asks for a result. Spark submits the plan for execution."
+              },
+              {
+                "label": "Optimize",
+                "detail": "The Catalyst optimizer pushes the filter to the scan and keeps only the needed columns."
+              },
+              {
+                "label": "Shuffle",
+                "detail": "groupBy moves rows by key across the network so all keys land on one partition."
+              },
+              {
+                "label": "Return",
+                "detail": "Each task returns a partial count. The driver adds the counts and returns one number."
+              }
+            ],
+            "staticFrame": "Five stages: lazy plan, action, optimizer, shuffle, and final result."
+          },
+          "examples": [
+            {
+              "title": "Filter, aggregate, and sort orders",
+              "lang": "python",
+              "code": "from pyspark.sql import functions as F\n\nsummary = (\n    orders\n    .where(F.col(\"amount\") > 0)\n    .groupBy(\"order_date\")\n    .agg(\n        F.count(\"*\").alias(\"orders\"),\n        F.round(F.sum(\"amount\"), 2).alias(\"revenue\")\n    )\n    .orderBy(\"order_date\")\n)\nsummary.show(3, truncate=False)",
+              "explain": "`where`, `groupBy`, and `orderBy` are lazy. `show` is the action that runs the plan and prints three rows.",
+              "output": "+----------+------+-------+\n|order_date|orders|revenue|\n+----------+------+-------+\n|2026-12-18|   412|9840.50|\n|2026-12-19|   398|9512.75|\n+----------+------+-------+"
+            },
+            {
+              "title": "Query the same data with SQL",
+              "lang": "sql",
+              "code": "%sql\nSELECT order_date, COUNT(*) AS orders, ROUND(SUM(amount), 2) AS revenue\nFROM orders\nWHERE amount > 0\nGROUP BY order_date\nORDER BY order_date;",
+              "explain": "The `%sql` magic runs the query on the attached SQL warehouse or cluster. `orders` is the temporary view created from the DataFrame.",
+              "output": "order_date  orders  revenue\n2026-12-18  412     9840.50\n2026-12-19  398     9512.75"
+            }
+          ],
+          "terminal": {
+            "welcome": "These commands show how files and tables are checked from the CLI. They run in a safe simulator.",
+            "cwd": {
+              "linux": "~/databricks-lab",
+              "windows": "C:\\Users\\learner\\databricks-lab"
+            },
+            "commands": [
+              {
+                "name": "databricks fs cp",
+                "description": "Copy a local file into a Unity Catalog volume path.",
+                "linux": "databricks fs cp ./orders.json dbfs:/Volumes/main/raw/landing/orders.json",
+                "windows": "databricks fs cp .\\orders.json dbfs:/Volumes/main/raw/landing/orders.json",
+                "output": "Uploading ./orders.json to dbfs:/Volumes/main/raw/landing/orders.json...\nDone."
+              },
+              {
+                "name": "databricks fs ls",
+                "description": "List files in the landing folder.",
+                "linux": "databricks fs ls dbfs:/Volumes/main/raw/landing",
+                "windows": "databricks fs ls dbfs:/Volumes/main/raw/landing",
+                "output": "orders.json"
+              },
+              {
+                "name": "databricks tables list",
+                "description": "List tables in a schema.",
+                "linux": "databricks tables list main sales",
+                "windows": "databricks tables list main sales",
+                "output": "NAME            CATALOG  SCHEMA  TABLE_TYPE\norders          main     sales   MANAGED\nsilver_orders   main     sales   MANAGED"
+              }
+            ]
+          },
+          "useCases": {
+            "good": [
+              "Transforming hundreds of megabytes or more across many files",
+              "Combining Python logic, SQL, and Delta tables in one notebook",
+              "Writing testable functions that take a DataFrame and return a DataFrame"
+            ],
+            "avoid": [
+              {
+                "when": "The data is a small CSV on one machine",
+                "instead": "pandas or polars",
+                "why": "Single-machine tools have no cluster startup and simpler debugging at that size."
+              },
+              {
+                "when": "You need low-level control of every allocated byte",
+                "instead": "Spark RDDs or a native extension",
+                "why": "RDDs skip the optimizer and usually run slower than DataFrames."
+              },
+              {
+                "when": "A simple one-row lookup runs per web request",
+                "instead": "a database query",
+                "why": "Submitting a Spark job per request has seconds of overhead."
+              }
+            ]
+          },
+          "alternatives": {
+            "baseline": "Spark DataFrames",
+            "rows": [
+              {
+                "approach": "Spark SQL",
+                "pros": [
+                  "Declarative and short",
+                  "Same optimizer under the hood"
+                ],
+                "cons": [
+                  "Harder to mix with Python libraries",
+                  "Less IDE support for dynamic logic"
+                ],
+                "performance": "Equal to DataFrames after planning",
+                "ecosystem": "Works with every Delta table",
+                "bestFor": "Analysts and SQL-first teams"
+              },
+              {
+                "approach": "Spark RDDs",
+                "pros": [
+                  "Fine control of partitioning",
+                  "Raw object operations"
+                ],
+                "cons": [
+                  "No schema-aware optimizer",
+                  "More code and more bugs"
+                ],
+                "performance": "Often slower for structured data",
+                "ecosystem": "Older API, fewer updates",
+                "bestFor": "Unstructured data or custom partitioning needs"
+              },
+              {
+                "approach": "pandas on a single machine",
+                "pros": [
+                  "Simple and familiar",
+                  "Rich library ecosystem"
+                ],
+                "cons": [
+                  "Memory capped by one machine",
+                  "Slow on files larger than RAM"
+                ],
+                "performance": "Very fast for small and medium data",
+                "ecosystem": "Huge Python data ecosystem",
+                "bestFor": "Data that fits in memory"
+              }
+            ]
+          },
+          "references": [
+            {
+              "title": "Apache Spark documentation: SQL, DataFrames and Datasets",
+              "url": "https://spark.apache.org/docs/latest/sql-programming-guide.html",
+              "kind": "official"
+            },
+            {
+              "title": "Databricks documentation: Spark DataFrames tutorial",
+              "url": "https://docs.databricks.com/aws/en/getting-started/quick-start",
+              "kind": "official"
+            },
+            {
+              "title": "Databricks documentation: SQL language reference",
+              "url": "https://docs.databricks.com/aws/en/sql/language-manual/",
+              "kind": "official"
+            },
+            {
+              "title": "Spark documentation: RDD shuffle operations",
+              "url": "https://spark.apache.org/docs/latest/rdd-programming-guide.html#shuffle-operations",
+              "kind": "official"
+            }
+          ]
+        },
+        {
+          "id": "b4-delta-lake-tables",
+          "title": "Delta Lake Tables and the Lakehouse",
+          "plainSummary": "A Delta table is a folder of data files plus a log; the log lets readers see one complete version of the table even while a write is in progress.",
+          "analogy": "Think of an account book where every change is added as a dated line, and readers copy the running total from the lines. The analogy stops at the files: Delta also records which data files belong to each line.",
+          "estimatedMinutes": 17,
+          "tags": [
+            "delta",
+            "tables",
+            "acid"
+          ],
+          "explanation": [
+            {
+              "type": "p",
+              "text": "Plain Parquet files in object storage are cheap and fast to scan. But object storage has weak directory listings and no multi-file transaction. A failed job can leave half a table behind."
+            },
+            {
+              "type": "p",
+              "text": "Delta Lake adds a transaction log next to the data files. The log is a folder named `_delta_log`. Each commit adds a JSON file that lists files added and removed in that version."
+            },
+            {
+              "type": "p",
+              "text": "Together, the data files and the log give ACID properties. A reader sees only committed versions, even while a writer adds files. Writers detect conflicts and retry or fail cleanly."
+            },
+            {
+              "type": "h",
+              "text": "Managed tables and external tables"
+            },
+            {
+              "type": "p",
+              "text": "A managed table stores its data in a location that Unity Catalog manages for you. An external table points at a path you define, often in your own bucket. Dropping a managed table deletes its files; dropping an external table keeps the files."
+            },
+            {
+              "type": "h",
+              "text": "Three-level names"
+            },
+            {
+              "type": "p",
+              "text": "Unity Catalog names every table as `catalog.schema.table`. For example, `main.sales.orders` sits in catalog `main` and schema `sales`. This name is short, unique, and carries the place to apply permissions."
+            },
+            {
+              "type": "code",
+              "lang": "sql",
+              "caption": "Create a Delta table in Unity Catalog",
+              "code": "CREATE TABLE IF NOT EXISTS main.sales.orders (\n  order_id STRING NOT NULL,\n  customer_id STRING,\n  amount DECIMAL(10, 2),\n  order_date DATE\n)\nUSING DELTA\nPARTITIONED BY (order_date);"
+            },
+            {
+              "type": "h",
+              "text": "Time travel"
+            },
+            {
+              "type": "p",
+              "text": "Every commit gets a version number. Query an old version with `SELECT * FROM main.sales.orders VERSION AS OF 2`. Use `TIMESTAMP AS OF '2026-12-18 00:00:00'` for a point in time. `DESCRIBE HISTORY main.sales.orders` lists commits."
+            },
+            {
+              "type": "code",
+              "lang": "python",
+              "caption": "Write a DataFrame as a Delta table",
+              "code": "(\n    orders\n    .write.format(\"delta\")\n    .mode(\"overwrite\")\n    .option(\"overwriteSchema\", \"true\")\n    .saveAsTable(\"main.sales.orders\")\n)"
+            },
+            {
+              "type": "callout",
+              "variant": "warning",
+              "text": "`overwriteSchema` replaces the table schema for all readers. Use it only for full rebuilds. For normal loads, prefer `MERGE` or appends so existing history stays intact."
+            },
+            {
+              "type": "p",
+              "text": "Inspect metadata from the CLI. `databricks catalogs list` shows catalogs, `databricks schemas list main` shows schemas, and `databricks tables get main.sales.orders` shows the format, location, and type."
+            }
+          ],
+          "diagram": {
+            "engine": "animated-svg",
+            "title": "How a Delta commit becomes visible",
+            "caption": "A write adds new Parquet files, then commits one log entry. Readers only see files listed by committed log entries.",
+            "steps": [
+              {
+                "label": "Read snapshot",
+                "detail": "The writer reads the latest log version and sees the current set of files."
+              },
+              {
+                "label": "Write files",
+                "detail": "The writer saves new Parquet files into the table folder. Readers still ignore them."
+              },
+              {
+                "label": "Commit log",
+                "detail": "The writer adds a new JSON commit that lists the added files. This single step makes them visible."
+              },
+              {
+                "label": "New snapshot",
+                "detail": "A new reader replays the log and includes the new files. An old query keeps its earlier snapshot."
+              },
+              {
+                "label": "Time travel",
+                "detail": "A query with VERSION AS OF 2 reads only files listed in version 2."
+              }
+            ],
+            "staticFrame": "Five states: snapshot, write files, commit log, new snapshot, time travel."
+          },
+          "examples": [
+            {
+              "title": "Inspect table history",
+              "lang": "sql",
+              "code": "DESCRIBE HISTORY main.sales.orders;\n\nSELECT * FROM main.sales.orders VERSION AS OF 2 LIMIT 5;",
+              "explain": "`DESCRIBE HISTORY` shows one row per commit with version, timestamp, operation, and user. The second query reads version 2 as it existed then.",
+              "output": "version  timestamp             operation  userName\n2        2026-12-19 06:12:40   MERGE      data-pipeline@company.com\n1        2026-12-18 06:10:05   WRITE      data-pipeline@company.com\n0        2026-12-17 14:20:11   CREATE TABLE data-eng@company.com"
+            },
+            {
+              "title": "Add a new column without rewriting data",
+              "lang": "python",
+              "code": "from pyspark.sql import functions as F\n\nnew_rows = orders.withColumn(\"source_file\", F.col(\"_metadata.file_path\"))\n(\n    new_rows.write.format(\"delta\")\n    .mode(\"append\")\n    .option(\"mergeSchema\", \"true\")\n    .saveAsTable(\"main.sales.orders\")\n)",
+              "explain": "`mergeSchema` adds the new `source_file` column to the table metadata and sets old rows to null. Existing Parquet files are not rewritten.",
+              "output": "Appended 398 rows. Schema now has 5 columns."
+            }
+          ],
+          "terminal": {
+            "welcome": "Explore Unity Catalog objects with the CLI simulator. Try `databricks catalogs list` first.",
+            "cwd": {
+              "linux": "~/databricks-lab",
+              "windows": "C:\\Users\\learner\\databricks-lab"
+            },
+            "commands": [
+              {
+                "name": "databricks catalogs list",
+                "description": "List catalogs available to your account.",
+                "linux": "databricks catalogs list",
+                "windows": "databricks catalogs list",
+                "output": "NAME         OWNER                COMMENT\nmain         data-platform        Main production catalog\nsamples      system               Sample datasets"
+              },
+              {
+                "name": "databricks schemas list",
+                "description": "List schemas inside a catalog.",
+                "linux": "databricks schemas list main",
+                "windows": "databricks schemas list main",
+                "output": "NAME      OWNER\nsales     data-platform\nraw       data-platform"
+              },
+              {
+                "name": "databricks tables get",
+                "description": "Show one table's type, format, and location.",
+                "linux": "databricks tables get main.sales.orders",
+                "windows": "databricks tables get main.sales.orders",
+                "output": "{\n  \"name\": \"orders\",\n  \"catalog_name\": \"main\",\n  \"schema_name\": \"sales\",\n  \"table_type\": \"MANAGED\",\n  \"data_source_format\": \"DELTA\",\n  \"storage_location\": \"s3://company-lakehouse/main/sales/orders\"\n}"
+              }
+            ]
+          },
+          "useCases": {
+            "good": [
+              "A daily load that must not expose half-written results",
+              "Tables that need updates, deletes, and history for audits",
+              "One table read by both SQL dashboards and Spark jobs"
+            ],
+            "avoid": [
+              {
+                "when": "You need thousands of tiny single-row updates per second",
+                "instead": "a relational database such as PostgreSQL",
+                "why": "Each Delta commit is a file plus log entry, which is heavy for per-row traffic."
+              },
+              {
+                "when": "You only archive raw files and never update them",
+                "instead": "plain Parquet or JSON in object storage",
+                "why": "Delta adds log files and maintenance work with little benefit for write-once archives."
+              },
+              {
+                "when": "A single analyst tests one small table",
+                "instead": "pandas or DuckDB locally",
+                "why": "A full catalog and cluster are not needed to learn a file's contents."
+              }
+            ]
+          },
+          "alternatives": {
+            "baseline": "Delta Lake",
+            "rows": [
+              {
+                "approach": "Apache Iceberg",
+                "pros": [
+                  "Strong multi-engine support",
+                  "Open specification with many vendors"
+                ],
+                "cons": [
+                  "Less native integration with Spark on Databricks than Delta",
+                  "Maintenance jobs differ by engine"
+                ],
+                "performance": "Comparable for large analytic tables",
+                "ecosystem": "Wide support across engines",
+                "bestFor": "Mixed engine environments beyond Databricks"
+              },
+              {
+                "approach": "Apache Hudi",
+                "pros": [
+                  "Mature upsert and incremental pull patterns",
+                  "Good for streaming ingestion at scale"
+                ],
+                "cons": [
+                  "More tuning knobs",
+                  "Smaller ecosystem on Databricks"
+                ],
+                "performance": "Strong for frequent upserts",
+                "ecosystem": "Mostly used outside Databricks",
+                "bestFor": "Streaming upsert-heavy lakes"
+              },
+              {
+                "approach": "Plain Parquet files",
+                "pros": [
+                  "Simple and portable",
+                  "Any tool can read the files"
+                ],
+                "cons": [
+                  "No transactions or time travel",
+                  "Readers must guess the schema"
+                ],
+                "performance": "Fast scans, but costly metadata listing at scale",
+                "ecosystem": "Universal file support",
+                "bestFor": "Write-once exports and archives"
+              }
+            ]
+          },
+          "references": [
+            {
+              "title": "Delta Lake documentation",
+              "url": "https://docs.delta.io/latest/index.html",
+              "kind": "official"
+            },
+            {
+              "title": "Databricks documentation: What is Delta Lake?",
+              "url": "https://docs.databricks.com/aws/en/delta/",
+              "kind": "official"
+            },
+            {
+              "title": "Delta Lake protocol specification (GitHub)",
+              "url": "https://github.com/delta-io/delta/blob/master/PROTOCOL.md",
+              "kind": "spec"
+            },
+            {
+              "title": "Delta Lake source code (GitHub)",
+              "url": "https://github.com/delta-io/delta",
+              "kind": "source"
+            },
+            {
+              "title": "Delta Lake: High-Performance ACID Table Storage over Cloud Object Stores (VLDB 2020)",
+              "url": "https://www.vldb.org/pvldb/vol13/p3411-armbrust.pdf",
+              "kind": "article"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "advanced",
+      "title": "Advanced — Production Pipelines",
+      "level": 2,
+      "summary": "After this tier you can secure data with Unity Catalog, ingest files with Auto Loader, build tested pipelines, and tune tables and cost.",
+      "assumes": "The Basic tier: DataFrames, Delta tables, and notebooks.",
+      "modules": [
+        {
+          "id": "a1-unity-catalog-and-security",
+          "title": "Unity Catalog, Access Control, and Lineage",
+          "plainSummary": "Unity Catalog is the central list of data objects and the rules for who may read or change them, across every workspace in an account.",
+          "analogy": "It works like a company badge system: the badge names your groups, and each door reads the badge before it opens. The analogy stops at the data: Unity Catalog can also hide single columns or rows inside one table.",
+          "estimatedMinutes": 19,
+          "tags": [
+            "unity-catalog",
+            "security",
+            "governance"
+          ],
+          "explanation": [
+            {
+              "type": "p",
+              "text": "Unity Catalog is Databricks' governance layer. It stores catalogs, schemas, tables, views, volumes, functions, and models in one metastore per region. A workspace attaches to that metastore."
+            },
+            {
+              "type": "p",
+              "text": "The object path has three levels: `catalog.schema.object`. An example is `main.sales.orders`. The first level, the catalog, often maps to an environment or a business domain."
+            },
+            {
+              "type": "h",
+              "text": "Privileges"
+            },
+            {
+              "type": "p",
+              "text": "Access is granted with SQL. A grant lists a privilege, a securable object, and a principal. A principal is a user, a group, or a service principal (a machine identity for automation)."
+            },
+            {
+              "type": "code",
+              "lang": "sql",
+              "caption": "Grant read access to an analyst group",
+              "code": "GRANT USE CATALOG ON CATALOG main TO `data_analysts`;\nGRANT USE SCHEMA ON SCHEMA main.sales TO `data_analysts`;\nGRANT SELECT ON TABLE main.sales.orders TO `data_analysts`;\n\nSHOW GRANTS ON TABLE main.sales.orders;"
+            },
+            {
+              "type": "p",
+              "text": "`USE CATALOG` and `USE SCHEMA` let a user see and traverse a catalog or schema. `SELECT`, `MODIFY`, and `CREATE TABLE` control data and objects. Grant to groups, not to people, so a new team member gets the right access by joining the group."
+            },
+            {
+              "type": "h",
+              "text": "Fine-grained controls"
+            },
+            {
+              "type": "list",
+              "items": [
+                "Row filters: a SQL function returns true or false for each row. Only matching rows are visible.",
+                "Column masks: a SQL function returns the real value or a masked value for a column.",
+                "Dynamic views: a view filters rows with `is_account_group_member('group_name')` at query time.",
+                "Attribute tags: tags on columns or tables drive policies and discovery."
+              ]
+            },
+            {
+              "type": "code",
+              "lang": "sql",
+              "caption": "Hide rows from users outside the EU team",
+              "code": "CREATE FUNCTION main.sales.eu_only(region STRING)\nRETURNS BOOLEAN\nRETURN is_account_group_member('eu_sales') OR region = 'EU';\n\nALTER TABLE main.sales.orders SET ROW FILTER main.sales.eu_only ON (region);"
+            },
+            {
+              "type": "h",
+              "text": "Storage and lineage"
+            },
+            {
+              "type": "p",
+              "text": "External tables and volumes use a storage credential and an external location. A storage credential holds a cloud role or key. An external location pairs that credential with a bucket path. This keeps long-lived cloud secrets out of user code."
+            },
+            {
+              "type": "p",
+              "text": "Unity Catalog records lineage automatically when Spark or SQL reads and writes tables. Lineage shows which jobs produced a table and which dashboards read it. It also records table and column changes in audit logs."
+            },
+            {
+              "type": "callout",
+              "variant": "warning",
+              "text": "Every user gets a personal schema by default, but data in `main` needs grants. New tables are visible only to their owner and catalog admins until you grant access. Plan grants in code so they are reviewed like any change."
+            },
+            {
+              "type": "p",
+              "text": "Inspect your access with the CLI. `databricks catalogs list` shows the catalogs, and `databricks schemas list main` shows the schemas. Check tables with `databricks tables list main sales`."
+            }
+          ],
+          "diagram": {
+            "engine": "animated-svg",
+            "title": "Access check on one table query",
+            "caption": "Unity Catalog checks catalog, schema, table, and then row and column rules before data returns.",
+            "steps": [
+              {
+                "label": "Identify user",
+                "detail": "The query carries the user or service principal identity and its group memberships."
+              },
+              {
+                "label": "Check catalog",
+                "detail": "The engine verifies USE CATALOG on the catalog. A missing grant stops the query here."
+              },
+              {
+                "label": "Check schema and table",
+                "detail": "The engine verifies USE SCHEMA on the schema and SELECT on the table."
+              },
+              {
+                "label": "Apply row filter",
+                "detail": "For each row, the filter function runs. Rows where it returns false are dropped."
+              },
+              {
+                "label": "Apply column mask",
+                "detail": "The mask function replaces sensitive values before the result leaves the engine."
+              },
+              {
+                "label": "Return and log",
+                "detail": "Allowed rows return, and the access is written to the audit log."
+              }
+            ],
+            "staticFrame": "Six states: identity, catalog grant, schema and table grant, row filter, column mask, and audit log."
+          },
+          "examples": [
+            {
+              "title": "Mask an email column by group",
+              "lang": "sql",
+              "code": "CREATE FUNCTION main.sales.mask_email(email STRING)\nRETURNS STRING\nRETURN CASE\n  WHEN is_account_group_member('pii_readers') THEN email\n  ELSE 'hidden@example.invalid'\nEND;\n\nALTER TABLE main.sales.customers\n  ALTER COLUMN email SET MASK main.sales.mask_email;",
+              "explain": "Users in `pii_readers` see the real email. Other users see a fixed masked value. The mask runs inside the engine, so the real value never reaches their client.",
+              "output": "Mask applied to column main.sales.customers.email."
+            },
+            {
+              "title": "Grant a service principal access for a job",
+              "lang": "sql",
+              "code": "GRANT USE CATALOG ON CATALOG main TO `jobs-prod-sp`;\nGRANT USE SCHEMA ON SCHEMA main.sales TO `jobs-prod-sp`;\nGRANT SELECT, MODIFY ON TABLE main.sales.orders TO `jobs-prod-sp`;",
+              "explain": "A service principal is the machine account a scheduled job runs as. Give it only the tables the job touches, not full catalog ownership.",
+              "output": "Three privileges granted to jobs-prod-sp."
+            }
+          ],
+          "terminal": {
+            "welcome": "Try CLI commands for catalog discovery. They run in a safe simulator.",
+            "cwd": {
+              "linux": "~/databricks-lab",
+              "windows": "C:\\Users\\learner\\databricks-lab"
+            },
+            "commands": [
+              {
+                "name": "databricks catalogs list",
+                "description": "List catalogs available to the current user.",
+                "linux": "databricks catalogs list",
+                "windows": "databricks catalogs list",
+                "output": "NAME      OWNER          COMMENT\nmain      data-platform  Production catalog\ndev       data-platform  Development sandbox"
+              },
+              {
+                "name": "databricks schemas list",
+                "description": "List schemas in the main catalog.",
+                "linux": "databricks schemas list main",
+                "windows": "databricks schemas list main",
+                "output": "NAME     OWNER\nsales    data-platform\nraw      data-platform\nfinance  data-platform"
+              },
+              {
+                "name": "databricks tables list",
+                "description": "List tables in a schema.",
+                "linux": "databricks tables list main sales",
+                "windows": "databricks tables list main sales",
+                "output": "NAME             TABLE_TYPE\norders           MANAGED\ndaily_revenue    VIEW\ncustomers        MANAGED"
+              },
+              {
+                "name": "databricks volumes list",
+                "description": "List volumes in a schema.",
+                "linux": "databricks volumes list main raw",
+                "windows": "databricks volumes list main raw",
+                "output": "NAME      VOLUME_TYPE  STORAGE_LOCATION\nlanding   MANAGED      s3://company-lakehouse/main/raw/landing"
+              }
+            ]
+          },
+          "useCases": {
+            "good": [
+              "Several workspaces that must share one permission model",
+              "Teams that need row-level or column-level security for privacy rules",
+              "Impact analysis before changing a table used by many jobs"
+            ],
+            "avoid": [
+              {
+                "when": "A single developer runs a weekend experiment on sample data",
+                "instead": "the workspace personal schema or a local sample",
+                "why": "Formal catalog grants slow down try-and-see work with no benefit on throwaway data."
+              },
+              {
+                "when": "All users need full access to one small internal table",
+                "instead": "one grant to an account-level group",
+                "why": "Row filters and masks add query overhead when every user may see every row."
+              },
+              {
+                "when": "The organisation requires a non-Databricks catalog as the system of record",
+                "instead": "an external metadata service with a clean sync",
+                "why": "Two catalogs that both claim ownership drift out of date."
+              }
+            ]
+          },
+          "alternatives": {
+            "baseline": "Unity Catalog",
+            "rows": [
+              {
+                "approach": "Hive metastore (legacy per-workspace catalog)",
+                "pros": [
+                  "Simple upgrade path from old workspaces",
+                  "No extra setup on older workspaces"
+                ],
+                "cons": [
+                  "No account-wide grants",
+                  "Limited lineage and audit"
+                ],
+                "performance": "No major query impact",
+                "ecosystem": "Legacy, still supported for migration",
+                "bestFor": "Old workspaces before a Unity Catalog migration"
+              },
+              {
+                "approach": "Cloud-native IAM only (S3 bucket policies)",
+                "pros": [
+                  "Works with any tool that reads the bucket",
+                  "No extra catalog service"
+                ],
+                "cons": [
+                  "No table, row, or column controls",
+                  "Hard to audit table access"
+                ],
+                "performance": "No query overhead",
+                "ecosystem": "Portable storage-level control",
+                "bestFor": "Raw landing zones before table creation"
+              },
+              {
+                "approach": "External data catalog (for example Collibra or Purview)",
+                "pros": [
+                  "Company-wide glossary and ownership",
+                  "Cross-system discovery"
+                ],
+                "cons": [
+                  "Does not enforce access in the engine",
+                  "Needs sync jobs to stay current"
+                ],
+                "performance": "No query impact",
+                "ecosystem": "Broad enterprise catalog coverage",
+                "bestFor": "Discovery and governance on top of all systems"
+              }
+            ]
+          },
+          "references": [
+            {
+              "title": "Databricks documentation: Unity Catalog",
+              "url": "https://docs.databricks.com/aws/en/data-governance/unity-catalog/",
+              "kind": "official"
+            },
+            {
+              "title": "Databricks documentation: Access control in Unity Catalog",
+              "url": "https://docs.databricks.com/aws/en/data-governance/unity-catalog/access-control",
+              "kind": "official"
+            },
+            {
+              "title": "Databricks documentation: Row filters and column masks",
+              "url": "https://docs.databricks.com/aws/en/tables/row-and-column-filters",
+              "kind": "official"
+            },
+            {
+              "title": "Databricks documentation: Data lineage",
+              "url": "https://docs.databricks.com/aws/en/data-governance/unity-catalog/data-lineage",
+              "kind": "official"
+            },
+            {
+              "title": "Unity Catalog open source project (GitHub)",
+              "url": "https://github.com/unitycatalog/unitycatalog",
+              "kind": "source"
+            }
+          ]
+        },
+        {
+          "id": "a2-auto-loader-and-ingestion",
+          "title": "Auto Loader, Streaming Ingestion, and File Landing",
+          "plainSummary": "Auto Loader watches a folder for new files and reads each file once, so a scheduled pipeline can pick up new data without scanning everything again.",
+          "analogy": "A bookmark in a long book marks where you stopped, so you read only the new pages. The analogy stops at the files: Auto Loader also keeps the parsed schema and quarantines rows it cannot read.",
+          "estimatedMinutes": 19,
+          "tags": [
+            "auto-loader",
+            "ingestion",
+            "streaming"
+          ],
+          "explanation": [
+            {
+              "type": "p",
+              "text": "Most pipelines start with files landing in a folder. A partner uploads JSON or CSV files several times a day. You need each file read once, in order, and with a note about where it came from."
+            },
+            {
+              "type": "p",
+              "text": "Auto Loader is a Spark streaming source for this job. You call `spark.readStream.format(\"cloudFiles\")` and give it a format such as `json` or `csv`. It tracks processed files in a schema location and a checkpoint."
+            },
+            {
+              "type": "code",
+              "lang": "python",
+              "caption": "Land JSON files into a bronze Delta table",
+              "code": "from pyspark.sql import functions as F\n\nstream = (\n    spark.readStream.format(\"cloudFiles\")\n    .option(\"cloudFiles.format\", \"json\")\n    .option(\"cloudFiles.schemaLocation\", \"/Volumes/main/raw/_meta/schema/bronze_orders\")\n    .option(\"cloudFiles.inferColumnTypes\", \"true\")\n    .load(\"/Volumes/main/raw/landing/orders\")\n    .withColumn(\"_ingested_at\", F.current_timestamp())\n    .withColumn(\"_source_file\", F.col(\"_metadata.file_path\"))\n)\n\n(\n    stream.writeStream.format(\"delta\")\n    .option(\"checkpointLocation\", \"/Volumes/main/raw/_meta/checkpoints/bronze_orders\")\n    .trigger(availableNow=True)\n    .toTable(\"main.sales.bronze_orders\")\n)"
+            },
+            {
+              "type": "p",
+              "text": "`trigger(availableNow=True)` processes all files present when the run starts, then stops. Run the job every 15 minutes or once a day. This pattern gives near-batch cost with streaming bookkeeping."
+            },
+            {
+              "type": "h",
+              "text": "Schema handling and bad rows"
+            },
+            {
+              "type": "p",
+              "text": "Auto Loader keeps a schema and updates it when new fields appear. The default mode is `addNewColumns`. That mode restarts the stream once and evolves the schema. Other modes include `rescue` and `failOnNewColumns`."
+            },
+            {
+              "type": "p",
+              "text": "Records that do not match the schema go into a column named `_rescued_data`. That column holds a JSON string of the original bad fields. You can quarantine those rows in a silver step instead of failing the load."
+            },
+            {
+              "type": "callout",
+              "variant": "info",
+              "text": "Auto Loader can use cloud file notifications or directory listing. Notifications need a queue and role setup, but avoid listing every file on each run. Directory listing is simpler and fine for folders with up to about a million files."
+            },
+            {
+              "type": "h",
+              "text": "COPY INTO for simple batch loads"
+            },
+            {
+              "type": "p",
+              "text": "SQL users can load files with `COPY INTO`. It tracks files in a table's load history. It is idempotent for files it has already loaded. It fits ad hoc loads better than a long-running stream."
+            },
+            {
+              "type": "p",
+              "text": "Use `databricks fs cp` to drop sample files into the landing folder. Check the landing folder with `databricks fs ls`, and inspect the target tables with `databricks tables list main sales`."
+            }
+          ],
+          "diagram": {
+            "engine": "animated-svg",
+            "title": "Auto Loader processes new files only",
+            "caption": "The checkpoint and schema location remember what has been read. A rerun picks up only files that arrived since the last run.",
+            "steps": [
+              {
+                "label": "List folder",
+                "detail": "Auto Loader lists the landing path or reads queue notifications."
+              },
+              {
+                "label": "Compare offsets",
+                "detail": "It removes files already recorded in the checkpoint and keeps only new filenames."
+              },
+              {
+                "label": "Parse files",
+                "detail": "New files are parsed with the known schema. Bad records keep their raw fields in _rescued_data."
+              },
+              {
+                "label": "Write Delta commit",
+                "detail": "Parsed rows are appended to the bronze table in one Delta commit."
+              },
+              {
+                "label": "Save checkpoint",
+                "detail": "The checkpoint records the new file offsets after the write succeeds."
+              }
+            ],
+            "staticFrame": "Five steps: list folder, compare offsets, parse files, Delta commit, save checkpoint."
+          },
+          "examples": [
+            {
+              "title": "Keep bad records in a separate column",
+              "lang": "python",
+              "code": "bronze = spark.table(\"main.sales.bronze_orders\")\n\nbronze.select(\"_rescued_data\").where(\"_rescued_data IS NOT NULL\").show(2, truncate=False)",
+              "explain": "Any field that failed to parse stays as raw text in `_rescued_data`. Filtering on it shows the rows that need a fix or a quarantine table.",
+              "output": "+----------------------------------------+\n|_rescued_data                           |\n+----------------------------------------+\n|{\"amount\":\"not-a-number\",\"order_id\":\"9\"}|\n+----------------------------------------+"
+            },
+            {
+              "title": "Load once with COPY INTO",
+              "lang": "sql",
+              "code": "COPY INTO main.sales.bronze_orders\nFROM '/Volumes/main/raw/landing/orders/'\nFILEFORMAT = JSON\nFORMAT_OPTIONS ('inferSchema' = 'true')\nCOPY_OPTIONS ('mergeSchema' = 'true');",
+              "explain": "`COPY INTO` skips files already recorded in the table's load history. Run it again with no new files and it reports zero rows copied.",
+              "output": "Rows copied: 398, files copied: 1, rows skipped: 0"
+            }
+          ],
+          "terminal": {
+            "welcome": "Check the landing folder and bronze table from this simulator.",
+            "cwd": {
+              "linux": "~/databricks-lab",
+              "windows": "C:\\Users\\learner\\databricks-lab"
+            },
+            "commands": [
+              {
+                "name": "databricks fs ls",
+                "description": "List files waiting in the landing folder.",
+                "linux": "databricks fs ls dbfs:/Volumes/main/raw/landing/orders",
+                "windows": "databricks fs ls dbfs:/Volumes/main/raw/landing/orders",
+                "output": "orders_2026-12-18.json\norders_2026-12-19.json"
+              },
+              {
+                "name": "databricks fs cp",
+                "description": "Copy a new local file into the landing folder.",
+                "linux": "databricks fs cp ./orders_2026-12-19.json dbfs:/Volumes/main/raw/landing/orders/orders_2026-12-19.json",
+                "windows": "databricks fs cp .\\orders_2026-12-19.json dbfs:/Volumes/main/raw/landing/orders/orders_2026-12-19.json",
+                "output": "Uploading ./orders_2026-12-19.json...\nDone."
+              },
+              {
+                "name": "databricks tables list",
+                "description": "Confirm the bronze and silver tables exist.",
+                "linux": "databricks tables list main sales",
+                "windows": "databricks tables list main sales",
+                "output": "NAME             TABLE_TYPE\nbronze_orders    MANAGED\nsilver_orders    MANAGED\norders           MANAGED"
+              }
+            ]
+          },
+          "useCases": {
+            "good": [
+              "A folder that receives new CSV, JSON, or Parquet files every hour",
+              "A single loader that must exclude files already processed",
+              "Bronze ingestion that keeps raw bad rows for repair"
+            ],
+            "avoid": [
+              {
+                "when": "Files arrive as a stream of events with no folder",
+                "instead": "Kafka or Event Hubs with Structured Streaming",
+                "why": "Auto Loader watches files; it cannot read a message queue directly."
+              },
+              {
+                "when": "The source keeps only a few hundred small files and is loaded once",
+                "instead": "COPY INTO or a simple batch read",
+                "why": "A streaming checkpoint and schema state add setup for a one-time load."
+              },
+              {
+                "when": "Rows must be deduplicated on every insert",
+                "instead": "streaming ingestion followed by MERGE",
+                "why": "Auto Loader appends rows; it does not merge them into existing records."
+              }
+            ]
+          },
+          "alternatives": {
+            "baseline": "Auto Loader with availableNow",
+            "rows": [
+              {
+                "approach": "COPY INTO",
+                "pros": [
+                  "Pure SQL and easy to audit",
+                  "Built-in file load history"
+                ],
+                "cons": [
+                  "One table at a time",
+                  "Can hit rate limits on very large file lists"
+                ],
+                "performance": "Fine for batch loads of thousands of files",
+                "ecosystem": "Built into Databricks SQL",
+                "bestFor": "Simple scheduled SQL loads"
+              },
+              {
+                "approach": "Spark batch read of the whole folder",
+                "pros": [
+                  "No checkpoint state to manage",
+                  "Simple code"
+                ],
+                "cons": [
+                  "Rereads all files every run",
+                  "Needs manual dedup logic"
+                ],
+                "performance": "Slow when the folder grows large",
+                "ecosystem": "Works with any storage source",
+                "bestFor": "Small folders that are fully replaced each time"
+              },
+              {
+                "approach": "Kafka plus Structured Streaming",
+                "pros": [
+                  "Low latency per event",
+                  "Natural fit for event sources"
+                ],
+                "cons": [
+                  "Needs a broker and schema registry",
+                  "More moving parts to operate"
+                ],
+                "performance": "Sub-second to second latency",
+                "ecosystem": "Strong event streaming ecosystem",
+                "bestFor": "Continuous event streams"
+              }
+            ]
+          },
+          "references": [
+            {
+              "title": "Databricks documentation: Auto Loader",
+              "url": "https://docs.databricks.com/aws/en/ingestion/cloud-object-storage/auto-loader/",
+              "kind": "official"
+            },
+            {
+              "title": "Databricks documentation: COPY INTO",
+              "url": "https://docs.databricks.com/aws/en/sql/language-manual/delta-copy-into",
+              "kind": "official"
+            },
+            {
+              "title": "Databricks documentation: Auto Loader schema inference and evolution",
+              "url": "https://docs.databricks.com/aws/en/ingestion/cloud-object-storage/auto-loader/schema",
+              "kind": "official"
+            },
+            {
+              "title": "Spark documentation: Structured Streaming programming guide",
+              "url": "https://spark.apache.org/docs/latest/streaming/index.html",
+              "kind": "official"
+            }
+          ]
+        },
+        {
+          "id": "a3-pipelines-and-orchestration",
+          "title": "Declarative Pipelines, Expectations, and Jobs",
+          "plainSummary": "A declarative pipeline lets you state the tables you want and their rules, and the platform builds the dependency order and data-quality checks for you.",
+          "analogy": "It is like a set menu: you name the dishes and the kitchen orders the shopping and prep steps. The analogy stops at the checks: each dish also carries a rule, and a bad dish can be dropped on the way to the table.",
+          "estimatedMinutes": 20,
+          "tags": [
+            "pipelines",
+            "lakeflow",
+            "jobs",
+            "quality"
+          ],
+          "explanation": [
+            {
+              "type": "p",
+              "text": "Lakeflow Declarative Pipelines is the feature formerly named Delta Live Tables (DLT). You write definitions for tables and views, not task order. The engine reads the dependencies and builds one directed acyclic graph (DAG) of work."
+            },
+            {
+              "type": "p",
+              "text": "A streaming table reads from a stream query and appends new rows. A materialized view recomputes a result when its inputs change. Both become Delta tables that others can query."
+            },
+            {
+              "type": "code",
+              "lang": "sql",
+              "caption": "A bronze and silver pipeline with expectations in SQL",
+              "code": "CREATE OR REFRESH STREAMING TABLE bronze_orders\nAS SELECT *\nFROM STREAM read_files(\n  '/Volumes/main/raw/landing/orders',\n  format => 'json'\n);\n\nCREATE OR REFRESH STREAMING TABLE silver_orders (\n  CONSTRAINT order_id_present EXPECT (order_id IS NOT NULL),\n  CONSTRAINT valid_amount EXPECT (amount > 0) ON VIOLATION DROP ROW\n)\nAS SELECT\n  order_id,\n  customer_id,\n  CAST(amount AS DECIMAL(10, 2)) AS amount,\n  CAST(order_date AS DATE) AS order_date\nFROM STREAM(LIVE.bronze_orders);"
+            },
+            {
+              "type": "h",
+              "text": "Expectations"
+            },
+            {
+              "type": "p",
+              "text": "An expectation is a named data-quality rule on a pipeline table. By default a failed rule only records a metric. Add `ON VIOLATION DROP ROW` to skip bad rows, or `ON VIOLATION FAIL UPDATE` to stop the pipeline."
+            },
+            {
+              "type": "p",
+              "text": "Expectation results appear in the pipeline event log and in the pipeline UI. Watch the pass rate for each rule over time. A sudden drop often means a source format changed."
+            },
+            {
+              "type": "code",
+              "lang": "python",
+              "caption": "The same idea in Python with the dlt module",
+              "code": "import dlt\nfrom pyspark.sql import functions as F\n\n@dlt.table(comment=\"Clean orders that passed the amount rule\")\n@dlt.expect_or_drop(\"valid_amount\", \"amount > 0\")\ndef silver_orders():\n    bronze = dlt.read_stream(\"bronze_orders\")\n    return bronze.select(\n        \"order_id\",\n        \"customer_id\",\n        F.col(\"amount\").cast(\"decimal(10,2)\").alias(\"amount\"),\n        F.col(\"order_date\").cast(\"date\").alias(\"order_date\"),\n    )"
+            },
+            {
+              "type": "h",
+              "text": "Orchestrating with Databricks Jobs"
+            },
+            {
+              "type": "p",
+              "text": "A job runs tasks on a schedule or by trigger. Tasks can be notebooks, Python scripts, SQL queries, pipelines, or dbt projects. Each task declares `depends_on` the tasks that must finish first."
+            },
+            {
+              "type": "p",
+              "text": "Pass parameters with task parameters or job parameters. Read them in a notebook with `dbutils.widgets.get(\"run_date\")`. Add retries for short network failures. Use `run_job_task` or task values to pass small results between tasks."
+            },
+            {
+              "type": "callout",
+              "variant": "info",
+              "text": "Use a job cluster or serverless for jobs, not an all-purpose cluster. A job cluster starts clean, stops when the run ends, and cannot be changed by another user in the middle of a run."
+            },
+            {
+              "type": "p",
+              "text": "Define jobs and pipelines in code with Databricks Asset Bundles. Run `databricks bundle validate` to check the YAML. Then run `databricks bundle deploy -t dev` and `databricks bundle run orders_daily_job -t dev`. The next tier covers bundles in full."
+            }
+          ],
+          "diagram": {
+            "engine": "animated-svg",
+            "title": "Pipeline graph runs in dependency order",
+            "caption": "The engine derives task order from table references. An expectation drop happens before rows reach the silver table.",
+            "steps": [
+              {
+                "label": "Parse definitions",
+                "detail": "The pipeline reads every table definition and finds which tables read which."
+              },
+              {
+                "label": "Build graph",
+                "detail": "It creates a DAG: bronze_orders feeds silver_orders, which feeds daily_revenue."
+              },
+              {
+                "label": "Run bronze",
+                "detail": "The engine reads new files and appends clean rows to bronze_orders."
+              },
+              {
+                "label": "Check silver",
+                "detail": "Each silver row is tested. Rows failing valid_amount are dropped and counted."
+              },
+              {
+                "label": "Refresh view",
+                "detail": "The daily_revenue materialized view recomputes from the new silver rows."
+              },
+              {
+                "label": "Report metrics",
+                "detail": "Row counts and expectation pass rates go to the pipeline event log."
+              }
+            ],
+            "staticFrame": "Six states: definitions, DAG, bronze append, quality check, revenue refresh, metrics."
+          },
+          "examples": [
+            {
+              "title": "Pass a run date into a job task",
+              "lang": "python",
+              "code": "run_date = dbutils.widgets.get(\"run_date\")\n\nresult = (\n    spark.table(\"main.sales.silver_orders\")\n    .where(F.col(\"order_date\") == run_date)\n    .agg(F.sum(\"amount\").alias(\"revenue\"))\n    .first()[\"revenue\"]\n)\ndbutils.job.taskValues.set(key=\"revenue\", value=str(result))",
+              "explain": "A job task parameter supplies `run_date`. The task value passes a small result to a later task without writing a file.",
+              "output": "Task value revenue set to 9512.75"
+            },
+            {
+              "title": "Define a task dependency in bundle YAML",
+              "lang": "yaml",
+              "code": "resources:\n  jobs:\n    orders_daily_job:\n      name: orders_daily_job\n      schedule:\n        quartz_cron_expression: \"0 0 2 * * ?\"\n        timezone_id: UTC\n      tasks:\n        - task_key: load_orders\n          notebook_task:\n            notebook_path: ../src/load_orders.py\n        - task_key: check_revenue\n          depends_on:\n            - task_key: load_orders\n          notebook_task:\n            notebook_path: ../src/check_revenue.py",
+              "explain": "The job waits for `load_orders` before it starts `check_revenue`. If the first task fails, the second does not run.",
+              "output": "Bundle validation found no errors."
+            }
+          ],
+          "terminal": {
+            "welcome": "Use the CLI simulator to check bundles and jobs. Try `databricks bundle validate` first.",
+            "cwd": {
+              "linux": "~/databricks-lab/orders-bundle",
+              "windows": "C:\\Users\\learner\\databricks-lab\\orders-bundle"
+            },
+            "commands": [
+              {
+                "name": "databricks bundle validate",
+                "description": "Check the bundle YAML and referenced files.",
+                "linux": "databricks bundle validate",
+                "windows": "databricks bundle validate",
+                "output": "Name: orders-pipeline\nTarget: dev\nWorkspace:\n  Host: https://my-workspace.cloud.databricks.com\nValidation OK!"
+              },
+              {
+                "name": "databricks bundle deploy",
+                "description": "Deploy resources to the dev target.",
+                "linux": "databricks bundle deploy -t dev",
+                "windows": "databricks bundle deploy -t dev",
+                "output": "Uploading files...\n  src/load_orders.py -> /Users/learner@company.com/.bundle/orders-pipeline/dev/files/src/load_orders.py\nDeploying resources...\n  jobs.orders_daily_job -> created\nDone."
+              },
+              {
+                "name": "databricks bundle run",
+                "description": "Run the deployed job.",
+                "linux": "databricks bundle run orders_daily_job -t dev",
+                "windows": "databricks bundle run orders_daily_job -t dev",
+                "output": "Run URL: https://my-workspace.cloud.databricks.com/jobs/12345/runs/67890\nTask load_orders: RUNNING -> TERMINATED (SUCCESS)\nTask check_revenue: TERMINATED (SUCCESS)"
+              }
+            ]
+          },
+          "useCases": {
+            "good": [
+              "Multi-step pipelines where table dependencies are clear from the SQL",
+              "Teams that want row-count and quality metrics on each table",
+              "Scheduled jobs with retries, alerts, and run history"
+            ],
+            "avoid": [
+              {
+                "when": "A single notebook runs one small query once a day",
+                "instead": "a small Databricks job with one notebook task",
+                "why": "A full declarative pipeline adds pipeline setup that one task does not need."
+              },
+              {
+                "when": "The logic runs mainly outside Databricks in another orchestrator",
+                "instead": "your existing orchestrator calling Databricks jobs",
+                "why": "Two schedulers that both own retries and order make failures hard to trace."
+              },
+              {
+                "when": "Data needs low-latency per-record handling in one application",
+                "instead": "an application service with a real-time database",
+                "why": "Pipelines are built for periodic or micro-batch updates, not request handling."
+              }
+            ]
+          },
+          "alternatives": {
+            "baseline": "Lakeflow Declarative Pipelines",
+            "rows": [
+              {
+                "approach": "Jobs with notebook and SQL tasks",
+                "pros": [
+                  "Full control of each step",
+                  "Easy to mix non-Spark work"
+                ],
+                "cons": [
+                  "You order tasks and name tables yourself",
+                  "Quality rules are separate code"
+                ],
+                "performance": "Same compute underneath",
+                "ecosystem": "All Databricks task types",
+                "bestFor": "Mixed workflows with scripts, notebooks, and pipelines"
+              },
+              {
+                "approach": "Apache Airflow on your own servers",
+                "pros": [
+                  "Works across many systems",
+                  "Huge operator library"
+                ],
+                "cons": [
+                  "You run and upgrade the scheduler",
+                  "Spark cluster setup is manual"
+                ],
+                "performance": "Depends on worker setup",
+                "ecosystem": "Very broad, outside Databricks",
+                "bestFor": "Companies with a central orchestrator across clouds"
+              },
+              {
+                "approach": "dbt on Databricks SQL",
+                "pros": [
+                  "Popular for SQL transformations and tests",
+                  "Strong documentation culture"
+                ],
+                "cons": [
+                  "SQL only",
+                  "Needs its own scheduler or job task wrapper"
+                ],
+                "performance": "Runs on SQL warehouses",
+                "ecosystem": "Large analytics engineering community",
+                "bestFor": "SQL-first analytics teams already using dbt"
+              }
+            ]
+          },
+          "references": [
+            {
+              "title": "Databricks documentation: Lakeflow Declarative Pipelines",
+              "url": "https://docs.databricks.com/aws/en/ldp/",
+              "kind": "official"
+            },
+            {
+              "title": "Databricks documentation: Lakeflow expectations",
+              "url": "https://docs.databricks.com/aws/en/ldp/expectations",
+              "kind": "official"
+            },
+            {
+              "title": "Databricks documentation: Jobs and workflows",
+              "url": "https://docs.databricks.com/aws/en/jobs/",
+              "kind": "official"
+            },
+            {
+              "title": "Databricks documentation: Databricks Asset Bundles",
+              "url": "https://docs.databricks.com/aws/en/dev-tools/bundles/",
+              "kind": "official"
+            },
+            {
+              "title": "Databricks documentation: Task parameters and task values",
+              "url": "https://docs.databricks.com/aws/en/jobs/parameters",
+              "kind": "official"
+            }
+          ]
+        },
+        {
+          "id": "a4-merge-performance-and-cost",
+          "title": "MERGE, Table Layout, and Cost Control",
+          "plainSummary": "Delta tables get slower with too many small files and with repeated full rewrites; MERGE, compaction, clustering, and the right compute size keep both speed and cost under control.",
+          "analogy": "Think of a warehouse with thousands of tiny boxes on shelves. Packing boxes into larger crates makes picking faster, and a map of the shelves helps skip aisles. The analogy stops at storage cost: cloud storage charges for stored bytes, so old crates still cost money until you vacuum them.",
+          "estimatedMinutes": 22,
+          "tags": [
+            "merge",
+            "performance",
+            "cost",
+            "optimization"
+          ],
+          "explanation": [
+            {
+              "type": "p",
+              "text": "Many pipelines load new and changed rows into the same table. Appending every change creates duplicate keys. You need an upsert: update matching rows, insert new rows, and keep the rest."
+            },
+            {
+              "type": "p",
+              "text": "Delta Lake performs an upsert with `MERGE INTO`. The statement joins a source table or view to a target table on a key. Each matched or unmatched row can update, insert, or delete."
+            },
+            {
+              "type": "code",
+              "lang": "sql",
+              "caption": "Deduplicate the source, then merge into the target",
+              "code": "MERGE INTO main.sales.orders AS t\nUSING (\n  SELECT * FROM (\n    SELECT *, ROW_NUMBER() OVER (PARTITION BY order_id ORDER BY updated_at DESC) AS rn\n    FROM main.sales.orders_staging\n  ) WHERE rn = 1\n) AS s\nON t.order_id = s.order_id\nWHEN MATCHED THEN UPDATE SET *\nWHEN NOT MATCHED THEN INSERT *;"
+            },
+            {
+              "type": "callout",
+              "variant": "warning",
+              "text": "If two source rows match the same target row, `MERGE` can fail or give an unpredictable result. Always deduplicate the source first. The window function above keeps the newest row per key."
+            },
+            {
+              "type": "h",
+              "text": "File layout and maintenance"
+            },
+            {
+              "type": "p",
+              "text": "Streaming loads create many small files. A query then opens thousands of files to read a little data. `OPTIMIZE` rewrites small files into larger ones without changing the table contents."
+            },
+            {
+              "type": "p",
+              "text": "`OPTIMIZE ... ZORDER BY (customer_id)` also sorts data inside the new files so queries that filter on that column read fewer files. `VACUUM` deletes old files that are no longer referenced. The default retention is 7 days, so time travel stops working before that time."
+            },
+            {
+              "type": "code",
+              "lang": "sql",
+              "caption": "Compact the table and keep vacuum safe",
+              "code": "OPTIMIZE main.sales.orders ZORDER BY (customer_id);\n\nVACUUM main.sales.orders RETAIN 168 HOURS;\n\nDESCRIBE DETAIL main.sales.orders;"
+            },
+            {
+              "type": "p",
+              "text": "Liquid clustering is a newer layout option. You declare keys with `ALTER TABLE main.sales.orders CLUSTER BY (customer_id)`. `OPTIMIZE` then clusters incrementally. It avoids full ZORDER rewrites and lets you change keys without rewriting the table."
+            },
+            {
+              "type": "h",
+              "text": "Joins and shuffle tuning"
+            },
+            {
+              "type": "p",
+              "text": "A join on two large tables causes a shuffle, which is network and disk work. If one side is small, a broadcast join copies the small table to every worker and avoids the shuffle. Databricks enables Adaptive Query Execution (AQE) by default. AQE picks the broadcast side at run time using real data sizes."
+            },
+            {
+              "type": "p",
+              "text": "Use `spark.conf.set(\"spark.sql.autoBroadcastJoinThreshold\", \"10485760\")` to set the 10 MB default limit. Watch for skewed keys: one popular customer can make one task much slower than the rest. AQE can split skewed partitions when you enable `spark.sql.adaptive.skewJoin.enabled`."
+            },
+            {
+              "type": "h",
+              "text": "Cost controls"
+            },
+            {
+              "type": "list",
+              "items": [
+                "Use job clusters or serverless for scheduled jobs. Use all-purpose clusters only for people.",
+                "Set auto-termination for all-purpose clusters. Ten minutes idle is a good start for learners.",
+                "Use spot or preemptible worker instances for batch jobs that can retry. Keep the driver on demand.",
+                "Turn on autoscaling for variable workloads, but cap the maximum workers.",
+                "Read `system.billing.usage` to find the jobs and clusters that cost the most."
+              ]
+            },
+            {
+              "type": "p",
+              "text": "Inspect job runs with `databricks jobs list`, and look at one job with `databricks jobs get 12345`. Both commands work on the workspace from your machine."
+            }
+          ],
+          "diagram": {
+            "engine": "animated-svg",
+            "title": "From many small files to a compact clustered table",
+            "caption": "Compaction changes file layout, not row contents. Clustering sorts rows by chosen columns inside the new files.",
+            "steps": [
+              {
+                "label": "Many small files",
+                "detail": "Repeated streaming appends leave 4,000 small Parquet files in the table folder."
+              },
+              {
+                "label": "Query planning",
+                "detail": "A filter on customer_id must open many files because each file contains a wide range of keys."
+              },
+              {
+                "label": "OPTIMIZE",
+                "detail": "Delta reads the small files and writes a few large files. The commit swaps the file list."
+              },
+              {
+                "label": "Cluster by key",
+                "detail": "With CLUSTER BY or ZORDER, rows with nearby customer_id values land in the same file."
+              },
+              {
+                "label": "Query with skipping",
+                "detail": "The filter reads the min and max key per file from the log and opens only matching files."
+              },
+              {
+                "label": "VACUUM",
+                "detail": "After the retention window, old unreferenced files are deleted from storage."
+              }
+            ],
+            "staticFrame": "Six states: small files, slow scan, compact files, clustered layout, file skipping, vacuum."
+          },
+          "examples": [
+            {
+              "title": "Enable liquid clustering and cluster once",
+              "lang": "sql",
+              "code": "ALTER TABLE main.sales.orders CLUSTER BY (customer_id);\n\nOPTIMIZE main.sales.orders;\n\nSELECT customer_id, COUNT(*) AS orders\nFROM main.sales.orders\nWHERE customer_id = 'C-1042'\nGROUP BY customer_id;",
+              "explain": "Clustering tables by `customer_id` lets the second query skip files whose recorded key range does not include `C-1042`.",
+              "output": "customer_id  orders\nC-1042       17"
+            },
+            {
+              "title": "Check the table size and file count",
+              "lang": "python",
+              "code": "detail = spark.sql(\"DESCRIBE DETAIL main.sales.orders\")\n(detail\n  .select(\"numFiles\", \"sizeInBytes\", \"clusteringColumns\")\n  .show(truncate=False))",
+              "explain": "`DESCRIBE DETAIL` reports the number of files, total bytes, and clustering columns. Compare `numFiles` before and after `OPTIMIZE`.",
+              "output": "+--------+-----------+-----------------+\n|numFiles|sizeInBytes|clusteringColumns|\n+--------+-----------+-----------------+\n|348     |2147483648 |[customer_id]    |\n+--------+-----------+-----------------+"
+            }
+          ],
+          "terminal": {
+            "welcome": "Inspect jobs and warehouses with the simulator.",
+            "cwd": {
+              "linux": "~/databricks-lab",
+              "windows": "C:\\Users\\learner\\databricks-lab"
+            },
+            "commands": [
+              {
+                "name": "databricks jobs list",
+                "description": "List jobs in the workspace.",
+                "linux": "databricks jobs list",
+                "windows": "databricks jobs list",
+                "output": "ID     NAME\n12345  orders_daily_job\n12390  orders_weekly_compact"
+              },
+              {
+                "name": "databricks jobs get",
+                "description": "Show settings for one job.",
+                "linux": "databricks jobs get 12345",
+                "windows": "databricks jobs get 12345",
+                "output": "{\n  \"job_id\": 12345,\n  \"settings\": {\n    \"name\": \"orders_daily_job\",\n    \"max_concurrent_runs\": 1,\n    \"timeout_seconds\": 3600\n  }\n}"
+              },
+              {
+                "name": "databricks warehouses list",
+                "description": "List SQL warehouses available to the workspace.",
+                "linux": "databricks warehouses list",
+                "windows": "databricks warehouses list",
+                "output": "ID        NAME            CLUSTER_SIZE  STATE\nabc123    analytics-sql   Small         RUNNING"
+              }
+            ]
+          },
+          "useCases": {
+            "good": [
+              "Daily upserts from staging tables into a clean target",
+              "Receiving late corrections for orders that were already loaded",
+              "Cutting query time and file counts after many streaming runs"
+            ],
+            "avoid": [
+              {
+                "when": "Rows never change and you only append new days",
+                "instead": "a simple append write",
+                "why": "MERGE scans and matches rows; an append is cheaper and simpler when keys never repeat."
+              },
+              {
+                "when": "The table is tiny, under a few hundred MB",
+                "instead": "no clustering and light optimization",
+                "why": "Clustering and OPTIMIZE add write work with little read benefit on small files."
+              },
+              {
+                "when": "You need instant per-row lookups by primary key",
+                "instead": "a database built for point reads such as PostgreSQL",
+                "why": "Delta files are columnar and read in blocks, which suits scans more than single-row gets."
+              }
+            ]
+          },
+          "alternatives": {
+            "baseline": "Delta MERGE with liquid clustering",
+            "rows": [
+              {
+                "approach": "Partitioned table with ZORDER",
+                "pros": [
+                  "Well understood and widely documented",
+                  "Strong file skipping on partition columns"
+                ],
+                "cons": [
+                  "Partition columns are fixed at creation",
+                  "ZORDER rewrites the whole table on each run"
+                ],
+                "performance": "Fast when filters match partition and ZORDER columns",
+                "ecosystem": "Supported by all Delta versions",
+                "bestFor": "Large tables with a clear low-cardinality date partition"
+              },
+              {
+                "approach": "Full overwrite each run",
+                "pros": [
+                  "Very simple logic",
+                  "No merge conflicts"
+                ],
+                "cons": [
+                  "Rewrites all data every run",
+                  "Breaks concurrent readers for long periods"
+                ],
+                "performance": "Cost grows with total table size",
+                "ecosystem": "Works with any table format",
+                "bestFor": "Small dimension tables rebuilt from source"
+              },
+              {
+                "approach": "Iceberg with merge-on-read",
+                "pros": [
+                  "Open format with broad engine support",
+                  "Flexible row-level deletes"
+                ],
+                "cons": [
+                  "Needs Iceberg maintenance jobs",
+                  "Not the native table type in Databricks"
+                ],
+                "performance": "Comparable for upsert workloads",
+                "ecosystem": "Wide multi-engine support",
+                "bestFor": "Portable open-table strategies across engines"
+              }
+            ]
+          },
+          "references": [
+            {
+              "title": "Databricks documentation: MERGE INTO",
+              "url": "https://docs.databricks.com/aws/en/sql/language-manual/delta-merge-into",
+              "kind": "official"
+            },
+            {
+              "title": "Databricks documentation: Optimize data file layout",
+              "url": "https://docs.databricks.com/aws/en/tables/operations/optimize",
+              "kind": "official"
+            },
+            {
+              "title": "Databricks documentation: Liquid clustering",
+              "url": "https://docs.databricks.com/aws/en/tables/clustering",
+              "kind": "official"
+            },
+            {
+              "title": "Spark documentation: SQL performance tuning",
+              "url": "https://spark.apache.org/docs/latest/sql-performance-tuning.html",
+              "kind": "official"
+            },
+            {
+              "title": "Databricks documentation: Adaptive Query Execution",
+              "url": "https://docs.databricks.com/aws/en/optimizations/aqe",
+              "kind": "official"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "deep",
+      "title": "Deep — Internals and Mastery",
+      "level": 3,
+      "summary": "After this tier you can explain Spark and Delta internals, design streaming and CDC pipelines, and run tested bundle deploys with monitoring.",
+      "assumes": "The Advanced tier plus comfort reading query plans and SQL DDL.",
+      "modules": [
+        {
+          "id": "d1-spark-execution-internals",
+          "title": "Spark Execution Internals on Databricks",
+          "plainSummary": "When Spark runs a query, it turns the plan into stages and tasks, moves data between machines in a shuffle, and reports each step in the query profile.",
+          "analogy": "It is like a large kitchen on a busy night: a head chef splits orders into stations, and a pass moves plates between stations. The analogy stops at memory: Spark tasks share fixed memory pools and can spill to disk when full.",
+          "estimatedMinutes": 22,
+          "tags": [
+            "spark",
+            "internals",
+            "shuffle",
+            "memory"
+          ],
+          "explanation": [
+            {
+              "type": "p",
+              "text": "A Spark application has one driver and many executors. The driver runs the main program and schedules work. Each executor runs tasks in Java virtual machine (JVM) processes on a worker machine."
+            },
+            {
+              "type": "p",
+              "text": "When an action runs, the driver builds a directed acyclic graph (DAG) of stages. A stage is a group of tasks that need no shuffle between them. A task is one unit of work on one partition of data."
+            },
+            {
+              "type": "h",
+              "text": "Lazy lineage and the optimizer"
+            },
+            {
+              "type": "p",
+              "text": "DataFrames remember their lineage, the recipe of steps that made them. This lets Catalyst, Spark's query optimizer, see the whole query before it runs."
+            },
+            {
+              "type": "list",
+              "items": [
+                "Analysis resolves column names and types against the catalog.",
+                "Logical optimization applies rules such as filter pushdown and column pruning.",
+                "Physical planning chooses join strategies and picks the operators to run.",
+                "Whole-stage code generation turns many operators into one compiled Java method."
+              ]
+            },
+            {
+              "type": "p",
+              "text": "Tungsten manages memory in compact byte arrays outside the normal JVM heap. It reduces object overhead and garbage collection pauses. The query profile in the Databricks UI shows time, rows, and spill bytes for every operator."
+            },
+            {
+              "type": "h",
+              "text": "Shuffle"
+            },
+            {
+              "type": "p",
+              "text": "A shuffle splits a stage. Map tasks write partitioned blocks to local disk. Reduce tasks fetch their blocks over the network and combine them. Shuffle is the usual cause of slow stages and out-of-memory errors."
+            },
+            {
+              "type": "p",
+              "text": "Wide operations trigger shuffles: `groupBy`, `distinct`, `join` without broadcast, and `repartition`. Narrow operations such as `filter` and `select` stay inside a stage and move no data across the network."
+            },
+            {
+              "type": "code",
+              "lang": "python",
+              "caption": "Read the optimized plan for a join",
+              "code": "orders = spark.table(\"main.sales.orders\")\ncustomers = spark.table(\"main.sales.customers\")\n\njoined = orders.join(customers, \"customer_id\", \"left\")\n\nprint(joined.explain(\"formatted\"))\njoined.count()"
+            },
+            {
+              "type": "code",
+              "lang": "sql",
+              "caption": "Settings that affect joins and shuffles",
+              "code": "SET spark.sql.adaptive.enabled = true;\nSET spark.sql.autoBroadcastJoinThreshold = 10485760;\nSET spark.sql.adaptive.skewJoin.enabled = true;\nSET spark.sql.shuffle.partitions = 200;"
+            },
+            {
+              "type": "callout",
+              "variant": "info",
+              "text": "With Adaptive Query Execution (AQE) on, Spark merges small shuffle partitions after map tasks finish. It can also switch a join to broadcast at run time. Leave both AQE and skew handling on unless you have measured a reason to change them."
+            },
+            {
+              "type": "h",
+              "text": "Memory and spills"
+            },
+            {
+              "type": "p",
+              "text": "Each executor has one unified memory pool that execution and storage share. A large sort or hash aggregate can fill it and spill to local disk. Spill is not a failure, but heavy spill makes a stage slow."
+            },
+            {
+              "type": "p",
+              "text": "Common fixes for spill are fewer and larger partitions, filtering before joins, or a larger worker size. A skew join can also spill one huge task while other tasks sit idle. AQE skew handling splits those large partitions when enabled."
+            },
+            {
+              "type": "p",
+              "text": "You can inspect cluster details from the CLI. Run `databricks clusters list` to see clusters and `databricks clusters get 0101-a1b2c3` to see state and resources. The query profile in the UI gives operator-level numbers."
+            }
+          ],
+          "diagram": {
+            "engine": "animated-svg",
+            "title": "One job becomes stages and tasks",
+            "caption": "A shuffle splits the work into two stages. Tasks in stage two fetch their input from the map output of stage one.",
+            "steps": [
+              {
+                "label": "Action arrives",
+                "detail": "The driver builds a DAG from the DataFrame lineage behind the action."
+              },
+              {
+                "label": "Stage one tasks",
+                "detail": "Forty tasks read the files and apply the filter. Each writes shuffle blocks keyed by customer_id."
+              },
+              {
+                "label": "Shuffle fetch",
+                "detail": "Stage two tasks fetch the blocks for their key ranges from every map output over the network."
+              },
+              {
+                "label": "Aggregate and join",
+                "detail": "Each reduce task aggregates its keys and joins with the customer rows it received."
+              },
+              {
+                "label": "Result to driver",
+                "detail": "Partial results return to the driver. The driver combines them for the final answer."
+              }
+            ],
+            "staticFrame": "Five stages: DAG build, map tasks, shuffle fetch, reduce work, and driver result."
+          },
+          "examples": [
+            {
+              "title": "Inspect the physical plan in a notebook",
+              "lang": "python",
+              "code": "df = (spark.table(\"main.sales.orders\")\n      .where(\"order_date >= '2026-12-01'\")\n      .groupBy(\"customer_id\")\n      .count())\n\ndf.explain(\"formatted\")",
+              "explain": "`explain` prints the optimized plan without running the query. Look for `Exchange` nodes, which mark shuffles, and `BroadcastHashJoin` when Spark picks a broadcast join.",
+              "output": "== Physical Plan ==\nAdaptiveSparkPlan isFinalPlan=false\n+- HashAggregate(keys=[customer_id], functions=[count(1)])\n   +- Exchange hashpartitioning(customer_id, 200)\n      +- HashAggregate(keys=[customer_id], functions=[partial_count(1)])\n         +- Filter (order_date >= 2026-12-01)\n            +- FileScan parquet main.sales.orders"
+            },
+            {
+              "title": "Reduce partitions before a small aggregation",
+              "lang": "python",
+              "code": "spark.conf.set(\"spark.sql.shuffle.partitions\", \"64\")\n\nsmall = spark.table(\"main.sales.orders\").where(\"order_date = '2026-12-19'\")\nprint(small.rdd.getNumPartitions())",
+              "explain": "Fewer partitions mean fewer small tasks and less scheduling overhead. AQE can lower partition counts at run time anyway, so measure the stage time before and after.",
+              "output": "8"
+            }
+          ],
+          "terminal": {
+            "welcome": "Inspect compute details with the CLI simulator. Try `databricks clusters list` first.",
+            "cwd": {
+              "linux": "~/databricks-lab",
+              "windows": "C:\\Users\\learner\\databricks-lab"
+            },
+            "commands": [
+              {
+                "name": "databricks clusters list",
+                "description": "List clusters and their states.",
+                "linux": "databricks clusters list",
+                "windows": "databricks clusters list",
+                "output": "ID            NAME        STATE    NODES\n0101-a1b2c3   orders-lab  RUNNING  4"
+              },
+              {
+                "name": "databricks clusters get",
+                "description": "Show details for one cluster.",
+                "linux": "databricks clusters get 0101-a1b2c3",
+                "windows": "databricks clusters get 0101-a1b2c3",
+                "output": "{\n  \"cluster_id\": \"0101-a1b2c3\",\n  \"cluster_name\": \"orders-lab\",\n  \"state\": \"RUNNING\",\n  \"autoscale\": { \"min_workers\": 1, \"max_workers\": 4 },\n  \"node_type_id\": \"i3.xlarge\",\n  \"spark_version\": \"16.4.x-scala2.12\"\n}"
+              },
+              {
+                "name": "databricks jobs list",
+                "description": "List jobs that may have produced the query.",
+                "linux": "databricks jobs list",
+                "windows": "databricks jobs list",
+                "output": "ID     NAME\n12345  orders_daily_job"
+              }
+            ]
+          },
+          "useCases": {
+            "good": [
+              "Diagnosing a stage that takes far longer than the others",
+              "Choosing join strategies for large tables",
+              "Explaining why a job needs more executors or larger workers"
+            ],
+            "avoid": [
+              {
+                "when": "A query on a 50 MB table takes two seconds",
+                "instead": "wait for a profile or skip tuning",
+                "why": "Tuning internals costs time that small data does not pay back."
+              },
+              {
+                "when": "The problem is a missing partition filter",
+                "instead": "fix the query first",
+                "why": "Reading the whole table is a query bug, not an engine tuning issue."
+              },
+              {
+                "when": "Your team has no Spark experience and the job meets its SLA",
+                "instead": "keep the defaults and monitor cost",
+                "why": "Hand-tuned shuffle settings often become slower after the next runtime upgrade."
+              }
+            ]
+          },
+          "alternatives": {
+            "baseline": "Spark with AQE defaults",
+            "rows": [
+              {
+                "approach": "Manual shuffle partitioning and hand-tuned joins",
+                "pros": [
+                  "Full control for unusual data shapes",
+                  "Can help on unusual skew or very large joins"
+                ],
+                "cons": [
+                  "Brittle when data size changes",
+                  "Needs constant re-tuning"
+                ],
+                "performance": "Sometimes a little faster than defaults on fixed data",
+                "ecosystem": "Portable Spark knowledge",
+                "bestFor": "Special cases proven by measurements"
+              },
+              {
+                "approach": "SQL warehouse with Photon",
+                "pros": [
+                  "Vectorized engine tuned by Databricks",
+                  "No cluster tuning for SQL users"
+                ],
+                "cons": [
+                  "SQL workloads only",
+                  "Less control of Spark settings"
+                ],
+                "performance": "Very fast for SQL and BI queries",
+                "ecosystem": "Databricks SQL tooling",
+                "bestFor": "SQL analytics and dashboards"
+              },
+              {
+                "approach": "Single-node engine such as DuckDB",
+                "pros": [
+                  "No network shuffle",
+                  "Simple to run locally"
+                ],
+                "cons": [
+                  "Limited by one machine's memory and disk",
+                  "Not for shared multi-user pipelines"
+                ],
+                "performance": "Excellent up to one machine's limit",
+                "ecosystem": "Growing local analytics ecosystem",
+                "bestFor": "Data that fits on one strong machine"
+              }
+            ]
+          },
+          "references": [
+            {
+              "title": "Spark documentation: RDD programming guide (shuffle operations)",
+              "url": "https://spark.apache.org/docs/latest/rdd-programming-guide.html#shuffle-operations",
+              "kind": "official"
+            },
+            {
+              "title": "Spark documentation: SQL performance tuning",
+              "url": "https://spark.apache.org/docs/latest/sql-performance-tuning.html",
+              "kind": "official"
+            },
+            {
+              "title": "Databricks documentation: Adaptive Query Execution",
+              "url": "https://docs.databricks.com/aws/en/optimizations/aqe",
+              "kind": "official"
+            },
+            {
+              "title": "Databricks documentation: Query profile",
+              "url": "https://docs.databricks.com/aws/en/sql/user/queries/query-profile",
+              "kind": "official"
+            },
+            {
+              "title": "Spark documentation: Tuning Spark",
+              "url": "https://spark.apache.org/docs/latest/tuning.html",
+              "kind": "official"
+            }
+          ]
+        },
+        {
+          "id": "d2-delta-lake-internals",
+          "title": "Delta Lake Internals, Logs, and Concurrency",
+          "plainSummary": "Delta Lake keeps one log folder beside the data; each commit is a small file, and readers rebuild the table by replaying the log.",
+          "analogy": "A bank ledger records each deposit as a separate line, and a statement is built from the lines. The analogy stops at the files: Delta commits also list exact file paths and column statistics, not just totals.",
+          "estimatedMinutes": 23,
+          "tags": [
+            "delta",
+            "internals",
+            "acid",
+            "concurrency"
+          ],
+          "explanation": [
+            {
+              "type": "p",
+              "text": "Every Delta table has a folder named `_delta_log` beside its Parquet data. Commit number five is a file named `00000000000000000005.json`. The number is zero-padded so files sort in commit order."
+            },
+            {
+              "type": "p",
+              "text": "A commit file holds JSON lines called actions. An `add` action lists a data file, its size, and column statistics. A `remove` action marks a data file as no longer part of the table. Other actions record metadata, the protocol version, and commit info."
+            },
+            {
+              "type": "code",
+              "lang": "json",
+              "caption": "A small snippet from one Delta commit",
+              "code": "{\"add\":{\"path\":\"part-00003.parquet\",\"size\":48213,\"modificationTime\":1766124000000,\"dataChange\":true,\"stats\":\"{\\\"numRecords\\\":398,\\\"minValues\\\":{\\\"order_date\\\":\\\"2026-12-19\\\"}}\"}}\n{\"remove\":{\"path\":\"part-00001.parquet\",\"deletionTimestamp\":1766124000000,\"dataChange\":true}}"
+            },
+            {
+              "type": "h",
+              "text": "Snapshots and checkpoints"
+            },
+            {
+              "type": "p",
+              "text": "A reader builds a snapshot by taking the checkpoint and replaying the commits after it. Delta writes a checkpoint roughly every ten commits by default. The checkpoint is a Parquet file holding the current file list, which makes startup fast."
+            },
+            {
+              "type": "p",
+              "text": "Updates that change rows in a large file write a new file with the changed rows and mark the old file removed. Readers on older snapshots still see the old file until they refresh. This is how readers and writers avoid blocking each other."
+            },
+            {
+              "type": "h",
+              "text": "Optimistic concurrency"
+            },
+            {
+              "type": "p",
+              "text": "Two writers can read the same snapshot and prepare changes at the same time. Each writes new files first, then tries to commit a new log version. The commit succeeds only if the version is still free."
+            },
+            {
+              "type": "p",
+              "text": "The default isolation level is WriteSerializable. Pure appends to disjoint data both succeed. Two writers changing the same rows or files conflict, and one commit fails. The writer can retry its transaction from a fresh snapshot, or the job can fail for the caller to handle."
+            },
+            {
+              "type": "code",
+              "lang": "sql",
+              "caption": "Inspect file sizes and log settings",
+              "code": "DESCRIBE DETAIL main.sales.orders;\n\nSHOW TBLPROPERTIES main.sales.orders;\n\nSELECT version, timestamp, operation\nFROM (DESCRIBE HISTORY main.sales.orders)\nORDER BY version DESC\nLIMIT 5;"
+            },
+            {
+              "type": "callout",
+              "variant": "warning",
+              "text": "`VACUUM` deletes data files that no current snapshot references and that are older than the retention threshold. Readers that still hold an old snapshot can then fail to read those files. Do not vacuum with a very short retention if long queries run against the table."
+            },
+            {
+              "type": "p",
+              "text": "Deletion vectors let Delta mark deleted rows inside a file without rewriting the whole file. A small side file records which row positions are deleted. Readers skip those positions when they scan the data file. `OPTIMIZE` can later rewrite files and remove the deletion vectors."
+            },
+            {
+              "type": "p",
+              "text": "Use the CLI to check table metadata. `databricks tables get main.sales.orders` shows the storage location and type. `databricks tables list main sales` shows all tables in the schema."
+            }
+          ],
+          "diagram": {
+            "engine": "animated-svg",
+            "title": "Two writers race to commit",
+            "caption": "The commit for version 8 succeeds. The writer that also targeted version 8 must re-check against the new snapshot before it can commit version 9.",
+            "steps": [
+              {
+                "label": "Both read snapshot 7",
+                "detail": "Writer A and writer B both read version 7 of the table."
+              },
+              {
+                "label": "Both write files",
+                "detail": "Each writer writes new Parquet files with unique names. No lock is taken yet."
+              },
+              {
+                "label": "A commits version 8",
+                "detail": "Writer A adds its log entry first. Version 8 now lists its added and removed files."
+              },
+              {
+                "label": "B checks conflict",
+                "detail": "Writer B tries to commit version 8 too, but the version is taken. B checks whether its changes conflict with A's changes."
+              },
+              {
+                "label": "B retries or fails",
+                "detail": "If B changed the same rows, it retries from snapshot 8 or fails. Otherwise it commits version 9."
+              }
+            ],
+            "staticFrame": "Five states: shared snapshot, file writes, first commit wins, conflict check, retry or failure."
+          },
+          "examples": [
+            {
+              "title": "See which files a query reads",
+              "lang": "sql",
+              "code": "EXPLAIN EXTENDED\nSELECT order_id, amount\nFROM main.sales.orders\nWHERE customer_id = 'C-1042';",
+              "explain": "The plan lists the input files and the filters pushed down to the scan. If the table is clustered by `customer_id`, most files disappear from the scan list.",
+              "output": "Scan main.sales.orders [filters=customer_id = C-1042]\n  FileScan parquet ... part-00012.parquet\n  FileScan parquet ... part-00037.parquet\n  PartitionFilters: []\n  DataFilters: [isnotnull(customer_id), (customer_id = C-1042)]"
+            },
+            {
+              "title": "Read table properties",
+              "lang": "python",
+              "code": "props = spark.sql(\"SHOW TBLPROPERTIES main.sales.orders\").collect()\nfor row in props:\n    print(f\"{row.key} = {row.value}\")",
+              "explain": "Table properties show settings such as the minimum reader and writer protocol versions, deletion vectors, and clustering columns.",
+              "output": "delta.minReaderVersion = 3\ndelta.minWriterVersion = 7\ndelta.enableDeletionVectors = true\ndelta.feature.clusteringColumns = [\"customer_id\"]"
+            }
+          ],
+          "terminal": {
+            "welcome": "Inspect table metadata with the simulator. Try `databricks tables get main.sales.orders`.",
+            "cwd": {
+              "linux": "~/databricks-lab",
+              "windows": "C:\\Users\\learner\\databricks-lab"
+            },
+            "commands": [
+              {
+                "name": "databricks tables get",
+                "description": "Show format, location, and type for one table.",
+                "linux": "databricks tables get main.sales.orders",
+                "windows": "databricks tables get main.sales.orders",
+                "output": "{\n  \"name\": \"orders\",\n  \"catalog_name\": \"main\",\n  \"schema_name\": \"sales\",\n  \"table_type\": \"MANAGED\",\n  \"data_source_format\": \"DELTA\",\n  \"storage_location\": \"s3://company-lakehouse/main/sales/orders\"\n}"
+              },
+              {
+                "name": "databricks tables list",
+                "description": "List tables in the sales schema.",
+                "linux": "databricks tables list main sales",
+                "windows": "databricks tables list main sales",
+                "output": "NAME            TABLE_TYPE\norders          MANAGED\nsilver_orders   MANAGED\nbronze_orders   MANAGED"
+              },
+              {
+                "name": "databricks fs ls",
+                "description": "List the Delta log folder if you have access.",
+                "linux": "databricks fs ls dbfs:/Volumes/main/raw/_meta/checkpoints/bronze_orders",
+                "windows": "databricks fs ls dbfs:/Volumes/main/raw/_meta/checkpoints/bronze_orders",
+                "output": "0\n1\n2\ncommits\nmetadata\nsources"
+              }
+            ]
+          },
+          "useCases": {
+            "good": [
+              "Understanding why a merge conflicts under concurrent writes",
+              "Planning vacuum retention around long-running readers",
+              "Debugging why a query reads more files than expected"
+            ],
+            "avoid": [
+              {
+                "when": "You only write append-only streams and never update rows",
+                "instead": "keep append-only tables and use the log for audit only",
+                "why": "Concurrency conflicts and deletion vectors matter less when rows never change."
+              },
+              {
+                "when": "The table is a small reference list read by one job",
+                "instead": "treat it as a plain small file or table",
+                "why": "Detailed log tuning pays off at large file counts, not for a few files per day."
+              },
+              {
+                "when": "You need strict serializable behavior on every write from many writers",
+                "instead": "a transactional database",
+                "why": "Delta's optimistic model is built for large file writes, not many tiny competing transactions."
+              }
+            ]
+          },
+          "alternatives": {
+            "baseline": "Delta Lake transaction log",
+            "rows": [
+              {
+                "approach": "Apache Iceberg metadata files",
+                "pros": [
+                  "Open specification with snapshot manifests",
+                  "Supports hidden partitioning and multiple engines"
+                ],
+                "cons": [
+                  "Metadata layout and maintenance tools differ",
+                  "Fewer Databricks-native features"
+                ],
+                "performance": "Comparable for scans and time travel",
+                "ecosystem": "Broad engine support",
+                "bestFor": "Multi-engine open table deployments"
+              },
+              {
+                "approach": "Apache Hudi timeline",
+                "pros": [
+                  "Built around upserts with timeline metadata",
+                  "Handles incremental pulls well"
+                ],
+                "cons": [
+                  "Table services need careful scheduling",
+                  "Less common in Databricks shops"
+                ],
+                "performance": "Strong for frequent upserts",
+                "ecosystem": "Mostly outside Databricks",
+                "bestFor": "Hudi-based lakes in other ecosystems"
+              },
+              {
+                "approach": "Traditional database storage engine",
+                "pros": [
+                  "Mature locking and isolation",
+                  "Fast row lookups"
+                ],
+                "cons": [
+                  "Costs scale poorly for huge analytic scans",
+                  "Tight coupling of storage and compute"
+                ],
+                "performance": "Best for small transactional reads and writes",
+                "ecosystem": "Wide enterprise tooling",
+                "bestFor": "Operational applications, not analytic lakes"
+              }
+            ]
+          },
+          "references": [
+            {
+              "title": "Delta Lake protocol specification (GitHub)",
+              "url": "https://github.com/delta-io/delta/blob/master/PROTOCOL.md",
+              "kind": "spec"
+            },
+            {
+              "title": "Databricks documentation: Delta Lake internals and concurrency",
+              "url": "https://docs.databricks.com/aws/en/optimizations/isolation/isolation-levels",
+              "kind": "official"
+            },
+            {
+              "title": "Databricks documentation: Vacuum",
+              "url": "https://docs.databricks.com/aws/en/tables/operations/vacuum",
+              "kind": "official"
+            },
+            {
+              "title": "Databricks documentation: Deletion vectors",
+              "url": "https://docs.databricks.com/aws/en/tables/features/deletion-vectors",
+              "kind": "official"
+            },
+            {
+              "title": "Delta Lake: High-Performance ACID Table Storage over Cloud Object Stores (VLDB 2020)",
+              "url": "https://www.vldb.org/pvldb/vol13/p3411-armbrust.pdf",
+              "kind": "article"
+            }
+          ]
+        },
+        {
+          "id": "d3-streaming-state-and-cdc",
+          "title": "Streaming State, Watermarks, and Change Data Capture",
+          "plainSummary": "Structured Streaming runs a query again and again on new data, keeps progress in a checkpoint, and uses watermarks and state to handle late and changing records.",
+          "analogy": "A checkpoint is like a bookmark in a live feed of news: on restart you continue after the last story you handled. The analogy stops at state: for running totals and dedup, Spark must also remember earlier keys, not just the last position.",
+          "estimatedMinutes": 24,
+          "tags": [
+            "streaming",
+            "cdc",
+            "state",
+            "checkpoints"
+          ],
+          "explanation": [
+            {
+              "type": "p",
+              "text": "Structured Streaming treats a stream as an unbounded table. You write a query as if it reads a static table. Spark runs it as a series of small batches, reading only new input each time."
+            },
+            {
+              "type": "p",
+              "text": "The driver records progress in a checkpoint folder. The checkpoint holds input offsets, commit records, and any state store data. A restart resumes from the saved offsets, so each record is processed once for well-behaved sources and sinks."
+            },
+            {
+              "type": "h",
+              "text": "Triggers"
+            },
+            {
+              "type": "list",
+              "items": [
+                "Default trigger: run micro-batches back to back as fast as the source provides data.",
+                "Processing-time trigger: start a batch every fixed interval, such as 5 minutes.",
+                "AvailableNow trigger: process all data present, then stop the stream cleanly.",
+                "Continuous trigger: a low-latency mode with at-least-once guarantees."
+              ]
+            },
+            {
+              "type": "code",
+              "lang": "python",
+              "caption": "Streaming deduplication with a watermark",
+              "code": "from pyspark.sql import functions as F\n\norders = (\n    spark.readStream.table(\"main.sales.bronze_orders\")\n    .withWatermark(\"event_time\", \"10 minutes\")\n    .dropDuplicatesWithinWatermark([\"order_id\"])\n)\n\n(\n    orders.writeStream.format(\"delta\")\n    .option(\"checkpointLocation\", \"/Volumes/main/raw/_meta/checkpoints/silver_orders\")\n    .trigger(availableNow=True)\n    .toTable(\"main.sales.silver_orders\")\n)"
+            },
+            {
+              "type": "p",
+              "text": "A watermark tells Spark how late data may arrive, based on an event-time column in the rows. Events later than the watermark are treated as too late for stateful operations. The watermark also lets Spark clean old keys from state, so state does not grow forever."
+            },
+            {
+              "type": "callout",
+              "variant": "warning",
+              "text": "Stateful operations need state that survives a restart. A large number of distinct keys, very long allowed lateness, or a small cluster can make state big and slow. Watch state size in the streaming query progress metrics."
+            },
+            {
+              "type": "h",
+              "text": "Change data capture"
+            },
+            {
+              "type": "p",
+              "text": "Operational databases record inserts, updates, and deletes. Change data capture (CDC) brings those changes into the lake so tables mirror the source over time. There are two common patterns on Databricks."
+            },
+            {
+              "type": "p",
+              "text": "For tables that need full history, enable Change Data Feed on the Delta table. Set `delta.enableChangeDataFeed = true` in the table properties. Then read changes with `table_changes('main.sales.orders', 5, 9)` or the streaming `readChangeFeed` option."
+            },
+            {
+              "type": "code",
+              "lang": "sql",
+              "caption": "Apply source changes with APPLY CHANGES in a pipeline",
+              "code": "ALTER TABLE main.sales.orders\nSET TBLPROPERTIES (delta.enableChangeDataFeed = true);\n\nCREATE OR REFRESH STREAMING TABLE silver_customers;\n\nAPPLY CHANGES INTO LIVE.silver_customers\nFROM STREAM read_files('/Volumes/main/raw/landing/customers_cdc', format => 'json')\nKEYS (customer_id)\nSEQUENCE BY updated_at\nCOLUMNS * EXCEPT (op, updated_at)\nSTORED AS SCD TYPE 2;"
+            },
+            {
+              "type": "p",
+              "text": "The `APPLY CHANGES` clause in a pipeline handles updates and deletes from a CDC stream. `SEQUENCE BY` keeps events in the order they happened at the source. `SCD TYPE 2` keeps previous versions as rows with start and end times."
+            },
+            {
+              "type": "p",
+              "text": "From the CLI, check jobs with `databricks jobs list` and one run with `databricks jobs get 12345`. A failed stream keeps its checkpoint, so fix the cause and rerun the same job."
+            }
+          ],
+          "diagram": {
+            "engine": "animated-svg",
+            "title": "Checkpoint, watermark, and state across a restart",
+            "caption": "The checkpoint resumes reading where the last batch ended. The watermark advances with event time, and old state keys are dropped.",
+            "steps": [
+              {
+                "label": "Read new offsets",
+                "detail": "Batch 12 reads the next range of input. Offsets are recorded before records are processed."
+              },
+              {
+                "label": "Use state",
+                "detail": "Each event looks up its key in the state store to update running values or remove duplicates."
+              },
+              {
+                "label": "Advance watermark",
+                "detail": "Max event time minus 10 minutes becomes the new watermark. Older state keys are dropped."
+              },
+              {
+                "label": "Commit batch",
+                "detail": "Output rows commit to Delta and the batch record commits to the checkpoint."
+              },
+              {
+                "label": "Restart and resume",
+                "detail": "After a failure, the stream reads the checkpoint and starts at batch 13. No committed batch repeats."
+              }
+            ],
+            "staticFrame": "Five states: new offsets, state lookup, watermark advance, commit, resume after restart."
+          },
+          "examples": [
+            {
+              "title": "Read change data between two versions",
+              "lang": "sql",
+              "code": "ALTER TABLE main.sales.orders\nSET TBLPROPERTIES (delta.enableChangeDataFeed = true);\n\nSELECT _change_type, order_id, amount\nFROM table_changes('main.sales.orders', 5, 9)\nORDER BY _commit_version, order_id;",
+              "explain": "`table_changes` returns one row per insert, update, or delete between the two versions. `_change_type` explains the operation, such as `insert` or `update_postimage`.",
+              "output": "_change_type      order_id  amount\ninsert            O-2001    59.90\nupdate_postimage  O-1002    74.50\ndelete            O-0998    12.00"
+            },
+            {
+              "title": "Stream from Kafka into a bronze table",
+              "lang": "python",
+              "code": "raw = (\n    spark.readStream.format(\"kafka\")\n    .option(\"kafka.bootstrap.servers\", dbutils.secrets.get(\"kafka\", \"bootstrap\"))\n    .option(\"subscribe\", \"orders-events\")\n    .load()\n    .selectExpr(\"CAST(value AS STRING) AS payload\", \"timestamp AS kafka_time\")\n)\n\n(\n    raw.writeStream.format(\"delta\")\n    .option(\"checkpointLocation\", \"/Volumes/main/raw/_meta/checkpoints/orders_events\")\n    .toTable(\"main.sales.orders_events\")\n)",
+              "explain": "The Kafka source keeps the topic offsets in the checkpoint. Store connection strings in a secret scope so the notebook holds no credentials.",
+              "output": "Stream started. Checkpoint saved at dbfs:/Volumes/main/raw/_meta/checkpoints/orders_events"
+            }
+          ],
+          "terminal": {
+            "welcome": "Explore streaming job and cluster state with the CLI simulator.",
+            "cwd": {
+              "linux": "~/databricks-lab",
+              "windows": "C:\\Users\\learner\\databricks-lab"
+            },
+            "commands": [
+              {
+                "name": "databricks jobs list",
+                "description": "List jobs that may include streaming tasks.",
+                "linux": "databricks jobs list",
+                "windows": "databricks jobs list",
+                "output": "ID     NAME\n12345  orders_stream_job\n12390  orders_daily_job"
+              },
+              {
+                "name": "databricks jobs get",
+                "description": "Show the job settings and schedule.",
+                "linux": "databricks jobs get 12345",
+                "windows": "databricks jobs get 12345",
+                "output": "{\n  \"job_id\": 12345,\n  \"settings\": {\n    \"name\": \"orders_stream_job\",\n    \"max_concurrent_runs\": 1\n  }\n}"
+              },
+              {
+                "name": "databricks fs ls",
+                "description": "List checkpoint files for a streaming query.",
+                "linux": "databricks fs ls dbfs:/Volumes/main/raw/_meta/checkpoints/bronze_orders",
+                "windows": "databricks fs ls dbfs:/Volumes/main/raw/_meta/checkpoints/bronze_orders",
+                "output": "0\n1\n2\ncommits\nmetadata\nsources"
+              }
+            ]
+          },
+          "useCases": {
+            "good": [
+              "Near-real-time ingestion from Kafka or event hubs into Delta",
+              "Mirroring source databases into the lake with inserts, updates, and deletes",
+              "Deduplicating events that arrive late or out of order"
+            ],
+            "avoid": [
+              {
+                "when": "A nightly file drop is enough for the business",
+                "instead": "Auto Loader with availableNow",
+                "why": "Always-on streaming clusters cost more than a scheduled batch job for daily reporting."
+              },
+              {
+                "when": "State must hold millions of keys for weeks",
+                "instead": "a compacted table refreshed in batch plus a serving database",
+                "why": "Huge long-lived streaming state is expensive and slow to restore."
+              },
+              {
+                "when": "The source has no reliable keys or ordering columns",
+                "instead": "a batch reconciliation job",
+                "why": "CDC sinks need keys and sequence values to apply changes correctly."
+              }
+            ]
+          },
+          "alternatives": {
+            "baseline": "Structured Streaming on Databricks",
+            "rows": [
+              {
+                "approach": "Batch ingestion every 15 minutes",
+                "pros": [
+                  "Simple triggers and retries",
+                  "Cheaper compute with availableNow"
+                ],
+                "cons": [
+                  "Higher data latency",
+                  "Dedup and merge logic is manual"
+                ],
+                "performance": "Good for minute-level freshness",
+                "ecosystem": "Works with jobs and bundles",
+                "bestFor": "Teams that need fresh data, not instant data"
+              },
+              {
+                "approach": "Kafka Connect with a JDBC or Delta sink",
+                "pros": [
+                  "Managed connectors and offsets",
+                  "Low latency"
+                ],
+                "cons": [
+                  "Another system to run",
+                  "Limited complex transformations"
+                ],
+                "performance": "Low latency for straight copies",
+                "ecosystem": "Large connector community",
+                "bestFor": "Simple source-to-sink replication"
+              },
+              {
+                "approach": "Managed CDC service (for example Fivetran or Debezium plus Airflow)",
+                "pros": [
+                  "Many ready source connectors",
+                  "Handles source log reading for you"
+                ],
+                "cons": [
+                  "Extra licence cost",
+                  "Less control over lakehouse tables"
+                ],
+                "performance": "Depends on service tier and scheduler",
+                "ecosystem": "Wide connector coverage",
+                "bestFor": "Many SaaS sources with a small team"
+              }
+            ]
+          },
+          "references": [
+            {
+              "title": "Spark documentation: Structured Streaming programming guide",
+              "url": "https://spark.apache.org/docs/latest/streaming/index.html",
+              "kind": "official"
+            },
+            {
+              "title": "Databricks documentation: Structured Streaming",
+              "url": "https://docs.databricks.com/aws/en/structured-streaming/",
+              "kind": "official"
+            },
+            {
+              "title": "Databricks documentation: Change Data Feed",
+              "url": "https://docs.databricks.com/aws/en/tables/features/change-data-feed",
+              "kind": "official"
+            },
+            {
+              "title": "Databricks documentation: Pipeline CDC with APPLY CHANGES",
+              "url": "https://docs.databricks.com/aws/en/ldp/cdc",
+              "kind": "official"
+            },
+            {
+              "title": "Databricks documentation: Streaming state and watermarks",
+              "url": "https://docs.databricks.com/aws/en/structured-streaming/watermarks",
+              "kind": "official"
+            }
+          ]
+        },
+        {
+          "id": "d4-testing-cicd-and-operations",
+          "title": "Testing, CI/CD, and Production Operations",
+          "plainSummary": "Treat notebooks and jobs as code: test them, deploy them with bundles and a pipeline, and watch runs, cost, and access in system tables.",
+          "analogy": "It is like a restaurant kitchen with a written recipe book and health checks: each dish is tested before service, and a checklist covers the opening. The analogy stops at the cloud: production failures also show up in logs and billing tables you can query.",
+          "estimatedMinutes": 23,
+          "tags": [
+            "testing",
+            "ci-cd",
+            "bundles",
+            "operations"
+          ],
+          "explanation": [
+            {
+              "type": "p",
+              "text": "A production platform needs code review, tests, and repeatable deploys. Databricks Asset Bundles describe jobs, pipelines, notebooks, and schedules in YAML and files under one folder. One command deploys the whole set to a target workspace."
+            },
+            {
+              "type": "h",
+              "text": "Bundle basics"
+            },
+            {
+              "type": "code",
+              "lang": "yaml",
+              "caption": "A minimal databricks.yml with dev and prod targets",
+              "code": "bundle:\n  name: orders-pipeline\n\ninclude:\n  - resources/*.yml\n\ntargets:\n  dev:\n    mode: development\n    default: true\n    workspace:\n      host: ${var.dev_host}\n  prod:\n    mode: production\n    workspace:\n      host: ${var.prod_host}\n      root_path: /Workspace/Production/orders-pipeline\n\nvariables:\n  dev_host:\n    description: Dev workspace URL\n  prod_host:\n    description: Prod workspace URL"
+            },
+            {
+              "type": "p",
+              "text": "A development target usually prefixes resource names with your user name, so two people do not collide. A production target uses the final names and can require a run-as identity. Deploy with `databricks bundle deploy -t dev`. Promote the same bundle to `-t prod` from CI after review."
+            },
+            {
+              "type": "h",
+              "text": "Testing"
+            },
+            {
+              "type": "p",
+              "text": "Keep transformation logic in plain Python functions that take and return DataFrames. Then a pytest suite can call them with small input DataFrames. Run the tests locally with a local Spark session, or as a task in a CI job."
+            },
+            {
+              "type": "code",
+              "lang": "python",
+              "caption": "A small pytest check for a transformation",
+              "code": "from datetime import date\nfrom pyspark.sql import SparkSession\nfrom src.transforms import clean_orders\n\ndef test_clean_orders_drops_bad_amounts():\n    spark = SparkSession.builder.master(\"local[1]\").appName(\"test\").getOrCreate()\n    rows = [\n        (\"O-1\", \"C-1\", \"10.50\", \"2026-12-19\"),\n        (\"O-2\", \"C-2\", \"-3.00\", \"2026-12-19\"),\n    ]\n    columns = [\"order_id\", \"customer_id\", \"amount\", \"order_date\"]\n    source = spark.createDataFrame(rows, columns)\n    result = clean_orders(source)\n    assert [r.order_id for r in result.collect()] == [\"O-1\"]"
+            },
+            {
+              "type": "p",
+              "text": "For data-quality checks on real tables, write SQL assertions that return a count of bad rows. A job task can fail when the count is above zero. Keep the checks with the pipeline definition so a schema change also updates its test."
+            },
+            {
+              "type": "h",
+              "text": "CI/CD pipeline"
+            },
+            {
+              "type": "p",
+              "text": "A typical GitHub Actions workflow installs the Databricks CLI on the runner, validates the bundle, runs unit tests, deploys to dev, and then deploys to prod after approval. Store the workspace URL and a token or service principal credential in repository secrets."
+            },
+            {
+              "type": "code",
+              "lang": "yaml",
+              "caption": "A GitHub Actions workflow that validates and deploys a bundle",
+              "code": "name: deploy-bundle\n\non:\n  push:\n    branches: [main]\n\njobs:\n  deploy:\n    runs-on: ubuntu-latest\n    env:\n      DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}\n      DATABRICKS_TOKEN: ${{ secrets.DATABRICKS_TOKEN }}\n    steps:\n      - uses: actions/checkout@v4\n      - uses: actions/setup-python@v5\n        with:\n          python-version: \"3.11\"\n      - name: Install tools\n        run: |\n          pip install pytest pyspark databricks-cli\n          curl -fsSL https://raw.githubusercontent.com/databricks/setup-cli/main/install.sh | sh\n      - name: Test\n        run: pytest -q\n      - name: Validate bundle\n        run: databricks bundle validate -t prod\n      - name: Deploy bundle\n        run: databricks bundle deploy -t prod"
+            },
+            {
+              "type": "h",
+              "text": "Observability and cost"
+            },
+            {
+              "type": "p",
+              "text": "Databricks system tables live in the `system` catalog. `system.billing.usage` lists usage by SKU and cluster. `system.access.audit` records access events. `system.lakeflow.job_run_timeline` records job runs and task outcomes."
+            },
+            {
+              "type": "list",
+              "items": [
+                "Job failure alerts: add email or webhook notifications on job failure.",
+                "Run history: check duration, retries, and which task failed.",
+                "Query history: find slow or expensive SQL queries by warehouse.",
+                "Audit logs: review who changed grants or read sensitive tables.",
+                "Cost review: group `system.billing.usage` by cluster or tag every month."
+              ]
+            },
+            {
+              "type": "callout",
+              "variant": "warning",
+              "text": "Do not commit tokens or secrets in bundle files. Use secret scopes for secrets a notebook reads at run time. Use OAuth service principal credentials or a stored secret for CI. Rotate credentials when a team member leaves."
+            },
+            {
+              "type": "p",
+              "text": "For disaster recovery, make the storage bucket and Unity Catalog metastore setup part of a documented plan. Delta `DEEP CLONE` copies a table across catalogs or regions, including its history. Test a restore before you need it."
+            },
+            {
+              "type": "p",
+              "text": "From the CLI, check the bundle with `databricks bundle validate` and deploy with `databricks bundle deploy -t prod`. Run the job with `databricks bundle run orders_daily_job -t prod`. Local tests run with `pytest -q`."
+            }
+          ],
+          "diagram": {
+            "engine": "animated-svg",
+            "title": "A change moves from pull request to prod",
+            "caption": "The same bundle is tested, validated, deployed to dev, and promoted to prod. System tables show what happened after the run.",
+            "steps": [
+              {
+                "label": "Commit and pull request",
+                "detail": "A developer commits a notebook or YAML change and opens a pull request."
+              },
+              {
+                "label": "CI runs tests",
+                "detail": "GitHub Actions installs tools, runs pytest, and validates the bundle for the prod target."
+              },
+              {
+                "label": "Deploy to dev",
+                "detail": "The workflow deploys the bundle to the dev target where a developer runs the job."
+              },
+              {
+                "label": "Promote to prod",
+                "detail": "After review, the same files deploy to the prod target with a service principal."
+              },
+              {
+                "label": "Monitor run",
+                "detail": "Job run results and task failures write to system tables. Alerts fire on failure."
+              },
+              {
+                "label": "Review cost",
+                "detail": "Billing usage data shows the cost of the run and points to clusters to resize."
+              }
+            ],
+            "staticFrame": "Six states: pull request, tests, dev deploy, prod deploy, run monitoring, cost review."
+          },
+          "examples": [
+            {
+              "title": "Assert a data-quality rule in SQL",
+              "lang": "sql",
+              "code": "SELECT COUNT(*) AS bad_rows\nFROM main.sales.silver_orders\nWHERE amount <= 0 OR order_id IS NULL;",
+              "explain": "A job task can raise an error when `bad_rows` is not zero. This makes a quality rule part of the job, not just a dashboard number.",
+              "output": "bad_rows\n0"
+            },
+            {
+              "title": "Find the most expensive clusters last month",
+              "lang": "sql",
+              "code": "SELECT usage_date, sku_name, SUM(usage_quantity) AS dbus\nFROM system.billing.usage\nWHERE usage_date >= add_months(current_date(), -1)\nGROUP BY usage_date, sku_name\nORDER BY dbus DESC\nLIMIT 10;",
+              "explain": "`system.billing.usage` stores usage in Databricks Units (DBUs). Join it with `system.compute.clusters` to see cluster names and owners.",
+              "output": "usage_date  sku_name                 dbus\n2026-12-18  ALL_PURPOSE_COMPUTE       184.5\n2026-12-18  JOBS_COMPUTE               72.0\n2026-12-18  SQL_COMPUTE                31.2"
+            }
+          ],
+          "terminal": {
+            "welcome": "Practice a safe deploy loop with the CLI simulator.",
+            "cwd": {
+              "linux": "~/databricks-lab/orders-bundle",
+              "windows": "C:\\Users\\learner\\databricks-lab\\orders-bundle"
+            },
+            "commands": [
+              {
+                "name": "pytest -q",
+                "description": "Run the local unit tests for transformation functions.",
+                "linux": "pytest -q",
+                "windows": "pytest -q",
+                "output": "..                                                                       [100%]\n2 passed in 4.21s"
+              },
+              {
+                "name": "databricks bundle validate",
+                "description": "Check bundle YAML before deploy.",
+                "linux": "databricks bundle validate -t prod",
+                "windows": "databricks bundle validate -t prod",
+                "output": "Name: orders-pipeline\nTarget: prod\nValidation OK!"
+              },
+              {
+                "name": "databricks bundle deploy",
+                "description": "Deploy the bundle to production.",
+                "linux": "databricks bundle deploy -t prod",
+                "windows": "databricks bundle deploy -t prod",
+                "output": "Uploading files...\nDeploying resources...\n  jobs.orders_daily_job -> updated\nDone."
+              },
+              {
+                "name": "databricks bundle run",
+                "description": "Run the production job after deploy.",
+                "linux": "databricks bundle run orders_daily_job -t prod",
+                "windows": "databricks bundle run orders_daily_job -t prod",
+                "output": "Run URL: https://my-workspace.cloud.databricks.com/jobs/12345/runs/67901\nTask load_orders: TERMINATED (SUCCESS)\nTask check_revenue: TERMINATED (SUCCESS)"
+              }
+            ]
+          },
+          "useCases": {
+            "good": [
+              "Teams that deploy jobs and pipelines through pull requests",
+              "Platforms where data quality rules must fail a pipeline run",
+              "Organisations that need audit and cost reports from tables"
+            ],
+            "avoid": [
+              {
+                "when": "One person runs a one-off notebook for a quick question",
+                "instead": "interactive workspace work",
+                "why": "A full CI/CD pipeline adds process that one experiment does not need."
+              },
+              {
+                "when": "The team has no shared repo and tests everything by hand",
+                "instead": "start with version control and one smoke test",
+                "why": "Adding a deploy pipeline before version control hides changes instead of tracking them."
+              },
+              {
+                "when": "Compliance forces all changes through a separate release tool",
+                "instead": "call the bundle deploy from that tool",
+                "why": "Two release tools that both own production state create conflicts."
+              }
+            ]
+          },
+          "alternatives": {
+            "baseline": "Databricks Asset Bundles with GitHub Actions",
+            "rows": [
+              {
+                "approach": "Terraform with the Databricks provider",
+                "pros": [
+                  "Fits companies that already use Terraform",
+                  "Strong state tracking for infrastructure"
+                ],
+                "cons": [
+                  "More verbose for notebooks and pipelines",
+                  "State file management adds work"
+                ],
+                "performance": "No runtime impact",
+                "ecosystem": "Large infrastructure-as-code community",
+                "bestFor": "Platform teams managing workspaces and cloud resources together"
+              },
+              {
+                "approach": "Manual deploy by exporting notebooks",
+                "pros": [
+                  "No tooling setup",
+                  "Fast for one person"
+                ],
+                "cons": [
+                  "Easy to overwrite others' changes",
+                  "No review or repeatability"
+                ],
+                "performance": "No runtime impact",
+                "ecosystem": "Built into the workspace UI",
+                "bestFor": "Learning and short experiments only"
+              },
+              {
+                "approach": "Databricks CLI scripts calling the REST API",
+                "pros": [
+                  "Full API coverage",
+                  "Language agnostic"
+                ],
+                "cons": [
+                  "You write deploy order and idempotency",
+                  "Needs maintenance as APIs change"
+                ],
+                "performance": "No runtime impact",
+                "ecosystem": "Works with any scripting language",
+                "bestFor": "Automation the bundle format does not cover"
+              }
+            ]
+          },
+          "references": [
+            {
+              "title": "Databricks documentation: Databricks Asset Bundles",
+              "url": "https://docs.databricks.com/aws/en/dev-tools/bundles/",
+              "kind": "official"
+            },
+            {
+              "title": "Databricks documentation: Bundle configuration reference",
+              "url": "https://docs.databricks.com/aws/en/dev-tools/bundles/reference",
+              "kind": "official"
+            },
+            {
+              "title": "Databricks documentation: System tables",
+              "url": "https://docs.databricks.com/aws/en/admin/system-tables",
+              "kind": "official"
+            },
+            {
+              "title": "Databricks documentation: Billing usage system table",
+              "url": "https://docs.databricks.com/aws/en/admin/system-tables/billing",
+              "kind": "official"
+            },
+            {
+              "title": "Databricks documentation: CI/CD for bundles",
+              "url": "https://docs.databricks.com/aws/en/dev-tools/bundles/ci-cd",
+              "kind": "official"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,378 @@
+{
+  "meta": {
+    "topic": "Databricks",
+    "slug": "databricks"
+  },
+  "quizzes": [
+    {
+      "id": "q-basic",
+      "tier": "basic",
+      "title": "Basic Tier Check",
+      "moduleIds": [
+        "b1-what-is-databricks",
+        "b2-workspace-notebooks-clusters",
+        "b3-spark-dataframes-and-sql",
+        "b4-delta-lake-tables"
+      ],
+      "questions": [
+        {
+          "id": "q-basic-1",
+          "type": "mcq",
+          "prompt": "Which statement best describes the Databricks lakehouse design?",
+          "options": [
+            "It stores data in a proprietary format that only Databricks can read",
+            "It keeps data in cheap cloud storage and adds a table layer with transactions and permissions",
+            "It runs everything on one large virtual machine per workspace",
+            "It requires you to install and patch Spark on your own servers"
+          ],
+          "answerIndex": 1,
+          "explanation": "A lakehouse stores files in cloud object storage such as S3 or ADLS. A table, catalog, and compute layer add transactions, schema control, and security on top of those files.",
+          "difficulty": "easy",
+          "tags": [
+            "lakehouse",
+            "concepts"
+          ]
+        },
+        {
+          "id": "q-basic-2",
+          "type": "mcq",
+          "prompt": "In a PySpark notebook, what happens when you call `df.filter(...)` and then `df.groupBy(...)`?",
+          "options": [
+            "Spark runs two jobs and stores both results on disk",
+            "Spark builds a lazy plan and moves no data until an action runs",
+            "The cluster starts and shuts down for each method call",
+            "Spark copies the data to your browser for each step"
+          ],
+          "answerIndex": 1,
+          "explanation": "Transformations such as `filter` and `groupBy` are lazy. They add steps to a plan. Spark only executes the plan when an action such as `count`, `show`, or `write` is called.",
+          "difficulty": "easy",
+          "tags": [
+            "dataframes",
+            "lazy"
+          ]
+        },
+        {
+          "id": "q-basic-3",
+          "type": "code-output",
+          "prompt": "What does this cell print?\n\n```python\ndf = spark.range(10).filter(\"id % 2 == 0\")\nprint(df.count())\n```",
+          "options": [
+            "5",
+            "10",
+            "4",
+            "It raises an error because the filter is not valid"
+          ],
+          "answerIndex": 0,
+          "explanation": "`spark.range(10)` makes ids 0 through 9. Even ids in that range are 0, 2, 4, 6, and 8, which is five rows. `count` is the action that triggers the work.",
+          "difficulty": "easy",
+          "tags": [
+            "dataframes",
+            "actions"
+          ]
+        },
+        {
+          "id": "q-basic-4",
+          "type": "scenario",
+          "prompt": "A nightly job runs a Python notebook at 02:00 every day. No one interacts with it. Which compute choice fits best?",
+          "options": [
+            "A large all-purpose cluster with autoscaling and a 24-hour idle timeout",
+            "A Databricks job that runs the notebook on a job cluster or serverless compute",
+            "A SQL warehouse sized for concurrent dashboards",
+            "A notebook attached to a colleague's running cluster"
+          ],
+          "answerIndex": 1,
+          "explanation": "A job runs on isolated compute and stops when the run ends. A job cluster or serverless compute avoids paying for idle time and cannot be changed by another user during the run.",
+          "difficulty": "easy",
+          "tags": [
+            "clusters",
+            "jobs"
+          ]
+        },
+        {
+          "id": "q-basic-5",
+          "type": "mcq",
+          "prompt": "What does the `_delta_log` folder in a Delta table contain?",
+          "options": [
+            "A copy of your Python notebooks",
+            "One JSON commit per version that lists files added and removed",
+            "Only access control lists for Unity Catalog",
+            "The raw source files from the landing zone"
+          ],
+          "answerIndex": 1,
+          "explanation": "The transaction log holds commit files. Each commit lists actions such as which data files were added or removed. Readers replay the log to build a consistent snapshot.",
+          "difficulty": "easy",
+          "tags": [
+            "delta",
+            "logs"
+          ]
+        },
+        {
+          "id": "q-basic-6",
+          "type": "mcq",
+          "prompt": "Which SQL query reads a Delta table as it existed at version 2?",
+          "options": [
+            "SELECT * FROM main.sales.orders BACK TO 2;",
+            "SELECT * FROM main.sales.orders VERSION AS OF 2;",
+            "SELECT * FROM VERSION(2, main.sales.orders);",
+            "SELECT * FROM main.sales.orders AT VERSION 2;"
+          ],
+          "answerIndex": 1,
+          "explanation": "Delta supports time travel with the `VERSION AS OF` clause after the table name. `TIMESTAMP AS OF` does the same for a point in time.",
+          "difficulty": "easy",
+          "tags": [
+            "delta",
+            "time-travel"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "q-advanced",
+      "tier": "advanced",
+      "title": "Advanced Tier Check",
+      "moduleIds": [
+        "a1-unity-catalog-and-security",
+        "a2-auto-loader-and-ingestion",
+        "a3-pipelines-and-orchestration",
+        "a4-merge-performance-and-cost"
+      ],
+      "questions": [
+        {
+          "id": "q-advanced-1",
+          "type": "mcq",
+          "prompt": "What is the correct order of a three-level Unity Catalog name?",
+          "options": [
+            "schema.catalog.table",
+            "catalog.schema.table",
+            "table.schema.catalog",
+            "workspace.catalog.table"
+          ],
+          "answerIndex": 1,
+          "explanation": "Unity Catalog names objects as `catalog.schema.table`, for example `main.sales.orders`. Grants apply at each level in that path.",
+          "difficulty": "easy",
+          "tags": [
+            "unity-catalog",
+            "names"
+          ]
+        },
+        {
+          "id": "q-advanced-2",
+          "type": "scenario",
+          "prompt": "A new analyst group needs to read one table, `main.sales.orders`, and nothing else. What is the smallest grant set that works?",
+          "options": [
+            "Grant ALL PRIVILEGES on catalog main to the group",
+            "Grant USE CATALOG on catalog main, USE SCHEMA on schema main.sales, and SELECT on table main.sales.orders to the group",
+            "Grant SELECT on catalog main to the group",
+            "Add each analyst to the catalog owner group"
+          ],
+          "answerIndex": 1,
+          "explanation": "A user needs USE CATALOG and USE SCHEMA to traverse the catalog and schema, then SELECT on the table to read it. Granting all privileges or ownership gives far more access than the task needs.",
+          "difficulty": "medium",
+          "tags": [
+            "unity-catalog",
+            "grants"
+          ]
+        },
+        {
+          "id": "q-advanced-3",
+          "type": "code-output",
+          "prompt": "The staging table has three rows: two rows for order O-1 with updated_at 10:00 and 11:00, and one row for order O-2. What does this query return?\n\n```sql\nSELECT COUNT(*) AS kept_rows\nFROM (\n  SELECT * FROM (\n    SELECT *,\n           ROW_NUMBER() OVER (PARTITION BY order_id ORDER BY updated_at DESC) AS rn\n    FROM staging\n  ) WHERE rn = 1\n);\n```",
+          "options": [
+            "1",
+            "2",
+            "3",
+            "It fails because O-1 appears twice"
+          ],
+          "answerIndex": 1,
+          "explanation": "The window function numbers rows within each order_id, newest first. Filtering on `rn = 1` keeps one row for O-1 and one row for O-2. This deduplication step prevents a MERGE from matching one target row twice.",
+          "difficulty": "medium",
+          "tags": [
+            "merge",
+            "dedup",
+            "sql"
+          ]
+        },
+        {
+          "id": "q-advanced-4",
+          "type": "mcq",
+          "prompt": "Auto Loader reads a JSON file with one record whose `amount` field is text instead of a number. Where does that bad data go by default?",
+          "options": [
+            "The whole job fails and no rows load",
+            "The bad fields are stored as a JSON string in the `_rescued_data` column",
+            "Auto Loader deletes the file from the landing folder",
+            "The value is silently changed to zero"
+          ],
+          "answerIndex": 1,
+          "explanation": "Auto Loader keeps parsed columns in their own columns and puts mismatched or unparseable fields into `_rescued_data`. You can quarantine those rows in a later step without failing the whole load.",
+          "difficulty": "medium",
+          "tags": [
+            "auto-loader",
+            "schema"
+          ]
+        },
+        {
+          "id": "q-advanced-5",
+          "type": "scenario",
+          "prompt": "A table grew to 4,000 small Parquet files. Most queries filter on `customer_id`. Which change improves read speed with the least rewrite risk?",
+          "options": [
+            "Drop and recreate the table every day",
+            "Cluster the table on customer_id and run OPTIMIZE to rewrite small files",
+            "Turn off all column statistics collection",
+            "Convert the table to plain Parquet files"
+          ],
+          "answerIndex": 1,
+          "explanation": "Compaction merges small files into larger ones. Clustering groups rows with similar customer_id values into the same files, so file skipping can ignore most files for a filter on that column.",
+          "difficulty": "medium",
+          "tags": [
+            "performance",
+            "clustering",
+            "optimize"
+          ]
+        },
+        {
+          "id": "q-advanced-6",
+          "type": "code-output",
+          "prompt": "A pipeline table has a rule `CONSTRAINT valid_amount EXPECT (amount > 0) ON VIOLATION DROP ROW`. A batch has 100 rows, and 4 rows have `amount = 0`. How many rows reach the table, and what happens to the rule count?",
+          "options": [
+            "100 rows reach the table; the rule is not checked",
+            "96 rows reach the table; the violation is recorded in the pipeline metrics",
+            "0 rows reach the table; the update fails",
+            "4 rows reach the table; the 96 good rows are dropped"
+          ],
+          "answerIndex": 1,
+          "explanation": "`ON VIOLATION DROP ROW` drops rows that fail the expectation and continues the update. The pipeline event log records that 4 rows failed the `valid_amount` rule.",
+          "difficulty": "medium",
+          "tags": [
+            "pipelines",
+            "expectations",
+            "quality"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "q-deep",
+      "tier": "deep",
+      "title": "Deep Tier Check",
+      "moduleIds": [
+        "d1-spark-execution-internals",
+        "d2-delta-lake-internals",
+        "d3-streaming-state-and-cdc",
+        "d4-testing-cicd-and-operations"
+      ],
+      "questions": [
+        {
+          "id": "q-deep-1",
+          "type": "mcq",
+          "prompt": "In a Spark physical plan, what does an `Exchange` node tell you?",
+          "options": [
+            "Spark is reading files from cloud storage",
+            "A shuffle is needed, so this point splits the query into separate stages",
+            "The query will run on one machine only",
+            "The table has no schema"
+          ],
+          "answerIndex": 1,
+          "explanation": "An `Exchange` marks a shuffle boundary. Spark writes map output to local disk and reduce tasks fetch it over the network. Each shuffle boundary adds a new stage to the job.",
+          "difficulty": "medium",
+          "tags": [
+            "spark",
+            "shuffle",
+            "internals"
+          ]
+        },
+        {
+          "id": "q-deep-2",
+          "type": "code-output",
+          "prompt": "Target table `orders` has rows O-1 and O-2. After deduplication, source `staging` has rows O-2 (new amount) and O-3. What does `SELECT COUNT(*) FROM orders` return after this MERGE?\n\n```sql\nMERGE INTO orders t\nUSING staging s\nON t.order_id = s.order_id\nWHEN MATCHED THEN UPDATE SET *\nWHEN NOT MATCHED THEN INSERT *;\n```",
+          "options": [
+            "2",
+            "3",
+            "4",
+            "1"
+          ],
+          "answerIndex": 1,
+          "explanation": "O-2 matches and is updated in place, so it stays one row. O-3 does not match and is inserted. O-1 remains. The table now has three rows: O-1, O-2, and O-3.",
+          "difficulty": "medium",
+          "tags": [
+            "merge",
+            "delta"
+          ]
+        },
+        {
+          "id": "q-deep-3",
+          "type": "scenario",
+          "prompt": "Two jobs write to the same Delta table at the same time. Both read snapshot 7 and both try to commit version 8. Which statement matches Delta's optimistic concurrency model?",
+          "options": [
+            "Both commits succeed and version 8 contains both file sets",
+            "One commit becomes version 8; the other checks for conflicts and then retries from snapshot 8 or fails",
+            "Both jobs block until an administrator releases a lock",
+            "Delta drops both commits and keeps version 7"
+          ],
+          "answerIndex": 1,
+          "explanation": "Delta commits are atomic. Only one writer can claim version 8. The losing writer compares its changes with the new snapshot. It can retry from snapshot 8 if there is no conflict, or fail if the changes overlap.",
+          "difficulty": "hard",
+          "tags": [
+            "delta",
+            "concurrency",
+            "internals"
+          ]
+        },
+        {
+          "id": "q-deep-4",
+          "type": "mcq",
+          "prompt": "Why does a Structured Streaming query need a checkpoint location?",
+          "options": [
+            "To make the query run faster on every batch",
+            "To store source offsets, batch progress, and state so a restart resumes correctly",
+            "To hold a backup copy of the Delta table data",
+            "To authenticate the stream against Unity Catalog"
+          ],
+          "answerIndex": 1,
+          "explanation": "The checkpoint holds the stream's progress and state. After a failure, the query restarts from the saved offsets and commits, so completed batches do not repeat.",
+          "difficulty": "hard",
+          "tags": [
+            "streaming",
+            "checkpoints"
+          ]
+        },
+        {
+          "id": "q-deep-5",
+          "type": "scenario",
+          "prompt": "A team wants every production change to pass tests and review before it reaches the prod workspace. What is the standard Databricks approach?",
+          "options": [
+            "Each developer deploys from a laptop with their own token",
+            "Commit the bundle, run tests and `databricks bundle validate -t prod` in CI, then deploy the same bundle with `databricks bundle deploy -t prod`",
+            "Copy notebooks through the workspace UI after the test run",
+            "Let the job self-modify its notebook on the first production run"
+          ],
+          "answerIndex": 1,
+          "explanation": "Bundles keep jobs, pipelines, and files in version control. CI runs tests and validation on the same files, then deploys to the prod target with a service principal. The result is repeatable and reviewed.",
+          "difficulty": "hard",
+          "tags": [
+            "bundles",
+            "ci-cd",
+            "operations"
+          ]
+        },
+        {
+          "id": "q-deep-6",
+          "type": "mcq",
+          "prompt": "What does `VACUUM main.sales.orders RETAIN 168 HOURS` do?",
+          "options": [
+            "Deletes table rows older than seven days",
+            "Deletes data files not referenced by the current table version and older than seven days",
+            "Optimizes files into seven-day partitions",
+            "Restricts table access for the last seven days"
+          ],
+          "answerIndex": 1,
+          "explanation": "`VACUUM` removes physical files that no current snapshot references and that are past the retention period. It does not delete rows from the current table. After vacuum, time travel to versions that need those files stops working.",
+          "difficulty": "hard",
+          "tags": [
+            "delta",
+            "vacuum",
+            "operations"
+          ]
+        }
+      ]
+    }
+  ]
+}

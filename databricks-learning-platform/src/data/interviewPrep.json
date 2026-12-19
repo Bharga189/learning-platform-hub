@@ -1,0 +1,393 @@
+{
+  "meta": {
+    "topic": "Databricks",
+    "slug": "databricks"
+  },
+  "levels": [
+    {
+      "id": "junior",
+      "title": "Junior",
+      "summary": "What a candidate with under two years on Databricks should answer without notes.",
+      "qa": [
+        {
+          "q": "What is Databricks in one sentence?",
+          "a": "A managed cloud platform built on Apache Spark that combines notebooks, compute, Delta tables, jobs, and a catalog on top of cloud storage. It is not a database server and not a single-machine tool.",
+          "tags": [
+            "core"
+          ]
+        },
+        {
+          "q": "What is the difference between an all-purpose cluster and a job cluster?",
+          "a": "An all-purpose cluster is for interactive work, is shared, and stops after an idle timeout. A job cluster is created for one job run and deleted at the end. Jobs should use job clusters or serverless compute because they are isolated and cheaper.",
+          "tags": [
+            "clusters"
+          ]
+        },
+        {
+          "q": "What is the difference between a transformation and an action on a DataFrame?",
+          "a": "A transformation such as `filter` or `select` builds a lazy plan and moves no data. An action such as `count`, `show`, or `write` runs the plan and returns a result or writes output.",
+          "tags": [
+            "dataframes"
+          ]
+        },
+        {
+          "q": "Why does Delta Lake add a transaction log to plain Parquet files?",
+          "a": "Object storage has no multi-file transaction. The Delta log records committed files per version, so readers see only complete versions, writers can detect conflicts, and old versions are available for time travel.",
+          "tags": [
+            "delta"
+          ]
+        },
+        {
+          "q": "How do you read a parameter passed to a notebook from a job?",
+          "a": "Define a widget with `dbutils.widgets.text(\"run_date\", \"2026-12-19\")` and read it with `dbutils.widgets.get(\"run_date\")`. A job task parameter with the same name supplies the value at run time.",
+          "tags": [
+            "notebooks",
+            "jobs"
+          ]
+        },
+        {
+          "q": "What is a three-level name in Unity Catalog, and why use it?",
+          "a": "The name is `catalog.schema.table`, such as `main.sales.orders`. It gives every table one short name and a clear path for grants at the catalog, schema, and table levels.",
+          "tags": [
+            "unity-catalog"
+          ]
+        },
+        {
+          "q": "Why is an explicit schema better than schema inference when reading files in a pipeline?",
+          "a": "Inference reads files to guess types, which costs time and can guess wrong. An explicit schema is faster, stable across runs, and fails early when a file does not match.",
+          "tags": [
+            "spark",
+            "schema"
+          ]
+        },
+        {
+          "q": "How do you install a Python library inside a notebook?",
+          "a": "Run `%pip install <package>` in a cell, then restart the Python process if prompted. Do not use `!pip install` because it may target a different Python environment than the notebook.",
+          "tags": [
+            "notebooks",
+            "python"
+          ]
+        }
+      ],
+      "challenges": [
+        {
+          "title": "Daily revenue from valid orders",
+          "statement": "Write a PySpark function `daily_revenue(orders)` that takes a DataFrame with columns `order_id`, `amount`, and `order_date`. It returns one row per `order_date` with the count of orders and the sum of `amount`, keeping only rows where `amount` is greater than zero. Sort by date.",
+          "hints": [
+            "Use `where` to drop rows with a null or non-positive amount.",
+            "Use `groupBy(\"order_date\").agg(...)` with `count` and `sum`.",
+            "`orderBy(\"order_date\")` keeps the output predictable."
+          ],
+          "solution": "from pyspark.sql import functions as F\n\ndef daily_revenue(orders):\n    return (\n        orders\n        .where(F.col(\"amount\") > 0)\n        .groupBy(\"order_date\")\n        .agg(\n            F.count(\"*\").alias(\"orders\"),\n            F.round(F.sum(\"amount\"), 2).alias(\"revenue\"),\n        )\n        .orderBy(\"order_date\")\n    )",
+          "lang": "python",
+          "complexity": "Time O(n) to scan the rows plus a shuffle by date. Space O(k) for result rows, where k is the number of distinct dates."
+        },
+        {
+          "title": "Keep the newest row per order",
+          "statement": "The table `staging` can hold several rows per `order_id`. Write a SQL query that returns one row per order: the one with the latest `updated_at`. Return all columns except the helper number.",
+          "hints": [
+            "Use `ROW_NUMBER() OVER (PARTITION BY order_id ORDER BY updated_at DESC)`.",
+            "Wrap it in a subquery and filter on the row number.",
+            "Select `* EXCEPT (rn)` to drop the helper column."
+          ],
+          "solution": "SELECT * EXCEPT (rn)\nFROM (\n  SELECT *,\n         ROW_NUMBER() OVER (PARTITION BY order_id ORDER BY updated_at DESC) AS rn\n  FROM staging\n)\nWHERE rn = 1;",
+          "lang": "sql",
+          "complexity": "Time O(n log n) in the common sort-based plan for the window, plus one shuffle by order_id. Space O(n) for the window buffer."
+        }
+      ],
+      "systemDesign": [
+        {
+          "prompt": "Design a daily pipeline that loads partner order JSON files into a dashboard table.",
+          "talkingPoints": [
+            "Land files in a Unity Catalog volume and ingest with Auto Loader into a bronze table.",
+            "Clean types and drop bad rows into a silver table with a quality rule.",
+            "Aggregate into a gold table for revenue by day and region.",
+            "Schedule a Databricks job at 02:00 and alert on failure or zero rows."
+          ]
+        },
+        {
+          "prompt": "Design a small data-quality alert for a table that must never be empty.",
+          "talkingPoints": [
+            "Add a job task that queries the row count for today's partition.",
+            "Fail the task when the count is zero so the job notification fires.",
+            "Keep the rule as a pipeline expectation or SQL assertion under version control.",
+            "Record the check result so the team can see pass rates over time."
+          ]
+        }
+      ],
+      "redFlags": [
+        "Says Spark is a database or describes Databricks as only a notebook host",
+        "Runs scheduled production work by opening a notebook on an all-purpose cluster by hand",
+        "Uses `collect()` on a large DataFrame without saying why",
+        "Does not know what a job cluster is or why idle clusters cost money"
+      ],
+      "proTips": [
+        "Bring one small example of a failure you fixed, such as a schema mismatch or a duplicate row bug.",
+        "Say the plain reason first, then the detail. Interviewers notice when you explain lazy evaluation without jargon."
+      ]
+    },
+    {
+      "id": "mid",
+      "title": "Mid",
+      "summary": "What a candidate with two to five years should know about pipelines, cost, and governance.",
+      "qa": [
+        {
+          "q": "When do you use Auto Loader instead of COPY INTO?",
+          "a": "Use Auto Loader when a folder receives files continuously or in many small batches, and each file must be read once. Use COPY INTO for simple scheduled SQL loads where built-in file history is enough.",
+          "tags": [
+            "auto-loader",
+            "ingestion"
+          ]
+        },
+        {
+          "q": "Why can a MERGE fail when the source has duplicate keys?",
+          "a": "Delta requires each target row to match at most one source row. With two matching source rows, the result is ambiguous and the statement can fail. Deduplicate the source first with a window function or `dropDuplicates`.",
+          "tags": [
+            "merge",
+            "delta"
+          ]
+        },
+        {
+          "q": "How do you choose between ZORDER and liquid clustering?",
+          "a": "Liquid clustering is the newer default choice because it is incremental and lets you change keys. ZORDER fits older tables or specific filtered columns. Both need `OPTIMIZE` runs, and neither helps much on small tables.",
+          "tags": [
+            "performance",
+            "clustering"
+          ]
+        },
+        {
+          "q": "What grants does a user need to query one table in Unity Catalog?",
+          "a": "USE CATALOG on the catalog, USE SCHEMA on the schema, and SELECT on the table. Grant these to a group so membership controls access.",
+          "tags": [
+            "unity-catalog",
+            "security"
+          ]
+        },
+        {
+          "q": "What is the difference between `trigger(availableNow=True)` and a processing-time trigger?",
+          "a": "`availableNow` processes all files present when the run starts and then stops. A processing-time trigger keeps the stream running and starts a batch every interval. Scheduled runs with availableNow fit most file drop pipelines and cost less.",
+          "tags": [
+            "streaming",
+            "auto-loader"
+          ]
+        },
+        {
+          "q": "How do you make a nightly job safe to rerun after a failure?",
+          "a": "Write output with MERGE keyed on a stable business key, or overwrite a specific partition. Keep the pipeline idempotent so a second run produces the same table. A plain append without deduplication doubles rows on rerun.",
+          "tags": [
+            "jobs",
+            "idempotency"
+          ]
+        },
+        {
+          "q": "What does Adaptive Query Execution (AQE) do for a join?",
+          "a": "AQE uses runtime statistics to merge small shuffle partitions, switch a sort-merge join to a broadcast join when one side is small, and split skewed partitions when skew handling is enabled. It is enabled by default.",
+          "tags": [
+            "spark",
+            "performance"
+          ]
+        },
+        {
+          "q": "What is the difference between an expectation that drops a row and one that fails the update?",
+          "a": "`ON VIOLATION DROP ROW` skips the failing row and records the count, so the pipeline keeps going. `ON VIOLATION FAIL UPDATE` stops the update, which suits rules that must never be broken, such as a required key.",
+          "tags": [
+            "pipelines",
+            "quality"
+          ]
+        },
+        {
+          "q": "Why should a scheduled job read secrets from a secret scope instead of the notebook or YAML?",
+          "a": "Code and YAML in Git are readable by anyone with repo access and stay in history. A secret scope keeps credentials out of files, allows rotation, and records reads in audit logs.",
+          "tags": [
+            "security"
+          ]
+        }
+      ],
+      "challenges": [
+        {
+          "title": "Upsert with deletes from a staging table",
+          "statement": "Given target table `customers` keyed on `customer_id` and a staging table with columns `customer_id`, `name`, `updated_at`, and `is_deleted`, write one MERGE that inserts new customers, updates changed ones, and deletes those marked `is_deleted`. Staging may contain several rows per customer; keep the latest.",
+          "hints": [
+            "Deduplicate staging first with `ROW_NUMBER` ordered by `updated_at DESC`.",
+            "Use `WHEN MATCHED AND s.is_deleted = true THEN DELETE`.",
+            "Add a `WHEN MATCHED` branch for updates and a `WHEN NOT MATCHED` branch for inserts."
+          ],
+          "solution": "MERGE INTO customers AS t\nUSING (\n  SELECT * FROM (\n    SELECT *,\n           ROW_NUMBER() OVER (PARTITION BY customer_id ORDER BY updated_at DESC) AS rn\n    FROM staging\n  ) WHERE rn = 1\n) AS s\nON t.customer_id = s.customer_id\nWHEN MATCHED AND s.is_deleted THEN DELETE\nWHEN MATCHED THEN UPDATE SET t.name = s.name, t.updated_at = s.updated_at\nWHEN NOT MATCHED AND NOT s.is_deleted THEN\n  INSERT (customer_id, name, updated_at) VALUES (s.customer_id, s.name, s.updated_at);",
+          "lang": "sql",
+          "complexity": "Time O(n log n) for the dedupe window plus the merge scan of matching files. Space O(d) for changed rows where d is the number of touched customers."
+        },
+        {
+          "title": "Streaming dedup with a watermark",
+          "statement": "Write a PySpark streaming snippet that reads `bronze_events` from a Delta table and keeps only the first event per `event_id`. Events can arrive up to 30 minutes late. The result writes to `silver_events` with checkpoint location `/Volumes/main/raw/_meta/checkpoints/silver_events`.",
+          "hints": [
+            "Call `withWatermark(\"event_time\", \"30 minutes\")` before the dedupe.",
+            "Use `dropDuplicatesWithinWatermark([\"event_id\"])` so old keys leave state.",
+            "Write with `writeStream.format(\"delta\").toTable(...)`."
+          ],
+          "solution": "from pyspark.sql import functions as F\n\n(\n    spark.readStream.table(\"main.sales.bronze_events\")\n    .withWatermark(\"event_time\", \"30 minutes\")\n    .dropDuplicatesWithinWatermark([\"event_id\"])\n    .writeStream.format(\"delta\")\n    .option(\"checkpointLocation\", \"/Volumes/main/raw/_meta/checkpoints/silver_events\")\n    .trigger(availableNow=True)\n    .toTable(\"main.sales.silver_events\")\n)",
+          "lang": "python",
+          "complexity": "Time O(n) per micro-batch. Space is bounded by the number of distinct event_ids seen within the 30-minute watermark window, which keeps state from growing forever."
+        }
+      ],
+      "systemDesign": [
+        {
+          "prompt": "Design ingestion for partner files that arrive every hour, with bronze, silver, and gold tables.",
+          "talkingPoints": [
+            "Land files in a volume and use Auto Loader with `availableNow` triggered hourly by a job.",
+            "Store raw rows in bronze with `_ingested_at` and `_source_file`; keep `_rescued_data` for quarantine.",
+            "Build silver with typed columns and expectations for keys and amounts.",
+            "Build a gold materialized view for reporting and add failure and row-count alerts."
+          ]
+        },
+        {
+          "prompt": "Design a Unity Catalog layout for dev and prod across sales and finance domains.",
+          "talkingPoints": [
+            "Use separate catalogs such as `dev` and `prod`, with schemas `sales`, `finance`, and `raw`.",
+            "Create groups for engineers, analysts, and service principals, and grant to groups only.",
+            "Add row filters or masks for private columns such as email and region.",
+            "Deploy grants with the bundle or SQL migrations and review changes in pull requests."
+          ]
+        }
+      ],
+      "redFlags": [
+        "Chooses MERGE or streaming for every problem without asking about data shape or latency",
+        "Ignores rerun behavior when describing a load",
+        "Cannot explain why a query might be slow beyond saying the cluster is small",
+        "Suggests hard-coding credentials or granting broad catalog ownership"
+      ],
+      "proTips": [
+        "When you answer a tuning question, name the measurement you would check first, such as the query profile or file count.",
+        "Show that you think about cost: job clusters, auto-termination, and file maintenance are strong signals."
+      ]
+    },
+    {
+      "id": "senior",
+      "title": "Senior",
+      "summary": "What a lead candidate should know about internals, reliability, governance at scale, and cost.",
+      "qa": [
+        {
+          "q": "How does Delta's optimistic concurrency resolve a conflict between two writers?",
+          "a": "Both writers build changes from a snapshot and write new files. Only one wins the next log version. The loser validates its changes against the new snapshot, then retries from it if there is no conflict, such as an unrelated append. Overlapping changes fail.",
+          "tags": [
+            "delta",
+            "concurrency"
+          ]
+        },
+        {
+          "q": "How does a Delta reader build a snapshot without reading every commit?",
+          "a": "Delta writes periodic checkpoints, by default every ten commits, as Parquet files with the current file list. A reader loads the latest checkpoint and replays only the JSON commits after it. This keeps table open time near constant as history grows.",
+          "tags": [
+            "delta",
+            "internals"
+          ]
+        },
+        {
+          "q": "What makes streaming state grow, and how do you control it?",
+          "a": "State grows with distinct keys, allowed lateness, and how long watermarks lag. Control it with short watermarks, state TTL where available, and windowed aggregations instead of unbounded keys. Monitor state size and batch duration in stream progress metrics.",
+          "tags": [
+            "streaming",
+            "state"
+          ]
+        },
+        {
+          "q": "A join has one hot key that skews one task. What options do you have?",
+          "a": "Enable AQE skew join handling first. If the skew persists, broadcast the small side if one exists, pre-aggregate before the join, or salt the hot key so it spreads across partitions. Measure the task time distribution before adding complexity.",
+          "tags": [
+            "spark",
+            "performance",
+            "skew"
+          ]
+        },
+        {
+          "q": "How do you design CI/CD for Databricks with several environments?",
+          "a": "Keep jobs and pipelines in a Databricks Asset Bundle in Git. CI validates and tests, deploys to dev, then promotes the same bundle to prod with a service principal and approval. Target configs set names and permissions per environment.",
+          "tags": [
+            "ci-cd",
+            "bundles"
+          ]
+        },
+        {
+          "q": "How do you control Databricks cost at an organisation level?",
+          "a": "Use job compute or serverless for jobs, auto-terminate interactive clusters, and use spot workers for retryable batch. Cap autoscaling, tag resources, and query `system.billing.usage` each month. Show cost per team and per pipeline so owners act on it.",
+          "tags": [
+            "cost",
+            "operations"
+          ]
+        },
+        {
+          "q": "When would you use Change Data Feed versus APPLY CHANGES with SCD Type 2?",
+          "a": "Use Change Data Feed when downstream consumers need a log of row changes between table versions, or when you must replicate changes to another table. Use APPLY CHANGES with SCD Type 2 when you must mirror source CDC with full history in one target table.",
+          "tags": [
+            "cdc",
+            "delta",
+            "pipelines"
+          ]
+        },
+        {
+          "q": "How do you plan disaster recovery for a Unity Catalog lakehouse?",
+          "a": "Keep table data in external storage you control, separate metastores and workspaces across regions where required, and use `DEEP CLONE` to copy tables across regions. Back up bundle definitions and grants in Git. Test a restore from a clone and record the recovery time.",
+          "tags": [
+            "disaster-recovery",
+            "unity-catalog"
+          ]
+        }
+      ],
+      "challenges": [
+        {
+          "title": "SCD Type 2 merge in SQL",
+          "statement": "The table `customers_history` has columns `customer_id`, `name`, `valid_from`, `valid_to`, and `is_current`. The staging table has `customer_id`, `name`, and `updated_at`. Write a MERGE that closes the current row when `name` changes and inserts a new current row. Do not touch rows when nothing changed.",
+          "hints": [
+            "Join the deduplicated staging rows to current target rows only.",
+            "Use `WHEN MATCHED AND t.name <> s.name THEN UPDATE SET is_current = false, valid_to = s.updated_at`.",
+            "A second `WHEN NOT MATCHED` branch inserts the new current row with `is_current = true`."
+          ],
+          "solution": "MERGE INTO customers_history AS t\nUSING (\n  SELECT customer_id, name, updated_at\n  FROM (\n    SELECT *,\n           ROW_NUMBER() OVER (PARTITION BY customer_id ORDER BY updated_at DESC) AS rn\n    FROM staging\n  ) WHERE rn = 1\n) AS s\nON t.customer_id = s.customer_id\nAND t.is_current = true\nWHEN MATCHED AND t.name <> s.name THEN\n  UPDATE SET t.is_current = false, t.valid_to = s.updated_at\nWHEN NOT MATCHED AND s.customer_id NOT IN (\n  SELECT customer_id FROM customers_history WHERE is_current = true\n) THEN\n  INSERT (customer_id, name, valid_from, valid_to, is_current)\n  VALUES (s.customer_id, s.name, s.updated_at, NULL, true);",
+          "lang": "sql",
+          "complexity": "Time O(n log n) for the dedupe window and O(m) for the merge join over current rows. Space O(d), where d is the number of changed or new customers."
+        },
+        {
+          "title": "Salt a hot key before a join",
+          "statement": "Write a PySpark helper that spreads skewed keys across partitions. Take two DataFrames: `orders` (large, key `customer_id`) and `events` (large, key `customer_id`, but a few customers dominate). Replicate the smaller side by `salt_n` and add a random salt to the large side. Return the joined DataFrame with duplicates removed by a unique event id.",
+          "hints": [
+            "Add `F.floor(F.rand() * salt_n)` as `salt` on the big side.",
+            "Use `F.explode(F.sequence(F.lit(0), F.lit(salt_n - 1)))` to add one row per salt value on the other side.",
+            "Join on both keys, then deduplicate on the event id."
+          ],
+          "solution": "from pyspark.sql import functions as F\n\ndef salted_join(orders, events, salt_n=16):\n    big = orders.withColumn(\"salt\", F.floor(F.rand() * salt_n))\n    small = events.withColumn(\n        \"salt\", F.explode(F.sequence(F.lit(0), F.lit(salt_n - 1)))\n    )\n    return (\n        big.join(small, on=[\"customer_id\", \"salt\"], how=\"inner\")\n        .dropDuplicates([\"event_id\"])\n        .drop(\"salt\")\n    )",
+          "lang": "python",
+          "complexity": "Time O(n * salt_n) for the replicated side plus a shuffle across salted keys. Space O(m) extra rows, where m is the smaller side and salt_n is chosen small enough to fit memory."
+        }
+      ],
+      "systemDesign": [
+        {
+          "prompt": "Design a lakehouse that ingests 2 TB of click events per day and serves daily and hourly dashboards.",
+          "talkingPoints": [
+            "Stream events through Kafka into bronze Delta tables with checkpointed Structured Streaming.",
+            "Deduplicate and clean into silver with watermarks, then aggregate into gold tables for hourly and daily metrics.",
+            "Partition or cluster gold tables on the columns dashboards filter, and schedule OPTIMIZE and VACUUM.",
+            "Set Unity Catalog grants per domain, monitor lag and state size, and review cost by cluster tag."
+          ]
+        },
+        {
+          "prompt": "Design a CDC platform that mirrors 20 operational databases into Unity Catalog.",
+          "talkingPoints": [
+            "Land CDC files or streams in bronze per source, with schema evolution and rescued data kept for repair.",
+            "Apply changes into silver with APPLY CHANGES using keys and sequence columns, choosing SCD Type 1 or 2 per subject area.",
+            "Order handling, deletes, and late events in the sequence column; alert on schema drift or sequence gaps.",
+            "Expose gold views to analysts with row filters and masks; track lag, failures, and cost in system tables."
+          ]
+        }
+      ],
+      "redFlags": [
+        "Designs a solution that cannot be rerun safely after a partial failure",
+        "Adds streaming or CDC when the business only needs a daily batch",
+        "Ignores permissions, secrets, or audit requirements until asked",
+        "Claims exact performance numbers without a measurement plan"
+      ],
+      "proTips": [
+        "Lead with constraints: volume, freshness, budget, and team skills. Then choose the simplest design that meets them.",
+        "Name the trade-offs you reject and why. Senior interviews score judgment more than a long list of features."
+      ]
+    }
+  ]
+}

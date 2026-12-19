@@ -1,0 +1,518 @@
+{
+  "meta": {
+    "topic": "Databricks",
+    "slug": "databricks",
+    "title": "Capstone: OrdersLake — a tested daily pipeline deployed with a bundle"
+  },
+  "overview": "You will build OrdersLake, a small lakehouse pipeline for daily order files. JSON files land in a Unity Catalog volume. Auto Loader writes them to a bronze streaming table. A silver table cleans the rows and enforces two expectations. A gold materialized view computes daily revenue. A Databricks job refreshes the pipeline and checks yesterday's revenue. Tests and a GitHub Actions workflow deploy everything from a Databricks Asset Bundle. The project uses all three tiers: notebooks and Delta tables, pipelines and Unity Catalog, and bundles with CI.",
+  "architecture": {
+    "engine": "animated-svg",
+    "title": "OrdersLake capstone architecture",
+    "caption": "Files land in a volume and flow through the declarative pipeline. The job refreshes the pipeline, then checks the gold result.",
+    "steps": [
+      {
+        "label": "Landing volume",
+        "detail": "Partner files arrive in /Volumes/main/raw/landing/orders as JSON, one file per day."
+      },
+      {
+        "label": "bronze_orders",
+        "detail": "read_files in the pipeline watches the folder and appends parsed rows with source file and ingest time."
+      },
+      {
+        "label": "silver_orders",
+        "detail": "The silver table casts types and applies expectations: order_id present and amount positive."
+      },
+      {
+        "label": "gold_daily_revenue",
+        "detail": "The materialized view groups silver rows by order_date into order count and revenue."
+      },
+      {
+        "label": "orders_daily_job",
+        "detail": "The scheduled job refreshes the pipeline, then runs check_revenue.py against the gold view."
+      }
+    ]
+  },
+  "prerequisites": [
+    "A Databricks workspace with Unity Catalog enabled",
+    "Permission to create a schema, a volume, and tables in the main catalog",
+    "Databricks CLI v0.230 or newer installed on your machine",
+    "Python 3.11 with pip for local tests, plus Java 17 for local Spark tests",
+    "Git installed on your machine",
+    "Access to run pipelines with serverless compute or a SQL warehouse"
+  ],
+  "steps": [
+    {
+      "n": 1,
+      "title": "Create the bundle skeleton",
+      "explain": "A Databricks Asset Bundle keeps jobs, pipelines, and source files in one folder. The databricks.yml file names the bundle and defines a dev target and a prod target. Development mode adds your user name to resource names, so two developers do not overwrite each other's jobs.",
+      "commands": [
+        {
+          "label": "Create the project folders on Linux",
+          "linux": "mkdir -p ~/databricks-lab/orders-lake/{resources,pipelines,src,tests,data,sql,scripts,.github/workflows}",
+          "windows": "Set-Location ~\\databricks-lab; New-Item -ItemType Directory -Force tasks | Out-Null",
+          "output": "",
+          "note": "Windows uses the PowerShell file layout command below."
+        },
+        {
+          "label": "Create the project folders in PowerShell",
+          "linux": "mkdir -p ~/databricks-lab/orders-lake/{resources,pipelines,src,tests,data,sql,scripts,.github/workflows}",
+          "windows": "@('resources','pipelines','src','tests','data','sql','scripts','.github\\workflows') | ForEach-Object { New-Item -ItemType Directory -Force (Join-Path 'orders-lake' $_) | Out-Null }; Set-Location orders-lake",
+          "output": "Folder tree created under orders-lake."
+        }
+      ],
+      "files": [
+        {
+          "path": ".gitignore",
+          "lang": "text",
+          "code": "# Keep local state, virtual environments, and secrets out of Git\n.venv/\n__pycache__/\n.pytest_cache/\n*.pyc\n.env\ndatabricks*.json\n"
+        },
+        {
+          "path": "databricks.yml",
+          "lang": "yaml",
+          "code": "bundle:\n  name: orders-lake\n\ninclude:\n  - resources/*.yml\n\nvariables:\n  prod_host:\n    description: Production workspace URL\n\ntargets:\n  dev:\n    mode: development\n    default: true\n  prod:\n    mode: production\n    workspace:\n      host: ${var.prod_host}\n      root_path: /Workspace/Production/orders-lake\n"
+        }
+      ],
+      "terminal": {
+        "welcome": "Step 1: create the project folder and check the bundle. These commands are simulated.",
+        "cwd": {
+          "linux": "~/databricks-lab/orders-lake",
+          "windows": "C:\\Users\\learner\\databricks-lab\\orders-lake"
+        },
+        "commands": [
+          {
+            "name": "mkdir -p",
+            "description": "Create the project folder tree on Linux. Windows uses New-Item.",
+            "linux": "mkdir -p ~/databricks-lab/orders-lake/{resources,pipelines,src,tests,data,sql,scripts,.github/workflows}",
+            "windows": "@('resources','pipelines','src','tests','data','sql','scripts','.github\\workflows') | ForEach-Object { New-Item -ItemType Directory -Force (Join-Path 'orders-lake' $_) | Out-Null }",
+            "output": "Folder tree created under orders-lake."
+          },
+          {
+            "name": "git init",
+            "description": "Start a Git repository in the project folder.",
+            "linux": "cd ~/databricks-lab/orders-lake && git init",
+            "windows": "Set-Location ~\\databricks-lab\\orders-lake; git init",
+            "output": "Initialized empty Git repository in orders-lake/.git/"
+          },
+          {
+            "name": "databricks bundle validate",
+            "description": "Check the bundle YAML before any deploy.",
+            "linux": "databricks bundle validate",
+            "windows": "databricks bundle validate",
+            "output": "Name: orders-lake\nTarget: dev\nValidation OK!"
+          }
+        ]
+      }
+    },
+    {
+      "n": 2,
+      "title": "Create the catalog objects and add sample data",
+      "explain": "Unity Catalog needs a schema for raw files and a volume to hold the landing folder. A volume is a governed folder inside the lakehouse, so Auto Loader and users can read files with normal Unity Catalog grants. Run the SQL setup once in the SQL editor or a SQL warehouse. Then upload two small JSON files to test the pipeline.",
+      "commands": [
+        {
+          "label": "Create the landing folder on Linux",
+          "linux": "cd ~/databricks-lab/orders-lake && mkdir -p data",
+          "windows": "Set-Location ~\\databricks-lab\\orders-lake; New-Item -ItemType Directory -Force data | Out-Null",
+          "output": ""
+        },
+        {
+          "label": "Upload the first sample file",
+          "linux": "databricks fs cp data/orders_2026-12-18.json dbfs:/Volumes/main/raw/landing/orders/orders_2026-12-18.json",
+          "windows": "databricks fs cp .\\data\\orders_2026-12-18.json dbfs:/Volumes/main/raw/landing/orders/orders_2026-12-18.json",
+          "output": "Uploading data/orders_2026-12-18.json...\nDone."
+        },
+        {
+          "label": "Confirm the files are listed",
+          "linux": "databricks fs ls dbfs:/Volumes/main/raw/landing/orders",
+          "windows": "databricks fs ls dbfs:/Volumes/main/raw/landing/orders",
+          "output": "orders_2026-12-18.json"
+        }
+      ],
+      "files": [
+        {
+          "path": "sql/setup.sql",
+          "lang": "sql",
+          "code": "-- Run once in a SQL warehouse connected to your workspace.\nCREATE SCHEMA IF NOT EXISTS main.raw;\nCREATE VOLUME IF NOT EXISTS main.raw.landing;\nCREATE SCHEMA IF NOT EXISTS main.sales;\n\n-- The landing path used by the pipeline is:\n-- /Volumes/main/raw/landing/orders\n"
+        },
+        {
+          "path": "data/orders_2026-12-18.json",
+          "lang": "json",
+          "code": "{\"order_id\":\"O-1001\",\"customer_id\":\"C-1\",\"amount\":59.9,\"order_date\":\"2026-12-18\",\"updated_at\":\"2026-12-18T09:00:00Z\"}\n{\"order_id\":\"O-1002\",\"customer_id\":\"C-2\",\"amount\":74.5,\"order_date\":\"2026-12-18\",\"updated_at\":\"2026-12-18T10:15:00Z\"}\n{\"order_id\":\"O-1003\",\"customer_id\":\"C-1\",\"amount\":12.0,\"order_date\":\"2026-12-19\",\"updated_at\":\"2026-12-19T08:30:00Z\"}\n{\"order_id\":\"O-1004\",\"customer_id\":\"C-3\",\"amount\":20.25,\"order_date\":\"2026-12-19\",\"updated_at\":\"2026-12-19T08:45:00Z\"}\n"
+        },
+        {
+          "path": "data/orders_2026-12-19.json",
+          "lang": "json",
+          "code": "{\"order_id\":\"O-1005\",\"customer_id\":\"C-2\",\"amount\":45.0,\"order_date\":\"2026-12-19\",\"updated_at\":\"2026-12-19T11:00:00Z\"}\n{\"order_id\":\"O-1006\",\"customer_id\":\"C-4\",\"amount\":-3.5,\"order_date\":\"2026-12-19\",\"updated_at\":\"2026-12-19T11:05:00Z\"}\n{\"order_id\":\"O-1007\",\"customer_id\":\"C-1\",\"amount\":\"bad\",\"order_date\":\"2026-12-19\",\"updated_at\":\"2026-12-19T11:10:00Z\"}\n"
+        }
+      ],
+      "terminal": {
+        "welcome": "Step 2: upload sample JSON files into the landing volume.",
+        "cwd": {
+          "linux": "~/databricks-lab/orders-lake",
+          "windows": "C:\\Users\\learner\\databricks-lab\\orders-lake"
+        },
+        "commands": [
+          {
+            "name": "databricks fs cp",
+            "description": "Upload one sample JSON file to the landing volume.",
+            "linux": "databricks fs cp data/orders_2026-12-18.json dbfs:/Volumes/main/raw/landing/orders/orders_2026-12-18.json",
+            "windows": "databricks fs cp .\\data\\orders_2026-12-18.json dbfs:/Volumes/main/raw/landing/orders/orders_2026-12-18.json",
+            "output": "Uploading data/orders_2026-12-18.json...\nDone."
+          },
+          {
+            "name": "databricks fs ls",
+            "description": "List files in the landing folder.",
+            "linux": "databricks fs ls dbfs:/Volumes/main/raw/landing/orders",
+            "windows": "databricks fs ls dbfs:/Volumes/main/raw/landing/orders",
+            "output": "orders_2026-12-18.json\norders_2026-12-19.json"
+          }
+        ]
+      }
+    },
+    {
+      "n": 3,
+      "title": "Write the transformation rules and unit tests",
+      "explain": "Put the transformation rules in a plain Python module so they are easy to test outside a notebook. The clean_orders function casts amounts and dates, drops missing keys, and removes zero or negative amounts. The dedupe_orders function keeps the newest row per order. The tests create tiny DataFrames with a local Spark session and check each rule.",
+      "commands": [
+        {
+          "label": "Install the test dependencies",
+          "linux": "python -m pip install -r requirements-dev.txt",
+          "windows": "python -m pip install -r requirements-dev.txt",
+          "output": "Successfully installed pytest-8.3.4 pyspark-3.5.5"
+        },
+        {
+          "label": "Run the unit tests",
+          "linux": "python -m pytest -q",
+          "windows": "python -m pytest -q",
+          "output": "..                                                                       [100%]\n2 passed in 9.84s"
+        }
+      ],
+      "files": [
+        {
+          "path": "requirements-dev.txt",
+          "lang": "text",
+          "code": "pytest>=8,<9\npyspark>=3.5,<4\n"
+        },
+        {
+          "path": "src/transforms.py",
+          "lang": "python",
+          "code": "from pyspark.sql import DataFrame, functions as F\nfrom pyspark.sql.window import Window\n\nORDER_COLUMNS = [\"order_id\", \"customer_id\", \"amount\", \"order_date\", \"updated_at\"]\n\n\ndef clean_orders(raw: DataFrame) -> DataFrame:\n    \"\"\"Cast known columns and keep rows with a key and a positive amount.\"\"\"\n    return (\n        raw.where(F.col(\"order_id\").isNotNull())\n        .withColumn(\"amount\", F.col(\"amount\").cast(\"decimal(10, 2)\"))\n        .withColumn(\"order_date\", F.col(\"order_date\").cast(\"date\"))\n        .where(F.col(\"amount\") > 0)\n        .select(*ORDER_COLUMNS)\n    )\n\n\ndef dedupe_orders(df: DataFrame) -> DataFrame:\n    \"\"\"Keep the newest row for each order_id.\"\"\"\n    newest = Window.partitionBy(\"order_id\").orderBy(F.col(\"updated_at\").desc())\n    return (\n        df.withColumn(\"rn\", F.row_number().over(newest))\n        .where(F.col(\"rn\") == 1)\n        .drop(\"rn\")\n    )\n\n\ndef daily_revenue(orders: DataFrame) -> DataFrame:\n    \"\"\"Return order count and total revenue per order_date.\"\"\"\n    return (\n        orders.groupBy(\"order_date\")\n        .agg(\n            F.count(\"*\").alias(\"orders\"),\n            F.round(F.sum(\"amount\"), 2).alias(\"revenue\"),\n        )\n        .orderBy(\"order_date\")\n    )\n"
+        },
+        {
+          "path": "tests/test_transforms.py",
+          "lang": "python",
+          "code": "from datetime import date\nfrom decimal import Decimal\n\nfrom pyspark.sql import SparkSession\n\nfrom src.transforms import clean_orders, daily_revenue, dedupe_orders\n\nCOLUMNS = [\"order_id\", \"customer_id\", \"amount\", \"order_date\", \"updated_at\"]\n\n\ndef make_spark():\n    return (\n        SparkSession.builder.master(\"local[1]\")\n        .appName(\"orders-lake-tests\")\n        .config(\"spark.ui.enabled\", \"false\")\n        .getOrCreate()\n    )\n\n\ndef test_clean_orders_drops_bad_rows():\n    spark = make_spark()\n    rows = [\n        (\"O-1\", \"C-1\", \"10.50\", \"2026-12-18\", \"2026-12-18T09:00:00Z\"),\n        (\"O-2\", \"C-2\", \"-3.00\", \"2026-12-18\", \"2026-12-18T09:05:00Z\"),\n        (\"O-3\", \"C-3\", \"bad\", \"2026-12-18\", \"2026-12-18T09:06:00Z\"),\n        (None, \"C-4\", \"5.00\", \"2026-12-18\", \"2026-12-18T09:07:00Z\"),\n    ]\n    out = clean_orders(spark.createDataFrame(rows, COLUMNS))\n    result = out.collect()\n    assert [row.order_id for row in result] == [\"O-1\"]\n    assert result[0].amount == Decimal(\"10.50\")\n\n\ndef test_dedupe_keeps_latest_and_revenue_sums():\n    spark = make_spark()\n    rows = [\n        (\"O-1\", \"C-1\", Decimal(\"10.50\"), date(2026, 12, 18), \"2026-12-18T09:00:00Z\"),\n        (\"O-1\", \"C-1\", Decimal(\"12.00\"), date(2026, 12, 18), \"2026-12-18T10:00:00Z\"),\n        (\"O-2\", \"C-2\", Decimal(\"5.00\"), date(2026, 12, 19), \"2026-12-19T09:00:00Z\"),\n    ]\n    clean = dedupe_orders(spark.createDataFrame(rows, COLUMNS))\n    newest = clean.where(\"order_id = 'O-1'\").first()\n    assert newest.amount == Decimal(\"12.00\")\n\n    revenue = {row.order_date.isoformat(): (row.orders, row.revenue) for row in daily_revenue(clean).collect()}\n    assert revenue[\"2026-12-18\"] == (1, Decimal(\"12.00\"))\n    assert revenue[\"2026-12-19\"] == (1, Decimal(\"5.00\"))\n"
+        }
+      ],
+      "terminal": {
+        "welcome": "Step 3: install test tools and run the tests.",
+        "cwd": {
+          "linux": "~/databricks-lab/orders-lake",
+          "windows": "C:\\Users\\learner\\databricks-lab\\orders-lake"
+        },
+        "commands": [
+          {
+            "name": "python -m pip install",
+            "description": "Install pytest and pyspark into the current Python environment.",
+            "linux": "python -m pip install -r requirements-dev.txt",
+            "windows": "python -m pip install -r requirements-dev.txt",
+            "output": "Successfully installed pytest-8.3.4 pyspark-3.5.5"
+          },
+          {
+            "name": "python -m pytest -q",
+            "description": "Run the two transformation tests.",
+            "linux": "python -m pytest -q",
+            "windows": "python -m pytest -q",
+            "output": "..                                                                       [100%]\n2 passed in 9.84s"
+          }
+        ]
+      }
+    },
+    {
+      "n": 4,
+      "title": "Define the declarative pipeline",
+      "explain": "The pipeline file defines three objects. bronze_orders streams new JSON files from the volume. silver_orders casts columns and applies two expectations, dropping rows with a bad amount. gold_daily_revenue is a materialized view that groups silver rows by day. The resource YAML binds the pipeline to the main catalog and the sales schema, so unqualified table names resolve there.",
+      "commands": [
+        {
+          "label": "Validate the bundle with the new pipeline",
+          "linux": "databricks bundle validate",
+          "windows": "databricks bundle validate",
+          "output": "Name: orders-lake\nTarget: dev\nValidation OK!"
+        }
+      ],
+      "files": [
+        {
+          "path": "pipelines/orders_pipeline.sql",
+          "lang": "sql",
+          "code": "-- Bronze: append new JSON files from the landing volume.\nCREATE OR REFRESH STREAMING TABLE bronze_orders\nCOMMENT \"Raw order events landed from the orders volume\"\nAS SELECT\n  *,\n  _metadata.file_path AS _source_file,\n  current_timestamp() AS _ingested_at\nFROM STREAM read_files(\n  '/Volumes/main/raw/landing/orders',\n  format => 'json'\n);\n\n-- Silver: clean types and enforce two data-quality rules.\nCREATE OR REFRESH STREAMING TABLE silver_orders (\n  CONSTRAINT order_id_present EXPECT (order_id IS NOT NULL),\n  CONSTRAINT amount_positive EXPECT (amount > 0) ON VIOLATION DROP ROW\n)\nCOMMENT \"Cleaned orders with valid keys and amounts\"\nAS SELECT\n  order_id,\n  customer_id,\n  TRY_CAST(amount AS DECIMAL(10, 2)) AS amount,\n  TRY_CAST(order_date AS DATE) AS order_date,\n  TRY_CAST(updated_at AS TIMESTAMP) AS updated_at\nFROM STREAM(LIVE.bronze_orders);\n\n-- Gold: daily revenue from the silver rows.\nCREATE OR REFRESH MATERIALIZED VIEW gold_daily_revenue\nCOMMENT \"Revenue and order count per day\"\nAS SELECT\n  order_date,\n  COUNT(*) AS orders,\n  ROUND(SUM(amount), 2) AS revenue\nFROM LIVE.silver_orders\nGROUP BY order_date;\n"
+        },
+        {
+          "path": "resources/orders_pipeline.yml",
+          "lang": "yaml",
+          "code": "resources:\n  pipelines:\n    orders_pipeline:\n      name: orders_pipeline_${bundle.target}\n      catalog: main\n      schema: sales\n      serverless: true\n      continuous: false\n      libraries:\n        - file:\n            path: ../pipelines/orders_pipeline.sql\n"
+        }
+      ],
+      "terminal": {
+        "welcome": "Step 4: validate the bundle with the pipeline resource.",
+        "cwd": {
+          "linux": "~/databricks-lab/orders-lake",
+          "windows": "C:\\Users\\learner\\databricks-lab\\orders-lake"
+        },
+        "commands": [
+          {
+            "name": "databricks bundle validate",
+            "description": "Check the new pipeline resource and its file path.",
+            "linux": "databricks bundle validate",
+            "windows": "databricks bundle validate",
+            "output": "Name: orders-lake\nTarget: dev\nWorkspace:\n  Host: https://my-workspace.cloud.databricks.com\nValidation OK!"
+          },
+          {
+            "name": "databricks pipelines list-pipelines",
+            "description": "List pipelines in the workspace.",
+            "linux": "databricks pipelines list-pipelines",
+            "windows": "databricks pipelines list-pipelines",
+            "output": "PIPELINE_ID   NAME\np-9a8b7c6d    orders_pipeline_dev"
+          }
+        ]
+      }
+    },
+    {
+      "n": 5,
+      "title": "Add the scheduled job and the revenue check",
+      "explain": "The job runs two tasks in order. First it refreshes the pipeline. Then it runs check_revenue.py, which looks for yesterday's row in the gold view and fails the task when no row exists. The job is scheduled at 02:00 UTC. Task parameters are not needed here because the check uses yesterday's date from the cluster clock.",
+      "commands": [
+        {
+          "label": "Deploy the bundle to the dev target",
+          "linux": "databricks bundle deploy -t dev",
+          "windows": "databricks bundle deploy -t dev",
+          "output": "Uploading files...\nDeploying resources...\n  pipelines.orders_pipeline -> created\n  jobs.orders_daily_job -> created\nDone."
+        },
+        {
+          "label": "Run the job once",
+          "linux": "databricks bundle run orders_daily_job -t dev",
+          "windows": "databricks bundle run orders_daily_job -t dev",
+          "output": "Run URL: https://my-workspace.cloud.databricks.com/jobs/12345/runs/67890\nTask refresh_orders: TERMINATED (SUCCESS)\nTask check_revenue: TERMINATED (SUCCESS)"
+        }
+      ],
+      "files": [
+        {
+          "path": "resources/orders_job.yml",
+          "lang": "yaml",
+          "code": "resources:\n  jobs:\n    orders_daily_job:\n      name: orders_daily_job_${bundle.target}\n      schedule:\n        quartz_cron_expression: \"0 0 2 * * ?\"\n        timezone_id: UTC\n      tasks:\n        - task_key: refresh_orders\n          pipeline_task:\n            pipeline_id: ${resources.pipelines.orders_pipeline.id}\n        - task_key: check_revenue\n          depends_on:\n            - task_key: refresh_orders\n          notebook_task:\n            notebook_path: ../src/check_revenue.py\n"
+        },
+        {
+          "path": "src/check_revenue.py",
+          "lang": "python",
+          "code": "# Databricks notebook source\n# COMMAND ----------\nfrom pyspark.sql import functions as F\n\n# Look for the row that the pipeline should have produced for yesterday.\nyesterday = F.date_sub(F.current_date(), 1)\nrow = (\n    spark.table(\"main.sales.gold_daily_revenue\")\n    .where(F.col(\"order_date\") == yesterday)\n    .first()\n)\n\nif row is None or row[\"orders\"] == 0:\n    raise ValueError(\"No revenue rows found for yesterday\")\n\nprint(f\"yesterday orders={row['orders']} revenue={row['revenue']}\")\ndbutils.notebook.exit(\"OK\")\n"
+        }
+      ],
+      "terminal": {
+        "welcome": "Step 5: deploy to dev and run the job.",
+        "cwd": {
+          "linux": "~/databricks-lab/orders-lake",
+          "windows": "C:\\Users\\learner\\databricks-lab\\orders-lake"
+        },
+        "commands": [
+          {
+            "name": "databricks bundle deploy",
+            "description": "Deploy the pipeline and job to the dev target.",
+            "linux": "databricks bundle deploy -t dev",
+            "windows": "databricks bundle deploy -t dev",
+            "output": "Uploading files...\nDeploying resources...\n  pipelines.orders_pipeline -> created\n  jobs.orders_daily_job -> created\nDone."
+          },
+          {
+            "name": "databricks bundle run",
+            "description": "Run the job and show both task results.",
+            "linux": "databricks bundle run orders_daily_job -t dev",
+            "windows": "databricks bundle run orders_daily_job -t dev",
+            "output": "Run URL: https://my-workspace.cloud.databricks.com/jobs/12345/runs/67890\nTask refresh_orders: TERMINATED (SUCCESS)\nTask check_revenue: TERMINATED (SUCCESS)"
+          },
+          {
+            "name": "databricks jobs get",
+            "description": "Show the deployed job configuration.",
+            "linux": "databricks jobs get 12345",
+            "windows": "databricks jobs get 12345",
+            "output": "{\n  \"job_id\": 12345,\n  \"settings\": {\n    \"name\": \"[dev learner] orders_daily_job_dev\",\n    \"max_concurrent_runs\": 1\n  }\n}"
+          }
+        ]
+      }
+    },
+    {
+      "n": 6,
+      "title": "Add the CI workflow and deployment guide",
+      "explain": "The GitHub Actions workflow runs unit tests on every pull request and deploys the bundle on pushes to main. The Databricks CLI is installed on the runner, and workspace credentials come from repository secrets. Store the host and a service principal token in the repository settings. Never commit them to the repo.",
+      "commands": [
+        {
+          "label": "Run the test suite before a push",
+          "linux": "python -m pytest -q",
+          "windows": "python -m pytest -q",
+          "output": "..                                                                       [100%]\n2 passed in 8.91s"
+        },
+        {
+          "label": "Validate the prod target with your prod host",
+          "linux": "databricks bundle validate -t prod --var prod_host=https://my-workspace.cloud.databricks.com",
+          "windows": "databricks bundle validate -t prod --var prod_host=https://my-workspace.cloud.databricks.com",
+          "output": "Name: orders-lake\nTarget: prod\nValidation OK!"
+        }
+      ],
+      "files": [
+        {
+          "path": ".github/workflows/deploy.yml",
+          "lang": "yaml",
+          "code": "name: deploy-orders-lake\n\non:\n  push:\n    branches: [main]\n  pull_request:\n\npermissions:\n  contents: read\n\njobs:\n  test:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - uses: actions/setup-python@v5\n        with:\n          python-version: \"3.11\"\n      - uses: actions/setup-java@v4\n        with:\n          distribution: temurin\n          java-version: \"17\"\n      - name: Install Python packages\n        run: pip install -r requirements-dev.txt\n      - name: Run unit tests\n        run: python -m pytest -q\n      - name: Install Databricks CLI\n        run: curl -fsSL https://raw.githubusercontent.com/databricks/setup-cli/main/install.sh | sh\n      - name: Validate bundle for dev\n        env:\n          DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}\n          DATABRICKS_TOKEN: ${{ secrets.DATABRICKS_TOKEN }}\n        run: databricks bundle validate -t dev\n\n  deploy:\n    needs: test\n    if: github.ref == 'refs/heads/main'\n    runs-on: ubuntu-latest\n    env:\n      DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}\n      DATABRICKS_TOKEN: ${{ secrets.DATABRICKS_TOKEN }}\n    steps:\n      - uses: actions/checkout@v4\n      - name: Install Databricks CLI\n        run: curl -fsSL https://raw.githubusercontent.com/databricks/setup-cli/main/install.sh | sh\n      - name: Deploy bundle\n        run: databricks bundle deploy -t prod --var prod_host=${{ secrets.DATABRICKS_HOST }}\n"
+        },
+        {
+          "path": "README.md",
+          "lang": "markdown",
+          "code": "# OrdersLake\n\nA daily order pipeline for Databricks, deployed as a Databricks Asset Bundle.\n\n## What it builds\n\n- `bronze_orders`: streaming table that reads JSON files from `/Volumes/main/raw/landing/orders`.\n- `silver_orders`: streaming table with typed columns and two expectations.\n- `gold_daily_revenue`: materialized view with order count and revenue per day.\n- `orders_daily_job`: scheduled job that refreshes the pipeline and checks yesterday's revenue.\n\n## Setup\n\n1. Install the Databricks CLI and run `databricks auth login --host <workspace-url>`.\n2. Run `sql/setup.sql` in a SQL warehouse to create the `raw` schema, the `landing` volume, and the `sales` schema.\n3. Install test tools with `python -m pip install -r requirements-dev.txt`.\n4. Run tests with `python -m pytest -q`.\n5. Upload sample files with `databricks fs cp data/orders_2026-12-18.json dbfs:/Volumes/main/raw/landing/orders/orders_2026-12-18.json`.\n6. Deploy to dev with `databricks bundle deploy -t dev`.\n7. Run the job with `databricks bundle run orders_daily_job -t dev`.\n\n## Production deploy\n\nAdd `DATABRICKS_HOST` and `DATABRICKS_TOKEN` to the GitHub repository secrets. Push to `main`. The workflow tests, validates, and deploys the bundle to the `prod` target with `databricks bundle deploy -t prod`.\n\n## Rollback\n\nRevert the commit in Git and push again. The workflow deploys the previous bundle version. Data tables are not dropped by a bundle deploy.\n"
+        }
+      ],
+      "terminal": {
+        "welcome": "Step 6: run tests and validate the prod target.",
+        "cwd": {
+          "linux": "~/databricks-lab/orders-lake",
+          "windows": "C:\\Users\\learner\\databricks-lab\\orders-lake"
+        },
+        "commands": [
+          {
+            "name": "python -m pytest -q",
+            "description": "Run unit tests the same way CI does.",
+            "linux": "python -m pytest -q",
+            "windows": "python -m pytest -q",
+            "output": "..                                                                       [100%]\n2 passed in 8.91s"
+          },
+          {
+            "name": "databricks bundle validate",
+            "description": "Validate the prod target with an explicit host variable.",
+            "linux": "databricks bundle validate -t prod --var prod_host=https://my-workspace.cloud.databricks.com",
+            "windows": "databricks bundle validate -t prod --var prod_host=https://my-workspace.cloud.databricks.com",
+            "output": "Name: orders-lake\nTarget: prod\nValidation OK!"
+          }
+        ]
+      }
+    },
+    {
+      "n": 7,
+      "title": "Prove rerun safety and verify the results",
+      "explain": "Run the job twice in a row with no new files in the landing folder. Auto Loader records processed files in its checkpoint, so the second run adds no rows to bronze, silver, or gold. Then run the verification SQL. It checks for duplicate order ids and compares gold revenue with the sum of silver amounts for each day. Both checks should return zero failures.",
+      "commands": [
+        {
+          "label": "Run the job a second time",
+          "linux": "databricks bundle run orders_daily_job -t dev",
+          "windows": "databricks bundle run orders_daily_job -t dev",
+          "output": "Run URL: https://my-workspace.cloud.databricks.com/jobs/12345/runs/67895\nTask refresh_orders: TERMINATED (SUCCESS)\nTask check_revenue: TERMINATED (SUCCESS)"
+        },
+        {
+          "label": "List the landing files again",
+          "linux": "databricks fs ls dbfs:/Volumes/main/raw/landing/orders",
+          "windows": "databricks fs ls dbfs:/Volumes/main/raw/landing/orders",
+          "output": "orders_2026-12-18.json\norders_2026-12-19.json"
+        }
+      ],
+      "files": [
+        {
+          "path": "scripts/verify_orders.sql",
+          "lang": "sql",
+          "code": "-- Both checks should return zero failures after the pipeline refresh.\nSELECT 'duplicate_order_ids' AS check_name, COUNT(*) AS failures\nFROM (\n  SELECT order_id\n  FROM main.sales.silver_orders\n  GROUP BY order_id\n  HAVING COUNT(*) > 1\n)\nUNION ALL\nSELECT 'revenue_mismatch' AS check_name, COUNT(*) AS failures\nFROM (\n  SELECT g.order_date, g.revenue\n  FROM main.sales.gold_daily_revenue AS g\n  JOIN (\n    SELECT order_date, ROUND(SUM(amount), 2) AS silver_revenue\n    FROM main.sales.silver_orders\n    GROUP BY order_date\n  ) AS s\n  ON s.order_date = g.order_date\n  WHERE s.silver_revenue <> g.revenue\n);\n"
+        },
+        {
+          "path": "scripts/verify_orders.ps1",
+          "lang": "powershell",
+          "code": "# Print a short summary of the gold table with the CLI SQL command.\n# Replace the warehouse id with the id from: databricks warehouses list\n$warehouseId = \"abc123\"\n$statement = \"SELECT order_date, orders, revenue FROM main.sales.gold_daily_revenue ORDER BY order_date\"\ndatabricks api post /api/2.0/sql/statements --json \"{\\\"warehouse_id\\\":\\\"$warehouseId\\\",\\\"statement\\\":\\\"$statement\\\",\\\"wait_timeout\\\":\\\"30s\\\"}\"\n"
+        }
+      ],
+      "terminal": {
+        "welcome": "Step 7: rerun the job and inspect the results.",
+        "cwd": {
+          "linux": "~/databricks-lab/orders-lake",
+          "windows": "C:\\Users\\learner\\databricks-lab\\orders-lake"
+        },
+        "commands": [
+          {
+            "name": "databricks bundle run",
+            "description": "Run the job again with no new input files.",
+            "linux": "databricks bundle run orders_daily_job -t dev",
+            "windows": "databricks bundle run orders_daily_job -t dev",
+            "output": "Run URL: https://my-workspace.cloud.databricks.com/jobs/12345/runs/67895\nTask refresh_orders: TERMINATED (SUCCESS)\nTask check_revenue: TERMINATED (SUCCESS)"
+          },
+          {
+            "name": "databricks fs ls",
+            "description": "Confirm that no new files arrived between the two runs.",
+            "linux": "databricks fs ls dbfs:/Volumes/main/raw/landing/orders",
+            "windows": "databricks fs ls dbfs:/Volumes/main/raw/landing/orders",
+            "output": "orders_2026-12-18.json\norders_2026-12-19.json"
+          },
+          {
+            "name": "databricks jobs get",
+            "description": "Check the latest run state for the job.",
+            "linux": "databricks jobs get 12345",
+            "windows": "databricks jobs get 12345",
+            "output": "{\n  \"job_id\": 12345,\n  \"settings\": {\n    \"name\": \"[dev learner] orders_daily_job_dev\",\n    \"max_concurrent_runs\": 1\n  }\n}"
+          }
+        ]
+      }
+    }
+  ],
+  "tree": "orders-lake/\n├── .gitignore\n├── .github/workflows/deploy.yml       # CI tests, validates, deploys prod\n├── databricks.yml                      # bundle name, dev and prod targets\n├── requirements-dev.txt                # pytest and pyspark for local tests\n├── resources/\n│   ├── orders_pipeline.yml             # Lakeflow pipeline resource\n│   └── orders_job.yml                  # scheduled job with two tasks\n├── pipelines/\n│   └── orders_pipeline.sql             # bronze, silver, gold definitions\n├── src/\n│   ├── transforms.py                   # pure transformation functions\n│   └── check_revenue.py                # job task that fails on missing revenue\n├── tests/\n│   └── test_transforms.py              # pytest checks for the rules\n├── data/\n│   ├── orders_2026-12-18.json          # sample input with 4 orders\n│   └── orders_2026-12-19.json          # sample input with 2 bad rows\n├── sql/\n│   └── setup.sql                       # schemas and landing volume\n├── scripts/\n│   ├── verify_orders.sql               # duplicate and revenue checks\n│   └── verify_orders.ps1               # CLI call that runs a summary query\n└── README.md                           # setup, deploy, and rollback steps",
+  "config": [
+    {
+      "path": "databricks.yml (targets excerpt)",
+      "lang": "yaml",
+      "code": "targets:\n  dev:\n    mode: development\n    default: true\n  prod:\n    mode: production\n    workspace:\n      host: ${var.prod_host}\n      root_path: /Workspace/Production/orders-lake\n"
+    },
+    {
+      "path": ".env.example",
+      "lang": "bash",
+      "code": "# Local shell values for CLI commands. Do not commit a real token.\nDATABRICKS_HOST=https://my-workspace.cloud.databricks.com\n# Set DATABRICKS_TOKEN in your shell only when you cannot use browser login.\n"
+    }
+  ],
+  "deploymentChecklist": [
+    "Run sql/setup.sql once per environment to create the raw schema, raw.landing volume, and sales schema",
+    "Keep landing files immutable: Auto Loader reads each file once and skips processed files by name and size",
+    "Store the Databricks host and a service principal token in GitHub secrets; never commit them",
+    "Run python -m pytest -q and databricks bundle validate -t prod in CI before deploy",
+    "Set the prod workspace host with --var prod_host or a GitHub secret at deploy time",
+    "Grant the job run-as identity only USE CATALOG on main, USE SCHEMA on main.sales, and MODIFY on the pipeline tables it owns",
+    "Add job failure notifications by email or webhook so a failed check_revenue task reaches the owner",
+    "Review system.billing.usage monthly and tag the pipeline resources with a cost-center tag"
+  ],
+  "failures": [
+    {
+      "symptom": "The pipeline fails with TABLE_OR_VIEW_NOT_FOUND for bronze_orders",
+      "cause": "The silver query refers to a table in a different pipeline, or the SQL file uses the wrong table name",
+      "fix": "Use STREAM(LIVE.bronze_orders) to read an upstream streaming table from the same pipeline, then refresh the pipeline."
+    },
+    {
+      "symptom": "The silver table drops every row from a new batch",
+      "cause": "The source JSON changed the type of amount to a string such as \"12.50\", or TRY_CAST returns null in ANSI mode for a bad value",
+      "fix": "Check the bronze rows and the `_rescued_data` style bad values. Fix the source or add an explicit clean step before casting. Rerun the pipeline after removing the input files only if the checkpoint must be reset."
+    },
+    {
+      "symptom": "Auto Loader processes no new files after you upload them",
+      "cause": "Files were uploaded to a path other than /Volumes/main/raw/landing/orders, or the checkpoint already recorded files with the same name",
+      "fix": "List the folder with databricks fs ls and confirm the exact path. Rename a re-sent file with a new name so Auto Loader treats it as new."
+    },
+    {
+      "symptom": "The second job run doubles the row count in gold_daily_revenue",
+      "cause": "The pipeline reads files with a batch query and no checkpoint, or the materialized view reads a table that was loaded twice",
+      "fix": "Use a streaming table with Auto Loader and trigger availableNow. Verify the checkpoint location and rerun the pipeline; the gold view recomputes from silver."
+    },
+    {
+      "symptom": "check_revenue fails with No revenue rows found for yesterday",
+      "cause": "Sample files only cover 2026-12-18 and 2026-12-19, or the job ran before midnight UTC with no new data",
+      "fix": "Add a file for yesterday's date or relax the check to look at the latest order_date during testing. Keep the strict check for production."
+    },
+    {
+      "symptom": "CI deploy fails with Invalid access token or a host error",
+      "cause": "DATABRICKS_HOST or DATABRICKS_TOKEN is missing or belongs to a different workspace",
+      "fix": "Regenerate a service principal token for the prod workspace and update both GitHub secrets. Confirm the host starts with https:// and has no trailing slash."
+    }
+  ],
+  "extensions": [
+    "Add a dedupe step with merge into silver so repeated order ids from partners update the latest row",
+    "Add a second pipeline task that checks the expectation pass rate and alerts when it drops below 98 percent",
+    "Add a dashboard on gold_daily_revenue and a scheduled refresh of the dashboard at 02:30 UTC",
+    "Add a quarantine table for bronze rows that fail the amount rule, so analysts can review them",
+    "Add a bundle target for staging and run smoke tests there before production",
+    "Add a cost-usage query over system.billing.usage grouped by the job run id"
+  ]
+}

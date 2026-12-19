@@ -15,6 +15,7 @@ const REMOTE_APPS = [
   { key: 'microservices', label: 'Microservices Learning Platform', route: '/microservices' },
   { key: 'design-patterns', label: 'Design Patterns Learning Platform', route: '/design-patterns' },
   { key: 'talend', label: 'Talend Learning Platform', route: '/talend' },
+  { key: 'databricks', label: 'Databricks Learning Platform', route: '/databricks' },
 ];
 
 function App() {
