@@ -17,6 +17,7 @@ const REMOTE_APPS = [
   { key: 'talend', label: 'Talend Learning Platform', route: '/talend' },
   { key: 'databricks', label: 'Databricks Learning Platform', route: '/databricks' },
   { key: 'kubernetes', label: 'Kubernetes Learning Platform', route: '/kubernetes' },
+  { key: 'nosql', label: 'NoSQL Databases Learning Platform', route: '/nosql' },
 ];
 
 function App() {

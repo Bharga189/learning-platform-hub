@@ -1,0 +1,2337 @@
+{
+  "meta": {
+    "topic": "NoSQL Databases",
+    "slug": "nosql",
+    "documentedVersion": "NoSQL landscape 2026 snapshot (MongoDB 8, Redis 8, Cassandra 5, Neo4j 5, DynamoDB)",
+    "generatedAt": "2026-12-19",
+    "authorNote": "Covers the four NoSQL families (document, key-value, wide-column, graph) plus cross-cutting concepts: CAP and consistency, data modeling, sharding, replication, indexing, storage engines, and transactions. Focuses on MongoDB, Redis, Cassandra, and Neo4j as representative systems; managed cloud variants are named where they matter but not taught click by click."
+  },
+  "tiers": [
+    {
+      "id": "basic",
+      "title": "Basic \u00e2\u20ac\u201d Foundations",
+      "level": 1,
+      "summary": "After this tier you can install a NoSQL store, write and read data, and explain why NoSQL exists.",
+      "assumes": "Basic programming and SQL familiarity. No database administration experience required.",
+      "modules": [
+        {
+          "id": "b1-what-is-nosql",
+          "title": "What NoSQL Is and When to Use It",
+          "plainSummary": "NoSQL is a family of databases that store data in shapes other than tables, and you pick one when a table-shaped store fights your data or your scale.",
+          "analogy": "Think of a filing cabinet versus a set of labelled boxes. A relational database is the cabinet: every drawer has the same columns and rows must fit. A NoSQL store is the boxes: each box can hold a different shape, and you add boxes as you grow. The analogy stops at search \u00e2\u20ac\u201d a cabinet has one index card catalogue, while each NoSQL family indexes differently.",
+          "estimatedMinutes": 15,
+          "tags": [
+            "fundamentals",
+            "cap",
+            "families"
+          ],
+          "explanation": [
+            {
+              "type": "p",
+              "text": "NoSQL is not one thing. It is a label for databases that do not use the relational table model with SQL as the only query language. The four common families are document, key-value, wide-column, and graph stores."
+            },
+            {
+              "type": "h",
+              "text": "The four families"
+            },
+            {
+              "type": "list",
+              "ordered": false,
+              "items": [
+                "Document stores (MongoDB, Couchbase): data is stored as JSON-like documents with nested fields. Good for records that vary in shape.",
+                "Key-value stores (Redis, DynamoDB): each value is fetched by a single key. Good for caches, sessions, and counters.",
+                "Wide-column stores (Cassandra, ScyllaDB): rows are grouped by a partition key and columns can differ per row. Good for huge time-series and write-heavy workloads.",
+                "Graph stores (Neo4j, Neptune): nodes and edges are first-class. Good for highly connected data such as social networks and recommendations."
+              ]
+            },
+            {
+              "type": "analogy",
+              "text": "A document store is a folder of flexible forms; a key-value store is a dictionary; a wide-column store is a spreadsheet where each row may have different columns; a graph store is a whiteboard of dots and arrows. Each analogy breaks when you ask how the data is indexed or replicated."
+            },
+            {
+              "type": "h",
+              "text": "Why NoSQL appeared"
+            },
+            {
+              "type": "p",
+              "text": "Relational databases scale up (bigger machine) easily but scaling out (more machines) is hard because of joins and transactions. NoSQL stores trade some of those features for horizontal scale and flexible schemas."
+            },
+            {
+              "type": "callout",
+              "variant": "info",
+              "text": "NoSQL does not mean no schema. It means the schema is enforced by your code, not by the database. That flexibility is a feature and a foot-gun."
+            },
+            {
+              "type": "h",
+              "text": "When not to reach for NoSQL"
+            },
+            {
+              "type": "p",
+              "text": "If your data is highly relational, needs multi-row transactions, and fits on one machine, a relational database is usually simpler and safer. NoSQL earns its place when the shape varies, the volume is huge, or the access pattern is a single key lookup."
+            },
+            {
+              "type": "code",
+              "lang": "bash",
+              "caption": "Check that Docker is installed (we use containers for every store)",
+              "linux": "docker --version",
+              "windows": "docker --version"
+            }
+          ],
+          "diagram": {
+            "engine": "animated-svg",
+            "title": "The four NoSQL families",
+            "caption": "Each family optimises for a different access pattern.",
+            "steps": [
+              {
+                "label": "Document",
+                "detail": "Nested JSON documents grouped in collections; queried by field."
+              },
+              {
+                "label": "Key-value",
+                "detail": "Flat key to opaque value; O(1) lookup by key."
+              },
+              {
+                "label": "Wide-column",
+                "detail": "Partition key selects a row group; columns vary per row."
+              },
+              {
+                "label": "Graph",
+                "detail": "Nodes and edges traversed by relationship, not by join."
+              }
+            ],
+            "staticFrame": "Four boxes labelled Document, Key-value, Wide-column, Graph with one-line descriptions."
+          },
+          "examples": [
+            {
+              "title": "A document",
+              "lang": "json",
+              "code": "{\n  \"_id\": \"u42\",\n  \"name\": \"Ada\",\n  \"orders\": [{ \"sku\": \"A1\", \"qty\": 2 }],\n  \"tags\": [\"vip\"]\n}",
+              "explain": "One record can hold nested arrays and optional fields without a migration."
+            },
+            {
+              "title": "A key-value pair",
+              "lang": "text",
+              "code": "SET session:u42 \"{\\\"cart\\\":[]}\" EX 3600",
+              "explain": "The key is the whole address; the value is opaque bytes with a TTL."
+            }
+          ],
+          "terminal": {
+            "welcome": "Try the commands from this module. They run in a safe simulator, not on your machine.",
+            "cwd": {
+              "linux": "~/nosql-lab",
+              "windows": "C:\\\\Users\\\\learner\\\\nosql-lab"
+            },
+            "commands": [
+              {
+                "name": "docker --version",
+                "description": "Print the Docker version.",
+                "linux": "docker --version",
+                "windows": "docker --version",
+                "output": "Docker version 27.3.1, build ce12230"
+              },
+              {
+                "name": "docker ps",
+                "description": "List running containers.",
+                "linux": "docker ps",
+                "windows": "docker ps",
+                "output": "CONTAINER ID   IMAGE     COMMAND   CREATED   STATUS   PORTS   NAMES"
+              },
+              {
+                "name": "docker images",
+                "description": "List local images.",
+                "linux": "docker images",
+                "windows": "docker images",
+                "output": "REPOSITORY   TAG   IMAGE ID   CREATED   SIZE"
+              }
+            ]
+          },
+          "useCases": {
+            "good": [
+              "Catalogues with varying product attributes",
+              "Session and cache storage",
+              "Time-series and event logs at huge scale",
+              "Recommendation and fraud graphs"
+            ],
+            "avoid": [
+              {
+                "when": "Strict multi-row financial transactions across entities",
+                "instead": "A relational database with ACID guarantees",
+                "why": "NoSQL stores optimise for single-partition operations; cross-partition transactions are slow or unavailable."
+              },
+              {
+                "when": "Small, stable, highly relational data",
+                "instead": "PostgreSQL or MySQL",
+                "why": "Joins and constraints are cheaper in SQL than in application code."
+              }
+            ]
+          },
+          "alternatives": {
+            "baseline": "NoSQL (family choice)",
+            "rows": [
+              {
+                "approach": "Relational (PostgreSQL)",
+                "pros": [
+                  "ACID transactions",
+                  "Ad-hoc joins",
+                  "Mature tooling"
+                ],
+                "cons": [
+                  "Vertical scale first",
+                  "Schema migrations"
+                ],
+                "performance": "Excellent on one node",
+                "ecosystem": "Very mature",
+                "bestFor": "Transactional, relational data"
+              },
+              {
+                "approach": "NoSQL (chosen family)",
+                "pros": [
+                  "Horizontal scale",
+                  "Flexible shape",
+                  "High write throughput"
+                ],
+                "cons": [
+                  "Weaker consistency",
+                  "Application-side joins"
+                ],
+                "performance": "Scales out",
+                "ecosystem": "Mature per family",
+                "bestFor": "Scale or shape problems"
+              }
+            ]
+          },
+          "references": [
+            {
+              "title": "MongoDB \u00e2\u20ac\u201d What is NoSQL",
+              "url": "https://www.mongodb.com/resources/basics/databases/nosql-explained",
+              "kind": "article"
+            },
+            {
+              "title": "AWS \u00e2\u20ac\u201d NoSQL workloads",
+              "url": "https://aws.amazon.com/nosql/",
+              "kind": "article"
+            },
+            {
+              "title": "Martin Fowler \u00e2\u20ac\u201d NoSQL Distilled",
+              "url": "https://martinfowler.com/books/nosql.html",
+              "kind": "article"
+            }
+          ]
+        },
+        {
+          "id": "b2-document-stores-mongodb",
+          "title": "Document Stores: MongoDB CRUD and Queries",
+          "plainSummary": "A document store saves JSON-like records in collections and lets you query and update them without a fixed table schema.",
+          "analogy": "Think of a binder of flexible forms: each page (document) can have different fields, and you can search by any field you indexed. The analogy stops at joins \u00e2\u20ac\u201d the binder does not link pages automatically, so you either embed or fetch separately.",
+          "estimatedMinutes": 20,
+          "tags": [
+            "mongodb",
+            "crud",
+            "documents"
+          ],
+          "explanation": [
+            {
+              "type": "p",
+              "text": "MongoDB stores data as BSON (binary JSON) documents inside collections inside databases. A document is a set of field-value pairs; values can be nested documents or arrays."
+            },
+            {
+              "type": "h",
+              "text": "CRUD basics"
+            },
+            {
+              "type": "code",
+              "lang": "javascript",
+              "caption": "Insert and find",
+              "code": "db.users.insertOne({ _id: \"u42\", name: \"Ada\", tags: [\"vip\"] });\ndb.users.find({ tags: \"vip\" });\ndb.users.updateOne({ _id: \"u42\" }, { $set: { name: \"Ada Lovelace\" } });\ndb.users.deleteOne({ _id: \"u42\" });"
+            },
+            {
+              "type": "h",
+              "text": "Query operators"
+            },
+            {
+              "type": "p",
+              "text": "Filters use operators such as $gt, $in, $elemMatch, and $regex. Projections limit returned fields. Sort and limit control the result set."
+            },
+            {
+              "type": "code",
+              "lang": "javascript",
+              "caption": "Filter, project, sort",
+              "code": "db.orders.find(\n  { total: { $gt: 100 }, status: { $in: [\"paid\", \"shipped\"] } },\n  { _id: 0, orderId: 1, total: 1 }\n).sort({ total: -1 }).limit(20);"
+            },
+            {
+              "type": "callout",
+              "variant": "warning",
+              "text": "Without an index, find scans every document. Add indexes for fields you filter or sort on (see the indexing module)."
+            },
+            {
+              "type": "h",
+              "text": "Embedding vs referencing"
+            },
+            {
+              "type": "p",
+              "text": "You can embed related data in one document (fast reads, atomic updates) or store references (smaller docs, shared data). The choice is the core data-modeling decision in MongoDB."
+            },
+            {
+              "type": "code",
+              "lang": "bash",
+              "caption": "Start a local MongoDB container",
+              "linux": "docker run -d --name mongo -p 27017:27017 mongo:8",
+              "windows": "docker run -d --name mongo -p 27017:27017 mongo:8"
+            },
+            {
+              "type": "code",
+              "lang": "bash",
+              "caption": "Open the MongoDB shell",
+              "linux": "mongosh",
+              "windows": "mongosh"
+            }
+          ],
+          "diagram": {
+            "engine": "animated-svg",
+            "title": "Document lifecycle",
+            "caption": "Insert, query, update, delete on a collection.",
+            "steps": [
+              {
+                "label": "Insert",
+                "detail": "Client sends a document; server assigns _id and writes to the collection."
+              },
+              {
+                "label": "Index",
+                "detail": "Indexes are updated so future queries can avoid a full scan."
+              },
+              {
+                "label": "Query",
+                "detail": "Filter matches documents; projection trims fields."
+              },
+              {
+                "label": "Update",
+                "detail": "Atomic update operators modify fields in place."
+              }
+            ],
+            "staticFrame": "Four boxes: Insert, Index, Query, Update with arrows."
+          },
+          "examples": [
+            {
+              "title": "Aggregation pipeline",
+              "lang": "javascript",
+              "code": "db.orders.aggregate([\n  { $match: { status: \"paid\" } },\n  { $group: { _id: \"$customerId\", total: { $sum: \"$amount\" } } },\n  { $sort: { total: -1 } }\n]);",
+              "explain": "Pipelines transform documents stage by stage, like a Unix pipe."
+            },
+            {
+              "title": "Bulk insert",
+              "lang": "javascript",
+              "code": "db.products.insertMany([\n  { name: \"Widget\", price: 9.99 },\n  { name: \"Gadget\", price: 19.99 }\n]);",
+              "explain": "One round trip for many documents."
+            }
+          ],
+          "terminal": {
+            "welcome": "Try the commands from this module.",
+            "cwd": {
+              "linux": "~/nosql-lab",
+              "windows": "C:\\\\Users\\\\learner\\\\nosql-lab"
+            },
+            "commands": [
+              {
+                "name": "mongosh --version",
+                "description": "Print the mongosh version.",
+                "linux": "mongosh --version",
+                "windows": "mongosh --version",
+                "output": "2.3.0"
+              },
+              {
+                "name": "docker run mongo",
+                "description": "Start MongoDB.",
+                "linux": "docker run -d --name mongo -p 27017:27017 mongo:8",
+                "windows": "docker run -d --name mongo -p 27017:27017 mongo:8",
+                "output": "a1b2c3d4e5f6..."
+              },
+              {
+                "name": "mongosh find",
+                "description": "Query documents.",
+                "linux": "mongosh --eval 'db.users.find().limit(3)'",
+                "windows": "mongosh --eval \"db.users.find().limit(3)\"",
+                "output": "[ { _id: 'u42', name: 'Ada', tags: [ 'vip' ] } ]"
+              }
+            ]
+          },
+          "useCases": {
+            "good": [
+              "Product catalogues",
+              "User profiles",
+              "Content management",
+              "Event logs with variable fields"
+            ],
+            "avoid": [
+              {
+                "when": "Many-to-many joins across large collections",
+                "instead": "Relational DB or a graph store",
+                "why": "MongoDB has no server-side join equivalent to SQL joins; application joins are slow and error-prone."
+              }
+            ]
+          },
+          "alternatives": {
+            "baseline": "MongoDB (document)",
+            "rows": [
+              {
+                "approach": "Couchbase",
+                "pros": [
+                  "Built-in caching",
+                  "SQL-like N1QL"
+                ],
+                "cons": [
+                  "Smaller ecosystem"
+                ],
+                "performance": "Low latency",
+                "ecosystem": "Mature",
+                "bestFor": "Mixed cache + document"
+              },
+              {
+                "approach": "PostgreSQL JSONB",
+                "pros": [
+                  "ACID",
+                  "SQL tooling"
+                ],
+                "cons": [
+                  "Less flexible indexing"
+                ],
+                "performance": "Good",
+                "ecosystem": "Very mature",
+                "bestFor": "Relational apps needing JSON"
+              }
+            ]
+          },
+          "references": [
+            {
+              "title": "MongoDB Manual \u00e2\u20ac\u201d Documents",
+              "url": "https://www.mongodb.com/docs/manual/core/document/",
+              "kind": "official"
+            },
+            {
+              "title": "MongoDB Manual \u00e2\u20ac\u201d CRUD",
+              "url": "https://www.mongodb.com/docs/manual/crud/",
+              "kind": "official"
+            },
+            {
+              "title": "MongoDB Manual \u00e2\u20ac\u201d Aggregation",
+              "url": "https://www.mongodb.com/docs/manual/aggregation/",
+              "kind": "official"
+            }
+          ]
+        },
+        {
+          "id": "b3-key-value-stores-redis",
+          "title": "Key-Value Stores: Redis Data Structures and Caching",
+          "plainSummary": "A key-value store maps a key to a value and answers lookups in constant time, which makes it perfect for caches, sessions, and counters.",
+          "analogy": "Think of a coat check: you hand over a ticket (key) and get back your coat (value) instantly. The check room does not search; it uses the ticket directly. The analogy stops at expiry \u00e2\u20ac\u201d coats do not vanish on their own, but Redis values can have a TTL.",
+          "estimatedMinutes": 18,
+          "tags": [
+            "redis",
+            "cache",
+            "key-value"
+          ],
+          "explanation": [
+            {
+              "type": "p",
+              "text": "Redis is an in-memory data structure store. It keeps data in RAM for speed and can persist to disk. Keys are strings; values can be strings, lists, sets, hashes, sorted sets, streams, and more."
+            },
+            {
+              "type": "h",
+              "text": "Basic commands"
+            },
+            {
+              "type": "code",
+              "lang": "bash",
+              "caption": "Set, get, expire",
+              "linux": "redis-cli SET user:42 \"Ada\" EX 3600\nredis-cli GET user:42\nredis-cli TTL user:42",
+              "windows": "redis-cli SET user:42 \"Ada\" EX 3600\nredis-cli GET user:42\nredis-cli TTL user:42"
+            },
+            {
+              "type": "h",
+              "text": "Data structures"
+            },
+            {
+              "type": "list",
+              "ordered": false,
+              "items": [
+                "Strings: simple values, counters (INCR), bitmaps.",
+                "Hashes: field-value maps, like a small object per key.",
+                "Lists: ordered sequences, good for queues (LPUSH/RPOP).",
+                "Sets: unordered unique members.",
+                "Sorted sets: members scored, good for leaderboards and rate limits.",
+                "Streams: append-only logs with consumer groups."
+              ]
+            },
+            {
+              "type": "code",
+              "lang": "bash",
+              "caption": "Hash and sorted set",
+              "linux": "redis-cli HSET cart:42 item widget qty 2\nredis-cli ZADD leaderboard 100 \"ada\"",
+              "windows": "redis-cli HSET cart:42 item widget qty 2\nredis-cli ZADD leaderboard 100 \"ada\""
+            },
+            {
+              "type": "callout",
+              "variant": "warning",
+              "text": "Redis is single-threaded for commands. A slow command (like KEYS *) blocks everyone. Use SCAN instead."
+            },
+            {
+              "type": "h",
+              "text": "Caching patterns"
+            },
+            {
+              "type": "p",
+              "text": "Cache-aside: read from cache; on miss, read from the database and populate the cache. Write-through: write to cache and database together. Choose based on consistency needs."
+            },
+            {
+              "type": "code",
+              "lang": "bash",
+              "caption": "Start Redis",
+              "linux": "docker run -d --name redis -p 6379:6379 redis:8",
+              "windows": "docker run -d --name redis -p 6379:6379 redis:8"
+            }
+          ],
+          "diagram": {
+            "engine": "animated-svg",
+            "title": "Cache-aside read",
+            "caption": "Miss populates the cache from the database.",
+            "steps": [
+              {
+                "label": "Request",
+                "detail": "App asks Redis for user:42."
+              },
+              {
+                "label": "Hit",
+                "detail": "Value present: return immediately."
+              },
+              {
+                "label": "Miss",
+                "detail": "Value absent: query the database."
+              },
+              {
+                "label": "Populate",
+                "detail": "Store result in Redis with a TTL, then return."
+              }
+            ],
+            "staticFrame": "Flow: App -> Redis -> (miss) DB -> Redis -> App."
+          },
+          "examples": [
+            {
+              "title": "Rate limiter with sorted set",
+              "lang": "text",
+              "code": "redis-cli ZADD rl:user:42 $(date +%s) req1\nredis-cli ZREMRANGEBYSCORE rl:user:42 0 $(($(date +%s)-60))",
+              "explain": "Sliding window of requests in the last 60 seconds."
+            },
+            {
+              "title": "Counter",
+              "lang": "bash",
+              "code": "redis-cli INCR page:views\nredis-cli INCRBY page:views 5",
+              "explain": "Atomic increments without read-modify-write races."
+            }
+          ],
+          "terminal": {
+            "welcome": "Try the commands from this module.",
+            "cwd": {
+              "linux": "~/nosql-lab",
+              "windows": "C:\\\\Users\\\\learner\\\\nosql-lab"
+            },
+            "commands": [
+              {
+                "name": "redis-cli PING",
+                "description": "Check the server.",
+                "linux": "redis-cli PING",
+                "windows": "redis-cli PING",
+                "output": "PONG"
+              },
+              {
+                "name": "redis-cli SET",
+                "description": "Set a value with TTL.",
+                "linux": "redis-cli SET k v EX 10",
+                "windows": "redis-cli SET k v EX 10",
+                "output": "OK"
+              },
+              {
+                "name": "redis-cli GET",
+                "description": "Read the value.",
+                "linux": "redis-cli GET k",
+                "windows": "redis-cli GET k",
+                "output": "\"v\""
+              }
+            ]
+          },
+          "useCases": {
+            "good": [
+              "Session storage",
+              "Caching hot data",
+              "Rate limiting",
+              "Leaderboards and counters"
+            ],
+            "avoid": [
+              {
+                "when": "Durable primary data store with complex queries",
+                "instead": "A document or relational store",
+                "why": "Redis is in-memory; persistence is optional and recovery is slower than a disk store."
+              }
+            ]
+          },
+          "alternatives": {
+            "baseline": "Redis",
+            "rows": [
+              {
+                "approach": "Memcached",
+                "pros": [
+                  "Simple",
+                  "Multi-threaded"
+                ],
+                "cons": [
+                  "Strings only",
+                  "No persistence"
+                ],
+                "performance": "Very fast",
+                "ecosystem": "Mature",
+                "bestFor": "Simple object cache"
+              },
+              {
+                "approach": "DynamoDB (managed KV)",
+                "pros": [
+                  "Managed",
+                  "Global tables"
+                ],
+                "cons": [
+                  "Cost at scale",
+                  "Latency"
+                ],
+                "performance": "Single-digit ms",
+                "ecosystem": "AWS",
+                "bestFor": "Serverless workloads"
+              }
+            ]
+          },
+          "references": [
+            {
+              "title": "Redis Documentation",
+              "url": "https://redis.io/docs/latest/",
+              "kind": "official"
+            },
+            {
+              "title": "Redis Commands",
+              "url": "https://redis.io/docs/latest/commands/",
+              "kind": "official"
+            },
+            {
+              "title": "Redis Persistence",
+              "url": "https://redis.io/docs/latest/operate/oss_and_stack/management/persistence/",
+              "kind": "official"
+            }
+          ]
+        },
+        {
+          "id": "b4-cap-theorem-and-consistency",
+          "title": "CAP Theorem and Consistency Models",
+          "plainSummary": "CAP says a distributed store can be consistent, available, or partition-tolerant, but not all three, so every system picks a trade-off you must understand.",
+          "analogy": "Think of three friends sharing a notebook. If the network between them breaks (partition), they can either stop writing (consistent but unavailable) or keep writing separately and merge later (available but inconsistent). The analogy stops at scale: real systems have knobs, not binary choices.",
+          "estimatedMinutes": 15,
+          "tags": [
+            "cap",
+            "consistency",
+            "distributed"
+          ],
+          "explanation": [
+            {
+              "type": "p",
+              "text": "In a distributed system, network partitions happen. CAP states you cannot have both strong consistency and availability during a partition. Systems choose CP (consistent + partition tolerant) or AP (available + partition tolerant)."
+            },
+            {
+              "type": "h",
+              "text": "Consistency levels"
+            },
+            {
+              "type": "list",
+              "ordered": false,
+              "items": [
+                "Strong: reads see the latest write.",
+                "Eventual: reads converge to the latest write over time.",
+                "Causal / session: reads see your own writes and writes in causal order.",
+                "Read-your-writes: a client sees its own updates immediately."
+              ]
+            },
+            {
+              "type": "h",
+              "text": "BASE vs ACID"
+            },
+            {
+              "type": "p",
+              "text": "Relational stores aim for ACID (atomic, consistent, isolated, durable). Many NoSQL stores aim for BASE (basically available, soft state, eventual consistency) to stay available under partitions."
+            },
+            {
+              "type": "code",
+              "lang": "javascript",
+              "caption": "MongoDB read concern",
+              "code": "db.orders.find().readConcern(\"majority\");\ndb.orders.insertOne(doc, { writeConcern: { w: \"majority\" } });"
+            },
+            {
+              "type": "callout",
+              "variant": "info",
+              "text": "Consistency is a dial, not a switch. MongoDB and Cassandra both let you choose per operation."
+            },
+            {
+              "type": "h",
+              "text": "Quorums"
+            },
+            {
+              "type": "p",
+              "text": "A quorum read (R) plus quorum write (W) with R + W > N (replica count) guarantees you read the latest write. Tuning R and W trades latency for consistency."
+            }
+          ],
+          "diagram": {
+            "engine": "animated-svg",
+            "title": "CAP trade-off",
+            "caption": "During a partition you pick consistency or availability.",
+            "steps": [
+              {
+                "label": "Normal",
+                "detail": "All replicas agree; reads and writes succeed."
+              },
+              {
+                "label": "Partition",
+                "detail": "Network splits the cluster into groups."
+              },
+              {
+                "label": "CP choice",
+                "detail": "Reject writes on the minority side; stay consistent."
+              },
+              {
+                "label": "AP choice",
+                "detail": "Accept writes on both sides; reconcile later."
+              }
+            ],
+            "staticFrame": "Triangle with C, A, P; arrow shows the partition forcing a choice."
+          },
+          "examples": [
+            {
+              "title": "Cassandra consistency level",
+              "lang": "cql",
+              "code": "CONSISTENCY QUORUM;\nSELECT * FROM users WHERE id = 42;",
+              "explain": "QUORUM reads need a majority of replicas."
+            },
+            {
+              "title": "MongoDB write concern",
+              "lang": "javascript",
+              "code": "db.logs.insertOne(e, { writeConcern: { w: 1, j: true } });",
+              "explain": "w:1 acks after one node; j:true waits for journal flush."
+            }
+          ],
+          "terminal": {
+            "welcome": "Try the commands from this module.",
+            "cwd": {
+              "linux": "~/nosql-lab",
+              "windows": "C:\\\\Users\\\\learner\\\\nosql-lab"
+            },
+            "commands": [
+              {
+                "name": "mongosh readConcern",
+                "description": "Run a majority read.",
+                "linux": "mongosh --eval 'db.t.find().readConcern(\"majority\")'",
+                "windows": "mongosh --eval \"db.t.find().readConcern('majority')\"",
+                "output": "[]"
+              },
+              {
+                "name": "cqlsh consistency",
+                "description": "Set consistency in cqlsh.",
+                "linux": "cqlsh -e \"CONSISTENCY QUORUM;\"",
+                "windows": "cqlsh -e \"CONSISTENCY QUORUM;\"",
+                "output": "Consistency level set to QUORUM."
+              },
+              {
+                "name": "mongosh ping",
+                "description": "Ping the server.",
+                "linux": "mongosh --eval 'db.runCommand({ping:1})'",
+                "windows": "mongosh --eval \"db.runCommand({ping:1})\"",
+                "output": "{ ok: 1 }"
+              }
+            ]
+          },
+          "useCases": {
+            "good": [
+              "Choosing a database for a workload",
+              "Designing multi-region systems",
+              "Setting read/write concerns per operation"
+            ],
+            "avoid": [
+              {
+                "when": "Treating CAP as a one-time DB choice",
+                "instead": "Per-operation consistency tuning",
+                "why": "Most stores let you tune consistency per query; the DB label is not the whole story."
+              }
+            ]
+          },
+          "alternatives": {
+            "baseline": "Eventual consistency",
+            "rows": [
+              {
+                "approach": "Strong consistency (CP)",
+                "pros": [
+                  "Simple reasoning",
+                  "No stale reads"
+                ],
+                "cons": [
+                  "Higher latency",
+                  "Lower availability"
+                ],
+                "performance": "Slower under partition",
+                "ecosystem": "MongoDB, HBase",
+                "bestFor": "Financial, inventory"
+              },
+              {
+                "approach": "Eventual consistency (AP)",
+                "pros": [
+                  "High availability",
+                  "Low latency"
+                ],
+                "cons": [
+                  "Stale reads",
+                  "Conflict resolution"
+                ],
+                "performance": "Fast",
+                "ecosystem": "Cassandra, DynamoDB",
+                "bestFor": "Feeds, metrics, caches"
+              }
+            ]
+          },
+          "references": [
+            {
+              "title": "Brewer \u00e2\u20ac\u201d CAP Twelve Years Later",
+              "url": "https://www.infoq.com/articles/cap-twelve-years-later-how-the-rules-have-changed/",
+              "kind": "article"
+            },
+            {
+              "title": "MongoDB \u00e2\u20ac\u201d Read and Write Concerns",
+              "url": "https://www.mongodb.com/docs/manual/reference/read-concern/",
+              "kind": "official"
+            },
+            {
+              "title": "Cassandra \u00e2\u20ac\u201d Consistency",
+              "url": "https://cassandra.apache.org/doc/latest/cassandra/architecture/dynamo.html",
+              "kind": "official"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "advanced",
+      "title": "Advanced \u00e2\u20ac\u201d Production & Architecture",
+      "level": 2,
+      "summary": "After this tier you can model data, shard, replicate, and tune queries for production NoSQL workloads.",
+      "assumes": "Tier 1 vocabulary: documents, keys, partitions, consistency levels.",
+      "modules": [
+        {
+          "id": "a1-data-modeling-and-denormalization",
+          "title": "Data Modeling and Denormalization",
+          "plainSummary": "In NoSQL you design tables and documents around the queries you will run, not around the entities, so you often duplicate data on purpose.",
+          "analogy": "Think of a printed report versus a normalized database. A report repeats customer names on every line so it reads top to bottom without lookups. A NoSQL collection is that report: optimized for the read path, at the cost of harder updates. The analogy stops at correctness \u00e2\u20ac\u201d reports are static, but your duplicated data must be kept in sync by code.",
+          "estimatedMinutes": 20,
+          "tags": [
+            "modeling",
+            "denormalization",
+            "access-patterns"
+          ],
+          "explanation": [
+            {
+              "type": "p",
+              "text": "Relational modeling normalizes to avoid duplication. NoSQL modeling denormalizes to avoid joins. The first step is to list every query the application runs, then shape data so each query touches one partition."
+            },
+            {
+              "type": "h",
+              "text": "Embed vs reference"
+            },
+            {
+              "type": "list",
+              "ordered": false,
+              "items": [
+                "Embed when data is read together, bounded in size, and owned by one parent (order lines inside an order).",
+                "Reference when data is shared, unbounded, or changes independently (a user referenced by many orders).",
+                "Hybrid: embed a snapshot for reads, keep a reference for updates."
+              ]
+            },
+            {
+              "type": "code",
+              "lang": "javascript",
+              "caption": "Embedded order",
+              "code": "{\n  _id: \"o9\",\n  customerId: \"u42\",\n  lines: [{ sku: \"A1\", qty: 2, price: 9.99 }],\n  total: 19.98\n}"
+            },
+            {
+              "type": "h",
+              "text": "Access-pattern-first design"
+            },
+            {
+              "type": "p",
+              "text": "Write down the screens and APIs. For each, note the key you will query by and the sort order. Then create one collection or table per access pattern, even if that duplicates data."
+            },
+            {
+              "type": "callout",
+              "variant": "warning",
+              "text": "Unbounded arrays grow forever. Cap embedded arrays or move them to a separate collection."
+            },
+            {
+              "type": "h",
+              "text": "Updating duplicated data"
+            },
+            {
+              "type": "p",
+              "text": "When a referenced value changes, you must update every copy. Use background jobs, change streams, or accept stale reads. Decide the staleness budget per field."
+            }
+          ],
+          "diagram": {
+            "engine": "animated-svg",
+            "title": "Embed vs reference",
+            "caption": "Two ways to store an order and its lines.",
+            "steps": [
+              {
+                "label": "Embedded",
+                "detail": "Order document contains lines array; one read fetches everything."
+              },
+              {
+                "label": "Referenced",
+                "detail": "Order stores lineIds; app fetches lines separately."
+              },
+              {
+                "label": "Hybrid",
+                "detail": "Embed a snapshot for reads; keep reference for edits."
+              }
+            ],
+            "staticFrame": "Two boxes: Embedded (nested) and Referenced (linked)."
+          },
+          "examples": [
+            {
+              "title": "MongoDB schema for orders",
+              "lang": "javascript",
+              "code": "db.orders.createIndex({ customerId: 1, createdAt: -1 });\ndb.orders.find({ customerId: \"u42\" }).sort({ createdAt: -1 });",
+              "explain": "Index supports the main read path."
+            },
+            {
+              "title": "DynamoDB single-table design",
+              "lang": "text",
+              "code": "PK = USER#u42, SK = ORDER#2026-12-19#o9",
+              "explain": "One table, composite keys, query by prefix."
+            }
+          ],
+          "terminal": {
+            "welcome": "Try the commands from this module.",
+            "cwd": {
+              "linux": "~/nosql-lab",
+              "windows": "C:\\\\Users\\\\learner\\\\nosql-lab"
+            },
+            "commands": [
+              {
+                "name": "mongosh createIndex",
+                "description": "Create an index.",
+                "linux": "mongosh --eval 'db.orders.createIndex({customerId:1,createdAt:-1})'",
+                "windows": "mongosh --eval \"db.orders.createIndex({customerId:1,createdAt:-1})\"",
+                "output": "customerId_1_createdAt_-1"
+              },
+              {
+                "name": "mongosh explain",
+                "description": "Check the query plan.",
+                "linux": "mongosh --eval 'db.orders.find({customerId:\"u42\"}).explain(\"executionStats\")'",
+                "windows": "mongosh --eval \"db.orders.find({customerId:'u42'}).explain('executionStats')\"",
+                "output": "{ executionStats: { totalDocsExamined: 12, ... } }"
+              },
+              {
+                "name": "mongosh count",
+                "description": "Count documents.",
+                "linux": "mongosh --eval 'db.orders.countDocuments()'",
+                "windows": "mongosh --eval \"db.orders.countDocuments()\"",
+                "output": "42"
+              }
+            ]
+          },
+          "useCases": {
+            "good": [
+              "Designing a new NoSQL schema",
+              "Migrating from relational to document",
+              "Reviewing slow queries"
+            ],
+            "avoid": [
+              {
+                "when": "Copying relational normalization into NoSQL",
+                "instead": "Access-pattern-first modeling",
+                "why": "Joins are expensive; the schema should serve reads, not entities."
+              }
+            ]
+          },
+          "alternatives": {
+            "baseline": "Denormalized document model",
+            "rows": [
+              {
+                "approach": "Normalized relational",
+                "pros": [
+                  "One source of truth",
+                  "Easy updates"
+                ],
+                "cons": [
+                  "Joins at read time"
+                ],
+                "performance": "Slower reads",
+                "ecosystem": "Mature",
+                "bestFor": "Transactional data"
+              },
+              {
+                "approach": "Single-table (DynamoDB)",
+                "pros": [
+                  "One round trip",
+                  "Predictable cost"
+                ],
+                "cons": [
+                  "Complex key design"
+                ],
+                "performance": "Fast",
+                "ecosystem": "AWS",
+                "bestFor": "Known access patterns"
+              }
+            ]
+          },
+          "references": [
+            {
+              "title": "MongoDB \u00e2\u20ac\u201d Data Modeling",
+              "url": "https://www.mongodb.com/docs/manual/data-modeling/",
+              "kind": "official"
+            },
+            {
+              "title": "DynamoDB \u00e2\u20ac\u201d Best Practices",
+              "url": "https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/best-practices.html",
+              "kind": "official"
+            },
+            {
+              "title": "Cassandra \u00e2\u20ac\u201d Data Modeling",
+              "url": "https://cassandra.apache.org/doc/latest/cassandra/data_modeling/index.html",
+              "kind": "official"
+            }
+          ]
+        },
+        {
+          "id": "a2-sharding-and-partitioning",
+          "title": "Sharding and Partitioning Data",
+          "plainSummary": "Sharding splits a dataset across machines by a key, and choosing that key decides whether the cluster scales evenly or melts on one node.",
+          "analogy": "Think of a library split across branches by author's last name. Lookups by author are fast and balanced, but a branch for 'S' overflows if most authors are Smith. The analogy stops at rebalancing \u00e2\u20ac\u201d libraries rarely move shelves, but databases must move data as load changes.",
+          "estimatedMinutes": 20,
+          "tags": [
+            "sharding",
+            "partitioning",
+            "scale"
+          ],
+          "explanation": [
+            {
+              "type": "p",
+              "text": "Sharding (horizontal partitioning) places different rows on different nodes. The shard key (partition key) determines placement. A good key spreads writes and keeps related data together."
+            },
+            {
+              "type": "h",
+              "text": "Choosing a shard key"
+            },
+            {
+              "type": "list",
+              "ordered": false,
+              "items": [
+                "High cardinality: many distinct values.",
+                "Even distribution: no single value dominates.",
+                "Query alignment: the key is part of your main queries.",
+                "Immutability: the key should not change."
+              ]
+            },
+            {
+              "type": "callout",
+              "variant": "danger",
+              "text": "A low-cardinality key (like status or country) creates hot shards and defeats sharding."
+            },
+            {
+              "type": "h",
+              "text": "Range vs hash partitioning"
+            },
+            {
+              "type": "p",
+              "text": "Range partitioning groups nearby keys (good for time ranges, bad for hot recent data). Hash partitioning spreads keys evenly (good for load, bad for range scans)."
+            },
+            {
+              "type": "code",
+              "lang": "javascript",
+              "caption": "MongoDB shard key",
+              "code": "sh.shardCollection(\"shop.orders\", { customerId: \"hashed\" });"
+            },
+            {
+              "type": "h",
+              "text": "Rebalancing"
+            },
+            {
+              "type": "p",
+              "text": "When a shard grows too large, the cluster moves chunks to other shards. This costs I/O and network; plan for it. Pre-splitting and zone sharding give control."
+            }
+          ],
+          "diagram": {
+            "engine": "animated-svg",
+            "title": "Hash sharding",
+            "caption": "A hash of the key picks the shard.",
+            "steps": [
+              {
+                "label": "Key",
+                "detail": "Document has shard key customerId."
+              },
+              {
+                "label": "Hash",
+                "detail": "Hash(customerId) mod N selects a shard."
+              },
+              {
+                "label": "Write",
+                "detail": "Document stored on that shard."
+              },
+              {
+                "label": "Rebalance",
+                "detail": "Chunks move when shards skew."
+              }
+            ],
+            "staticFrame": "Key -> hash -> shard boxes."
+          },
+          "examples": [
+            {
+              "title": "Cassandra partition key",
+              "lang": "cql",
+              "code": "CREATE TABLE events (\n  user_id uuid,\n  ts timestamp,\n  data text,\n  PRIMARY KEY (user_id, ts)\n) WITH CLUSTERING ORDER BY (ts DESC);",
+              "explain": "user_id is the partition key; ts clusters within it."
+            },
+            {
+              "title": "Redis Cluster hash slot",
+              "lang": "bash",
+              "code": "redis-cli CLUSTER KEYSLOT user:42",
+              "explain": "Shows which of 16384 slots the key maps to."
+            }
+          ],
+          "terminal": {
+            "welcome": "Try the commands from this module.",
+            "cwd": {
+              "linux": "~/nosql-lab",
+              "windows": "C:\\\\Users\\\\learner\\\\nosql-lab"
+            },
+            "commands": [
+              {
+                "name": "mongosh sh.status",
+                "description": "Show shard status.",
+                "linux": "mongosh --eval 'sh.status()'",
+                "windows": "mongosh --eval \"sh.status()\"",
+                "output": "shards:\n  shard01  ... state: primary"
+              },
+              {
+                "name": "redis-cli cluster slots",
+                "description": "Show cluster slots.",
+                "linux": "redis-cli CLUSTER SLOTS",
+                "windows": "redis-cli CLUSTER SLOTS",
+                "output": "1) 1) (integer) 0\n   2) (integer) 5460"
+              },
+              {
+                "name": "mongosh isMaster",
+                "description": "Check role.",
+                "linux": "mongosh --eval 'db.isMaster().ismaster'",
+                "windows": "mongosh --eval \"db.isMaster().ismaster\"",
+                "output": "true"
+              }
+            ]
+          },
+          "useCases": {
+            "good": [
+              "Scaling beyond one node",
+              "Isolating tenants",
+              "Time-series partitioning"
+            ],
+            "avoid": [
+              {
+                "when": "Sharding before you need it",
+                "instead": "Scale up first",
+                "why": "Sharding adds complexity; a single well-tuned node handles more than most apps need."
+              }
+            ]
+          },
+          "alternatives": {
+            "baseline": "Hash sharding",
+            "rows": [
+              {
+                "approach": "Range sharding",
+                "pros": [
+                  "Range scans cheap"
+                ],
+                "cons": [
+                  "Hot recent ranges"
+                ],
+                "performance": "Uneven",
+                "ecosystem": "MongoDB, HBase",
+                "bestFor": "Time-series with cold data"
+              },
+              {
+                "approach": "Consistent hashing",
+                "pros": [
+                  "Minimal movement"
+                ],
+                "cons": [
+                  "Complex client"
+                ],
+                "performance": "Balanced",
+                "ecosystem": "Cassandra, DynamoDB",
+                "bestFor": "Key-value at scale"
+              }
+            ]
+          },
+          "references": [
+            {
+              "title": "MongoDB \u00e2\u20ac\u201d Sharding",
+              "url": "https://www.mongodb.com/docs/manual/sharding/",
+              "kind": "official"
+            },
+            {
+              "title": "Cassandra \u00e2\u20ac\u201d Partitioning",
+              "url": "https://cassandra.apache.org/doc/latest/cassandra/architecture/dynamo.html#partitioning",
+              "kind": "official"
+            },
+            {
+              "title": "Redis Cluster",
+              "url": "https://redis.io/docs/latest/operate/oss_and_stack/management/scaling/",
+              "kind": "official"
+            }
+          ]
+        },
+        {
+          "id": "a3-replication-and-failover",
+          "title": "Replication and Failover",
+          "plainSummary": "Replication keeps copies of data on multiple nodes so a failure does not lose data, and failover promotes a copy to primary automatically.",
+          "analogy": "Think of a pilot and co-pilot. The pilot (primary) flies; the co-pilot (replica) watches and takes over if the pilot is incapacitated. The analogy stops at lag \u00e2\u20ac\u201d co-pilots stay in sync, but replicas can lag behind the primary by seconds.",
+          "estimatedMinutes": 18,
+          "tags": [
+            "replication",
+            "failover",
+            "ha"
+          ],
+          "explanation": [
+            {
+              "type": "p",
+              "text": "Replication copies writes from a primary to replicas. Synchronous replication waits for replicas before acknowledging; asynchronous replication acknowledges immediately and copies later."
+            },
+            {
+              "type": "h",
+              "text": "Topologies"
+            },
+            {
+              "type": "list",
+              "ordered": false,
+              "items": [
+                "Primary-replica (MongoDB replica set): one primary, many secondaries.",
+                "Multi-primary (Cassandra): every node accepts writes; conflicts resolved by timestamps.",
+                "Leaderless (Dynamo-style): quorum reads and writes."
+              ]
+            },
+            {
+              "type": "code",
+              "lang": "javascript",
+              "caption": "MongoDB replica set init",
+              "code": "rs.initiate({\n  _id: \"rs0\",\n  members: [\n    { _id: 0, host: \"mongo1:27017\" },\n    { _id: 1, host: \"mongo2:27017\" },\n    { _id: 2, host: \"mongo3:27017\", arbiterOnly: true }\n  ]\n});"
+            },
+            {
+              "type": "callout",
+              "variant": "warning",
+              "text": "An arbiter votes but holds no data. Use it to break ties, never as a data node."
+            },
+            {
+              "type": "h",
+              "text": "Failover"
+            },
+            {
+              "type": "p",
+              "text": "When the primary fails, replicas hold an election. The new primary takes over; clients reconnect. Replication lag means recent writes may be lost if they had not reached the new primary."
+            },
+            {
+              "type": "h",
+              "text": "Read preferences"
+            },
+            {
+              "type": "p",
+              "text": "MongoDB lets clients read from primary, secondary, or nearest. Reading from secondaries scales reads but risks stale data."
+            }
+          ],
+          "diagram": {
+            "engine": "animated-svg",
+            "title": "Primary-replica failover",
+            "caption": "Election promotes a secondary.",
+            "steps": [
+              {
+                "label": "Write",
+                "detail": "Client writes to primary; primary replicates to secondaries."
+              },
+              {
+                "label": "Failure",
+                "detail": "Primary becomes unreachable."
+              },
+              {
+                "label": "Election",
+                "detail": "Secondaries vote; one becomes primary."
+              },
+              {
+                "label": "Recover",
+                "detail": "Old primary rejoins as a secondary."
+              }
+            ],
+            "staticFrame": "Primary with two replicas; arrow shows promotion."
+          },
+          "examples": [
+            {
+              "title": "Read from secondary",
+              "lang": "javascript",
+              "code": "db.orders.find().readPreference(\"secondaryPreferred\");",
+              "explain": "Scales reads; may be slightly stale."
+            },
+            {
+              "title": "Cassandra replication factor",
+              "lang": "cql",
+              "code": "CREATE KEYSPACE shop WITH replication = {\n  'class': 'NetworkTopologyStrategy',\n  'dc1': 3\n};",
+              "explain": "Three copies in dc1."
+            }
+          ],
+          "terminal": {
+            "welcome": "Try the commands from this module.",
+            "cwd": {
+              "linux": "~/nosql-lab",
+              "windows": "C:\\\\Users\\\\learner\\\\nosql-lab"
+            },
+            "commands": [
+              {
+                "name": "rs.status",
+                "description": "Replica set status.",
+                "linux": "mongosh --eval 'rs.status().members.map(m=>m.name+\" \"+m.stateStr)'",
+                "windows": "mongosh --eval \"rs.status().members.map(m=>m.name+' '+m.stateStr)\"",
+                "output": "[ 'mongo1:27017 PRIMARY', 'mongo2:27017 SECONDARY' ]"
+              },
+              {
+                "name": "nodetool status",
+                "description": "Cassandra node status.",
+                "linux": "nodetool status",
+                "windows": "nodetool status",
+                "output": "UN  10.0.0.1  1.2 GB  256  ...  dc1"
+              },
+              {
+                "name": "mongosh replSetGetStatus",
+                "description": "Replica status.",
+                "linux": "mongosh --eval 'rs.status().ok'",
+                "windows": "mongosh --eval \"rs.status().ok\"",
+                "output": "1"
+              }
+            ]
+          },
+          "useCases": {
+            "good": [
+              "High availability",
+              "Read scaling",
+              "Disaster recovery"
+            ],
+            "avoid": [
+              {
+                "when": "Treating replicas as backups",
+                "instead": "Scheduled backups",
+                "why": "Replication propagates deletes and corruption; it is not a backup."
+              }
+            ]
+          },
+          "alternatives": {
+            "baseline": "Primary-replica",
+            "rows": [
+              {
+                "approach": "Multi-primary",
+                "pros": [
+                  "Write anywhere"
+                ],
+                "cons": [
+                  "Conflict resolution"
+                ],
+                "performance": "High write throughput",
+                "ecosystem": "Cassandra, Couchbase",
+                "bestFor": "Multi-region writes"
+              },
+              {
+                "approach": "Managed (Aurora/DynamoDB)",
+                "pros": [
+                  "Auto failover"
+                ],
+                "cons": [
+                  "Vendor lock-in"
+                ],
+                "performance": "Managed",
+                "ecosystem": "Cloud",
+                "bestFor": "Ops-light teams"
+              }
+            ]
+          },
+          "references": [
+            {
+              "title": "MongoDB \u00e2\u20ac\u201d Replication",
+              "url": "https://www.mongodb.com/docs/manual/replication/",
+              "kind": "official"
+            },
+            {
+              "title": "Cassandra \u00e2\u20ac\u201d Replication",
+              "url": "https://cassandra.apache.org/doc/latest/cassandra/architecture/replication.html",
+              "kind": "official"
+            },
+            {
+              "title": "Redis \u00e2\u20ac\u201d Replication",
+              "url": "https://redis.io/docs/latest/operate/oss_and_stack/management/replication/",
+              "kind": "official"
+            }
+          ]
+        },
+        {
+          "id": "a4-indexing-and-query-performance",
+          "title": "Indexing and Query Performance",
+          "plainSummary": "Indexes make reads fast by avoiding full scans, but every index slows writes and uses memory, so you index for your real queries only.",
+          "analogy": "Think of a book's index. Finding every page that mentions 'sharding' is instant with the index, but the index itself takes pages and must be updated when the book changes. The analogy stops at updates \u00e2\u20ac\u201d a book index is static, while a database index is maintained on every write.",
+          "estimatedMinutes": 18,
+          "tags": [
+            "indexing",
+            "performance",
+            "explain"
+          ],
+          "explanation": [
+            {
+              "type": "p",
+              "text": "An index is a separate data structure (usually a B-tree or hash) that maps field values to document locations. Queries that match an index avoid scanning the whole collection."
+            },
+            {
+              "type": "h",
+              "text": "Index types"
+            },
+            {
+              "type": "list",
+              "ordered": false,
+              "items": [
+                "Single-field: one field, ascending or descending.",
+                "Compound: multiple fields in order; supports prefix queries.",
+                "Multikey: one entry per array element.",
+                "Text: full-text search.",
+                "Geospatial: location queries.",
+                "Hashed: for shard keys."
+              ]
+            },
+            {
+              "type": "code",
+              "lang": "javascript",
+              "caption": "Compound index",
+              "code": "db.orders.createIndex({ customerId: 1, createdAt: -1 });\n// Supports: customerId, or customerId + createdAt"
+            },
+            {
+              "type": "h",
+              "text": "Explain plans"
+            },
+            {
+              "type": "p",
+              "text": "Use explain to see whether a query uses an index and how many documents it examined. The goal is examined close to returned."
+            },
+            {
+              "type": "code",
+              "lang": "javascript",
+              "caption": "Explain",
+              "code": "db.orders.find({ customerId: \"u42\" }).explain(\"executionStats\");"
+            },
+            {
+              "type": "callout",
+              "variant": "warning",
+              "text": "A query that sorts on a field not in the index forces an in-memory sort and can hit memory limits."
+            },
+            {
+              "type": "h",
+              "text": "When not to index"
+            },
+            {
+              "type": "p",
+              "text": "Do not index fields rarely queried, low-cardinality fields (booleans), or collections that are write-heavy and read-light. Each index costs write throughput and RAM."
+            }
+          ],
+          "diagram": {
+            "engine": "animated-svg",
+            "title": "Index lookup",
+            "caption": "Index maps value to document location.",
+            "steps": [
+              {
+                "label": "Query",
+                "detail": "Filter on customerId = u42."
+              },
+              {
+                "label": "Index",
+                "detail": "B-tree finds matching entries."
+              },
+              {
+                "label": "Fetch",
+                "detail": "Load only the matched documents."
+              },
+              {
+                "label": "Sort",
+                "detail": "Use index order to skip a sort step."
+              }
+            ],
+            "staticFrame": "Query -> index -> documents."
+          },
+          "examples": [
+            {
+              "title": "Covered query",
+              "lang": "javascript",
+              "code": "db.users.find({ age: { $gt: 30 } }, { age: 1, name: 1, _id: 0 });",
+              "explain": "All returned fields are in the index; no document fetch."
+            },
+            {
+              "title": "Redis secondary index via sorted set",
+              "lang": "bash",
+              "code": "redis-cli ZADD idx:age 30 user:42\nredis-cli ZRANGEBYSCORE idx:age 30 40",
+              "explain": "Manual secondary index for range queries."
+            }
+          ],
+          "terminal": {
+            "welcome": "Try the commands from this module.",
+            "cwd": {
+              "linux": "~/nosql-lab",
+              "windows": "C:\\\\Users\\\\learner\\\\nosql-lab"
+            },
+            "commands": [
+              {
+                "name": "mongosh createIndex",
+                "description": "Create a compound index.",
+                "linux": "mongosh --eval 'db.orders.createIndex({customerId:1,createdAt:-1})'",
+                "windows": "mongosh --eval \"db.orders.createIndex({customerId:1,createdAt:-1})\"",
+                "output": "customerId_1_createdAt_-1"
+              },
+              {
+                "name": "mongosh getIndexes",
+                "description": "List indexes.",
+                "linux": "mongosh --eval 'db.orders.getIndexes()'",
+                "windows": "mongosh --eval \"db.orders.getIndexes()\"",
+                "output": "[ { v: 2, key: { _id: 1 }, name: '_id_' }, { key: { customerId: 1, createdAt: -1 }, name: 'customerId_1_createdAt_-1' } ]"
+              },
+              {
+                "name": "mongosh listIndexes",
+                "description": "List indexes.",
+                "linux": "mongosh --eval 'db.orders.getIndexes().length'",
+                "windows": "mongosh --eval \"db.orders.getIndexes().length\"",
+                "output": "2"
+              }
+            ]
+          },
+          "useCases": {
+            "good": [
+              "Speeding up read-heavy paths",
+              "Supporting sort and pagination",
+              "Enforcing uniqueness"
+            ],
+            "avoid": [
+              {
+                "when": "Indexing every field",
+                "instead": "Index only queried fields",
+                "why": "Write amplification and RAM cost grow with each index."
+              }
+            ]
+          },
+          "alternatives": {
+            "baseline": "B-tree index",
+            "rows": [
+              {
+                "approach": "Hash index",
+                "pros": [
+                  "O(1) equality"
+                ],
+                "cons": [
+                  "No range or sort"
+                ],
+                "performance": "Fast equality",
+                "ecosystem": "MongoDB hashed, Redis",
+                "bestFor": "Shard keys, exact lookups"
+              },
+              {
+                "approach": "LSM + SSTable (Cassandra)",
+                "pros": [
+                  "Write-optimized"
+                ],
+                "cons": [
+                  "Read amplification"
+                ],
+                "performance": "Fast writes",
+                "ecosystem": "Cassandra, RocksDB",
+                "bestFor": "Write-heavy workloads"
+              }
+            ]
+          },
+          "references": [
+            {
+              "title": "MongoDB \u00e2\u20ac\u201d Indexes",
+              "url": "https://www.mongodb.com/docs/manual/indexes/",
+              "kind": "official"
+            },
+            {
+              "title": "MongoDB \u00e2\u20ac\u201d Explain Results",
+              "url": "https://www.mongodb.com/docs/manual/reference/explain-results/",
+              "kind": "official"
+            },
+            {
+              "title": "Redis \u00e2\u20ac\u201d Indexing",
+              "url": "https://redis.io/docs/latest/develop/data-types/",
+              "kind": "official"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "deep",
+      "title": "Deep \u00e2\u20ac\u201d Internals & Mastery",
+      "level": 3,
+      "summary": "After this tier you can reason about storage engines, wide-column and graph internals, and transactions across NoSQL systems.",
+      "assumes": "Tier 1 and 2 vocabulary and production experience with at least one store.",
+      "modules": [
+        {
+          "id": "d1-storage-engines-and-lsm-trees",
+          "title": "Storage Engines: B-Trees and LSM Trees",
+          "plainSummary": "A storage engine is how a database physically writes and reads data on disk, and the two main designs (B-tree and LSM) trade read speed against write speed.",
+          "analogy": "Think of a B-tree as a sorted filing cabinet with in-place updates, and an LSM tree as an inbox of sorted notes that get merged into the cabinet periodically. The cabinet answers reads fast; the inbox accepts writes fast. The analogy stops at compaction \u00e2\u20ac\u201d merging notes is expensive and happens in the background.",
+          "estimatedMinutes": 20,
+          "tags": [
+            "storage-engine",
+            "lsm",
+            "btree"
+          ],
+          "explanation": [
+            {
+              "type": "p",
+              "text": "MongoDB's WiredTiger supports both B-tree and LSM (for some workloads). Cassandra and RocksDB use LSM. PostgreSQL uses a heap with B-tree indexes."
+            },
+            {
+              "type": "h",
+              "text": "B-tree"
+            },
+            {
+              "type": "p",
+              "text": "Data is stored in fixed-size pages in a balanced tree. Updates modify pages in place; writes are random I/O. Reads are fast because the tree is shallow."
+            },
+            {
+              "type": "h",
+              "text": "LSM tree"
+            },
+            {
+              "type": "p",
+              "text": "Writes go to an in-memory memtable, then flush to immutable sorted files (SSTables). Reads check memtable then SSTables. Background compaction merges SSTables and removes tombstones."
+            },
+            {
+              "type": "list",
+              "ordered": false,
+              "items": [
+                "Write amplification: LSM writes data multiple times during compaction.",
+                "Read amplification: a read may check many SSTables.",
+                "Space amplification: old versions linger until compaction."
+              ]
+            },
+            {
+              "type": "code",
+              "lang": "bash",
+              "caption": "RocksDB options",
+              "linux": "cat /var/lib/rocksdb/OPTIONS-*",
+              "windows": "Get-Content C:\\\\data\\\\rocksdb\\\\OPTIONS-*"
+            },
+            {
+              "type": "callout",
+              "variant": "info",
+              "text": "Tune compaction style (leveled vs tiered) to your read/write ratio."
+            }
+          ],
+          "diagram": {
+            "engine": "animated-svg",
+            "title": "LSM write path",
+            "caption": "Memtable then SSTable then compaction.",
+            "steps": [
+              {
+                "label": "Write",
+                "detail": "Append to the in-memory memtable."
+              },
+              {
+                "label": "Flush",
+                "detail": "Memtable becomes an immutable SSTable on disk."
+              },
+              {
+                "label": "Read",
+                "detail": "Check memtable, then SSTables (newest first)."
+              },
+              {
+                "label": "Compact",
+                "detail": "Merge SSTables, drop tombstones and old versions."
+              }
+            ],
+            "staticFrame": "Memtable -> SSTable -> compacted SSTable."
+          },
+          "examples": [
+            {
+              "title": "MongoDB storage engine",
+              "lang": "javascript",
+              "code": "db.serverStatus().wiredTiger",
+              "explain": "Shows cache and compaction stats."
+            },
+            {
+              "title": "Cassandra compaction",
+              "lang": "bash",
+              "code": "nodetool compactionstats",
+              "explain": "Pending compaction work."
+            }
+          ],
+          "terminal": {
+            "welcome": "Try the commands from this module.",
+            "cwd": {
+              "linux": "~/nosql-lab",
+              "windows": "C:\\\\Users\\\\learner\\\\nosql-lab"
+            },
+            "commands": [
+              {
+                "name": "mongosh serverStatus",
+                "description": "Storage engine stats.",
+                "linux": "mongosh --eval 'db.serverStatus().wiredTiger.cache'",
+                "windows": "mongosh --eval \"db.serverStatus().wiredTiger.cache\"",
+                "output": "{ 'bytes currently in the cache': 1024000 }"
+              },
+              {
+                "name": "nodetool compactionstats",
+                "description": "Compaction progress.",
+                "linux": "nodetool compactionstats",
+                "windows": "nodetool compactionstats",
+                "output": "pending tasks: 0"
+              },
+              {
+                "name": "mongosh wiredTiger",
+                "description": "Engine stats.",
+                "linux": "mongosh --eval 'Object.keys(db.serverStatus().wiredTiger)'",
+                "windows": "mongosh --eval \"Object.keys(db.serverStatus().wiredTiger)\"",
+                "output": "[ 'async', 'block-manager', ... ]"
+              }
+            ]
+          },
+          "useCases": {
+            "good": [
+              "Choosing a database for a workload",
+              "Diagnosing write latency",
+              "Tuning compaction"
+            ],
+            "avoid": [
+              {
+                "when": "Assuming all NoSQL stores write the same way",
+                "instead": "Check the engine",
+                "why": "B-tree and LSM have opposite performance profiles."
+              }
+            ]
+          },
+          "alternatives": {
+            "baseline": "LSM tree",
+            "rows": [
+              {
+                "approach": "B-tree",
+                "pros": [
+                  "Fast reads",
+                  "Predictable"
+                ],
+                "cons": [
+                  "Random write I/O"
+                ],
+                "performance": "Read-optimized",
+                "ecosystem": "PostgreSQL, MongoDB (WiredTiger)",
+                "bestFor": "Read-heavy, transactional"
+              },
+              {
+                "approach": "Hash store",
+                "pros": [
+                  "O(1) lookup"
+                ],
+                "cons": [
+                  "No range scans"
+                ],
+                "performance": "Fast point lookups",
+                "ecosystem": "Redis, Bitcask",
+                "bestFor": "Key-value"
+              }
+            ]
+          },
+          "references": [
+            {
+              "title": "WiredTiger",
+              "url": "https://source.wiredtiger.com/",
+              "kind": "source"
+            },
+            {
+              "title": "RocksDB Wiki",
+              "url": "https://github.com/facebook/rocksdb/wiki",
+              "kind": "source"
+            },
+            {
+              "title": "Cassandra \u00e2\u20ac\u201d Storage Engine",
+              "url": "https://cassandra.apache.org/doc/latest/cassandra/architecture/storage_engine.html",
+              "kind": "official"
+            }
+          ]
+        },
+        {
+          "id": "d2-wide-column-stores-cassandra",
+          "title": "Wide-Column Stores: Cassandra Internals",
+          "plainSummary": "Cassandra stores data in partitions keyed by a partition key, with rows sorted by clustering columns, and it is built for massive write throughput across many nodes.",
+          "analogy": "Think of a phone book organized by last name (partition key) with entries sorted by first name within each last name (clustering column). You can jump to a last name instantly and read a sorted range. The analogy stops at distribution \u00e2\u20ac\u201d a phone book is one volume, while Cassandra splits last-name ranges across machines.",
+          "estimatedMinutes": 22,
+          "tags": [
+            "cassandra",
+            "wide-column",
+            "partitioning"
+          ],
+          "explanation": [
+            {
+              "type": "p",
+              "text": "Cassandra is a distributed wide-column store. Data is partitioned by a partition key and clustered (sorted) within the partition by clustering columns. There is no master; every node can coordinate."
+            },
+            {
+              "type": "h",
+              "text": "Data model"
+            },
+            {
+              "type": "code",
+              "lang": "cql",
+              "caption": "Table with partition and clustering keys",
+              "code": "CREATE TABLE readings (\n  device_id uuid,\n  day date,\n  ts timestamp,\n  value double,\n  PRIMARY KEY (device_id, day, ts)\n) WITH CLUSTERING ORDER BY (day ASC, ts ASC);"
+            },
+            {
+              "type": "p",
+              "text": "device_id is the partition key. day and ts are clustering columns. Queries must include the partition key to be efficient."
+            },
+            {
+              "type": "h",
+              "text": "Tombstones"
+            },
+            {
+              "type": "p",
+              "text": "Deletes write a tombstone marker; compaction removes it later. Too many tombstones slow reads. Avoid deleting large ranges and prefer TTLs."
+            },
+            {
+              "type": "callout",
+              "variant": "danger",
+              "text": "A query without the partition key triggers a full-cluster scan. Design tables for your queries."
+            },
+            {
+              "type": "h",
+              "text": "Repair and consistency"
+            },
+            {
+              "type": "p",
+              "text": "Hinted handoff and read repair keep replicas in sync. Run nodetool repair regularly to fix drift."
+            }
+          ],
+          "diagram": {
+            "engine": "animated-svg",
+            "title": "Cassandra partition",
+            "caption": "Partition key selects a node; clustering sorts within.",
+            "steps": [
+              {
+                "label": "Hash",
+                "detail": "Partition key hashed to a token ring position."
+              },
+              {
+                "label": "Replicate",
+                "detail": "Token maps to nodes; replicas store copies."
+              },
+              {
+                "label": "Cluster",
+                "detail": "Clustering columns sort rows within the partition."
+              },
+              {
+                "label": "Read",
+                "detail": "Query includes partition key; returns sorted rows."
+              }
+            ],
+            "staticFrame": "Ring with partitions and clustered rows."
+          },
+          "examples": [
+            {
+              "title": "TTL expiry",
+              "lang": "cql",
+              "code": "INSERT INTO sessions (id, data) VALUES (uuid(), 'x') USING TTL 3600;",
+              "explain": "Row expires after one hour without a tombstone-heavy delete."
+            },
+            {
+              "title": "Lightweight transaction",
+              "lang": "cql",
+              "code": "INSERT INTO users (id, email) VALUES (uuid(), 'a@b.com') IF NOT EXISTS;",
+              "explain": "Compare-and-set using Paxos; slower than normal writes."
+            }
+          ],
+          "terminal": {
+            "welcome": "Try the commands from this module.",
+            "cwd": {
+              "linux": "~/nosql-lab",
+              "windows": "C:\\\\Users\\\\learner\\\\nosql-lab"
+            },
+            "commands": [
+              {
+                "name": "cqlsh describe",
+                "description": "Describe a keyspace.",
+                "linux": "cqlsh -e \"DESCRIBE KEYSPACE shop;\"",
+                "windows": "cqlsh -e \"DESCRIBE KEYSPACE shop;\"",
+                "output": "CREATE KEYSPACE shop WITH replication = ..."
+              },
+              {
+                "name": "nodetool ring",
+                "description": "Show the token ring.",
+                "linux": "nodetool ring",
+                "windows": "nodetool ring",
+                "output": "Datacenter: dc1\nAddress  Rack  Status  State  Load  ...  Token"
+              },
+              {
+                "name": "cqlsh version",
+                "description": "CQL shell version.",
+                "linux": "cqlsh --version",
+                "windows": "cqlsh --version",
+                "output": "cqlsh 6.1.0"
+              }
+            ]
+          },
+          "useCases": {
+            "good": [
+              "Time-series at scale",
+              "IoT telemetry",
+              "Write-heavy event logs"
+            ],
+            "avoid": [
+              {
+                "when": "Transactional multi-row updates",
+                "instead": "Relational or document store",
+                "why": "Cassandra offers lightweight transactions only; complex transactions are an anti-pattern."
+              }
+            ]
+          },
+          "alternatives": {
+            "baseline": "Cassandra",
+            "rows": [
+              {
+                "approach": "ScyllaDB",
+                "pros": [
+                  "C++ rewrite",
+                  "Lower latency"
+                ],
+                "cons": [
+                  "Smaller community"
+                ],
+                "performance": "Faster",
+                "ecosystem": "Growing",
+                "bestFor": "Latency-sensitive Cassandra workloads"
+              },
+              {
+                "approach": "HBase",
+                "pros": [
+                  "Hadoop integration"
+                ],
+                "cons": [
+                  "Operational complexity"
+                ],
+                "performance": "High throughput",
+                "ecosystem": "Hadoop",
+                "bestFor": "Analytics on HDFS"
+              }
+            ]
+          },
+          "references": [
+            {
+              "title": "Cassandra Documentation",
+              "url": "https://cassandra.apache.org/doc/latest/",
+              "kind": "official"
+            },
+            {
+              "title": "Cassandra Data Modeling",
+              "url": "https://cassandra.apache.org/doc/latest/cassandra/data_modeling/index.html",
+              "kind": "official"
+            },
+            {
+              "title": "ScyllaDB",
+              "url": "https://www.scylladb.com/",
+              "kind": "article"
+            }
+          ]
+        },
+        {
+          "id": "d3-graph-databases-neo4j",
+          "title": "Graph Databases: Neo4j and Cypher",
+          "plainSummary": "A graph database stores nodes and relationships as first-class objects, so traversing connections is fast and natural instead of a chain of joins.",
+          "analogy": "Think of a social network drawn on a whiteboard: people are dots, friendships are lines. Answering 'friends of friends' means following lines, not scanning tables. The analogy stops at storage \u00e2\u20ac\u201d the whiteboard is visual, while Neo4j stores nodes and edges in indexed structures for fast traversal.",
+          "estimatedMinutes": 20,
+          "tags": [
+            "graph",
+            "neo4j",
+            "cypher"
+          ],
+          "explanation": [
+            {
+              "type": "p",
+              "text": "Neo4j stores data as a property graph: nodes (entities), relationships (edges with a type and direction), and properties on both. Cypher is the query language."
+            },
+            {
+              "type": "h",
+              "text": "Cypher basics"
+            },
+            {
+              "type": "code",
+              "lang": "cypher",
+              "caption": "Create nodes and relationship",
+              "code": "CREATE (a:Person {name:'Ada'})-[:KNOWS]->(b:Person {name:'Bob'});\nMATCH (a:Person)-[:KNOWS*1..3]->(b) RETURN a, b;"
+            },
+            {
+              "type": "h",
+              "text": "Why graphs win"
+            },
+            {
+              "type": "p",
+              "text": "Relational joins get slower as depth grows. Graph traversals follow pointers and stay fast for variable-depth queries like recommendations and fraud rings."
+            },
+            {
+              "type": "callout",
+              "variant": "info",
+              "text": "Graphs are not for everything. Tabular aggregations are still better in SQL."
+            },
+            {
+              "type": "h",
+              "text": "Indexes and constraints"
+            },
+            {
+              "type": "p",
+              "text": "Create indexes on frequently matched properties and uniqueness constraints on keys to keep lookups fast and data clean."
+            },
+            {
+              "type": "code",
+              "lang": "cypher",
+              "caption": "Index and constraint",
+              "code": "CREATE INDEX person_name FOR (p:Person) ON (p.name);\nCREATE CONSTRAINT person_id FOR (p:Person) REQUIRE p.id IS UNIQUE;"
+            }
+          ],
+          "diagram": {
+            "engine": "animated-svg",
+            "title": "Graph traversal",
+            "caption": "Follow relationships instead of joins.",
+            "steps": [
+              {
+                "label": "Start",
+                "detail": "Match a starting node by property."
+              },
+              {
+                "label": "Traverse",
+                "detail": "Follow KNOWS relationships outward."
+              },
+              {
+                "label": "Filter",
+                "detail": "Apply predicates at each hop."
+              },
+              {
+                "label": "Return",
+                "detail": "Collect the reached nodes."
+              }
+            ],
+            "staticFrame": "Nodes connected by labelled edges."
+          },
+          "examples": [
+            {
+              "title": "Recommendation: friends of friends",
+              "lang": "cypher",
+              "code": "MATCH (me:Person {name:'Ada'})-[:KNOWS]->()-[:KNOWS]->(fof)\nWHERE NOT (me)-[:KNOWS]->(fof)\nRETURN DISTINCT fof.name;",
+              "explain": "Two-hop traversal with exclusion."
+            },
+            {
+              "title": "Shortest path",
+              "lang": "cypher",
+              "code": "MATCH p = shortestPath((a:Person {name:'Ada'})-[*]-(b:Person {name:'Zoe'}))\nRETURN p;",
+              "explain": "Built-in shortest path algorithm."
+            }
+          ],
+          "terminal": {
+            "welcome": "Try the commands from this module.",
+            "cwd": {
+              "linux": "~/nosql-lab",
+              "windows": "C:\\\\Users\\\\learner\\\\nosql-lab"
+            },
+            "commands": [
+              {
+                "name": "cypher-shell",
+                "description": "Run a Cypher query.",
+                "linux": "cypher-shell \"MATCH (n) RETURN count(n);\"",
+                "windows": "cypher-shell \"MATCH (n) RETURN count(n);\"",
+                "output": "count(n)\n42"
+              },
+              {
+                "name": "neo4j status",
+                "description": "Check the server.",
+                "linux": "neo4j status",
+                "windows": "neo4j status",
+                "output": "Neo4j is running at pid 1234"
+              },
+              {
+                "name": "cypher-shell version",
+                "description": "Cypher shell version.",
+                "linux": "cypher-shell --version",
+                "windows": "cypher-shell --version",
+                "output": "cypher-shell 5.x"
+              }
+            ]
+          },
+          "useCases": {
+            "good": [
+              "Social networks",
+              "Recommendations",
+              "Fraud detection",
+              "Knowledge graphs"
+            ],
+            "avoid": [
+              {
+                "when": "Bulk aggregations and reporting",
+                "instead": "Relational or columnar store",
+                "why": "Graph stores are not optimized for large aggregations."
+              }
+            ]
+          },
+          "alternatives": {
+            "baseline": "Neo4j",
+            "rows": [
+              {
+                "approach": "Amazon Neptune",
+                "pros": [
+                  "Managed",
+                  "Multi-model"
+                ],
+                "cons": [
+                  "Vendor lock-in"
+                ],
+                "performance": "Managed",
+                "ecosystem": "AWS",
+                "bestFor": "AWS-native graphs"
+              },
+              {
+                "approach": "ArangoDB",
+                "pros": [
+                  "Multi-model",
+                  "Open source"
+                ],
+                "cons": [
+                  "Smaller graph ecosystem"
+                ],
+                "performance": "Good",
+                "ecosystem": "Growing",
+                "bestFor": "Mixed workloads"
+              }
+            ]
+          },
+          "references": [
+            {
+              "title": "Neo4j Documentation",
+              "url": "https://neo4j.com/docs/",
+              "kind": "official"
+            },
+            {
+              "title": "Cypher Manual",
+              "url": "https://neo4j.com/docs/cypher-manual/current/",
+              "kind": "official"
+            },
+            {
+              "title": "Neo4j Graph Data Science",
+              "url": "https://neo4j.com/docs/graph-data-science/current/",
+              "kind": "official"
+            }
+          ]
+        },
+        {
+          "id": "d4-transactions-and-consistency-patterns",
+          "title": "Transactions and Consistency Patterns in NoSQL",
+          "plainSummary": "NoSQL stores offer limited transactions, so you combine single-document atomicity, idempotent operations, and sagas to keep distributed data consistent enough.",
+          "analogy": "Think of a restaurant order spanning kitchen, bar, and cashier. There is no single database transaction across all three; instead each step confirms and the manager reconciles if something fails. The analogy stops at automation \u00e2\u20ac\u201d restaurants use humans, while NoSQL systems use idempotency keys and compensating actions.",
+          "estimatedMinutes": 22,
+          "tags": [
+            "transactions",
+            "saga",
+            "idempotency"
+          ],
+          "explanation": [
+            {
+              "type": "p",
+              "text": "Most NoSQL stores guarantee atomicity only within a single document or partition. Cross-document or cross-store consistency requires application-level patterns."
+            },
+            {
+              "type": "h",
+              "text": "Single-document atomicity"
+            },
+            {
+              "type": "p",
+              "text": "MongoDB updates one document atomically. Use embedded documents to keep related data in one document so updates stay atomic."
+            },
+            {
+              "type": "code",
+              "lang": "javascript",
+              "caption": "Atomic increment",
+              "code": "db.counters.updateOne(\n  { _id: \"views\" },\n  { $inc: { n: 1 } },\n  { upsert: true }\n);"
+            },
+            {
+              "type": "h",
+              "text": "Multi-document transactions"
+            },
+            {
+              "type": "p",
+              "text": "MongoDB supports multi-document ACID transactions on replica sets, but they are slower and have limits. Use them sparingly and keep transaction scope small."
+            },
+            {
+              "type": "h",
+              "text": "Sagas and idempotency"
+            },
+            {
+              "type": "list",
+              "ordered": false,
+              "items": [
+                "Saga: a sequence of local transactions with compensating actions on failure.",
+                "Idempotency key: a client-supplied key so retries do not duplicate work.",
+                "Outbox pattern: write events to a table in the same transaction as data, then publish asynchronously."
+              ]
+            },
+            {
+              "type": "code",
+              "lang": "javascript",
+              "caption": "Outbox row",
+              "code": "{\n  _id: \"evt-1\",\n  aggregateId: \"order-9\",\n  type: \"OrderPlaced\",\n  payload: { total: 19.98 },\n  published: false\n}"
+            },
+            {
+              "type": "callout",
+              "variant": "warning",
+              "text": "Retries are inevitable in distributed systems. Make every operation idempotent or deduplicate by key."
+            }
+          ],
+          "diagram": {
+            "engine": "animated-svg",
+            "title": "Saga with compensation",
+            "caption": "Steps commit locally; failures trigger compensations.",
+            "steps": [
+              {
+                "label": "Step 1",
+                "detail": "Reserve inventory (local transaction)."
+              },
+              {
+                "label": "Step 2",
+                "detail": "Charge payment (local transaction)."
+              },
+              {
+                "label": "Failure",
+                "detail": "Shipping fails; trigger compensations."
+              },
+              {
+                "label": "Compensate",
+                "detail": "Refund payment and release inventory."
+              }
+            ],
+            "staticFrame": "Steps with compensating arrows."
+          },
+          "examples": [
+            {
+              "title": "MongoDB transaction",
+              "lang": "javascript",
+              "code": "const session = db.getMongo().startSession();\nsession.startTransaction();\ntry {\n  session.getDatabase(\"shop\").orders.insertOne({ _id: \"o1\" }, { session });\n  session.getDatabase(\"shop\").inventory.updateOne({ sku: \"A1\" }, { $inc: { qty: -1 } }, { session });\n  session.commitTransaction();\n} catch (e) { session.abortTransaction(); }",
+              "explain": "Multi-document ACID within one replica set."
+            },
+            {
+              "title": "Idempotency key",
+              "lang": "http",
+              "code": "POST /orders\nIdempotency-Key: 7c3a-...\n{ \"items\": [...] }",
+              "explain": "Server stores the key and returns the same result on retry."
+            }
+          ],
+          "terminal": {
+            "welcome": "Try the commands from this module.",
+            "cwd": {
+              "linux": "~/nosql-lab",
+              "windows": "C:\\\\Users\\\\learner\\\\nosql-lab"
+            },
+            "commands": [
+              {
+                "name": "mongosh transaction",
+                "description": "Run a transaction.",
+                "linux": "mongosh --eval 'const s=db.getMongo().startSession(); s.startTransaction(); s.commitTransaction(); \"ok\"'",
+                "windows": "mongosh --eval \"const s=db.getMongo().startSession(); s.startTransaction(); s.commitTransaction(); 'ok'\"",
+                "output": "ok"
+              },
+              {
+                "name": "redis-cli SETNX",
+                "description": "Idempotency lock.",
+                "linux": "redis-cli SETNX idemp:7c3a 1",
+                "windows": "redis-cli SETNX idemp:7c3a 1",
+                "output": "(integer) 1"
+              },
+              {
+                "name": "redis-cli info",
+                "description": "Server info.",
+                "linux": "redis-cli INFO server",
+                "windows": "redis-cli INFO server",
+                "output": "redis_version:8.0.0"
+              }
+            ]
+          },
+          "useCases": {
+            "good": [
+              "Order processing",
+              "Payment flows",
+              "Cross-store consistency"
+            ],
+            "avoid": [
+              {
+                "when": "Distributed transactions across stores by default",
+                "instead": "Sagas and idempotency",
+                "why": "Two-phase commit across NoSQL stores is slow and fragile."
+              }
+            ]
+          },
+          "alternatives": {
+            "baseline": "Saga pattern",
+            "rows": [
+              {
+                "approach": "2PC (two-phase commit)",
+                "pros": [
+                  "Strong consistency"
+                ],
+                "cons": [
+                  "Blocking",
+                  "Slow"
+                ],
+                "performance": "Low",
+                "ecosystem": "XA, some NewSQL",
+                "bestFor": "Single store, small scope"
+              },
+              {
+                "approach": "Event sourcing",
+                "pros": [
+                  "Audit trail",
+                  "Replay"
+                ],
+                "cons": [
+                  "Complex",
+                  "Eventual"
+                ],
+                "performance": "High",
+                "ecosystem": "Kafka, EventStore",
+                "bestFor": "Complex domains"
+              }
+            ]
+          },
+          "references": [
+            {
+              "title": "MongoDB \u00e2\u20ac\u201d Transactions",
+              "url": "https://www.mongodb.com/docs/manual/core/transactions/",
+              "kind": "official"
+            },
+            {
+              "title": "Microservices Patterns \u00e2\u20ac\u201d Saga",
+              "url": "https://microservices.io/patterns/data/saga.html",
+              "kind": "article"
+            },
+            {
+              "title": "Transactional Outbox",
+              "url": "https://microservices.io/patterns/data/transactional-outbox.html",
+              "kind": "article"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

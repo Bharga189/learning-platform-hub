@@ -1,0 +1,107 @@
+{
+  "meta": { "topic": "NoSQL Databases", "slug": "nosql", "title": "Capstone: Polyglot TaskFlow (MongoDB + Redis)" },
+  "overview": "Build a small task-management API that uses MongoDB for durable task and project data and Redis for sessions and a hot cache. The project exercises Tier 1 setup, Tier 2 data modeling and indexing, and Tier 3 transactions and storage reasoning.",
+  "architecture": {
+    "engine": "animated-svg",
+    "title": "TaskFlow architecture",
+    "steps": [
+      { "label": "Client", "detail": "Browser or curl sends requests to the API." },
+      { "label": "API", "detail": "Node/Express handles auth and business logic." },
+      { "label": "Redis", "detail": "Sessions and cached project lists." },
+      { "label": "MongoDB", "detail": "Projects, tasks, and an outbox collection." }
+    ]
+  },
+  "prerequisites": ["Node.js 20+", "Docker", "npm"],
+  "steps": [
+    {
+      "n": 1,
+      "title": "Scaffold the project",
+      "commands": [
+        { "label": "Create folder and init", "linux": "mkdir taskflow && cd taskflow && npm init -y", "windows": "mkdir taskflow; cd taskflow; npm init -y", "output": "Wrote to .../package.json" }
+      ],
+      "files": [
+        { "path": "package.json", "lang": "json", "code": "{\n  \"name\": \"taskflow\",\n  \"type\": \"module\",\n  \"scripts\": { \"start\": \"node server.js\" },\n  \"dependencies\": {\n    \"express\": \"^4.21.0\",\n    \"mongodb\": \"^6.9.0\",\n    \"ioredis\": \"^5.4.0\"\n  }\n}" }
+      ],
+      "explain": "One folder, ESM, three dependencies. No build step needed for a learning project.",
+      "terminal": {
+        "welcome": "Run this step in the browser console.",
+        "commands": [
+          { "name": "npm init", "description": "Initialize the project.", "linux": "mkdir taskflow && cd taskflow && npm init -y", "windows": "mkdir taskflow; cd taskflow; npm init -y", "output": "Wrote to package.json" }
+        ]
+      }
+    },
+    {
+      "n": 2,
+      "title": "Start the data stores",
+      "commands": [
+        { "label": "Start MongoDB", "linux": "docker run -d --name mongo -p 27017:27017 mongo:8", "windows": "docker run -d --name mongo -p 27017:27017 mongo:8", "output": "a1b2c3..." },
+        { "label": "Start Redis", "linux": "docker run -d --name redis -p 6379:6379 redis:8", "windows": "docker run -d --name redis -p 6379:6379 redis:8", "output": "d4e5f6..." }
+      ],
+      "files": [],
+      "explain": "Containers keep the setup reproducible and removable.",
+      "terminal": {
+        "welcome": "Run this step in the browser console.",
+        "commands": [
+          { "name": "docker run mongo", "description": "Start MongoDB.", "linux": "docker run -d --name mongo -p 27017:27017 mongo:8", "windows": "docker run -d --name mongo -p 27017:27017 mongo:8", "output": "a1b2c3..." },
+          { "name": "docker run redis", "description": "Start Redis.", "linux": "docker run -d --name redis -p 6379:6379 redis:8", "windows": "docker run -d --name redis -p 6379:6379 redis:8", "output": "d4e5f6..." }
+        ]
+      }
+    },
+    {
+      "n": 3,
+      "title": "Write the API server",
+      "commands": [
+        { "label": "Install deps", "linux": "npm install express mongodb ioredis", "windows": "npm install express mongodb ioredis", "output": "added 120 packages" }
+      ],
+      "files": [
+        { "path": "server.js", "lang": "javascript", "code": "import express from 'express';\nimport { MongoClient } from 'mongodb';\nimport Redis from 'ioredis';\n\nconst app = express();\napp.use(express.json());\nconst mongo = new MongoClient('mongodb://localhost:27017');\nconst redis = new Redis();\n\nawait mongo.connect();\nconst db = mongo.db('taskflow');\nawait db.collection('tasks').createIndex({ projectId: 1, status: 1 });\n\napp.get('/projects/:id/tasks', async (req, res) => {\n  const cacheKey = `proj:${req.params.id}:tasks`;\n  const cached = await redis.get(cacheKey);\n  if (cached) return res.json(JSON.parse(cached));\n  const tasks = await db.collection('tasks').find({ projectId: req.params.id }).toArray();\n  await redis.set(cacheKey, JSON.stringify(tasks), 'EX', 60);\n  res.json(tasks);\n});\n\napp.post('/tasks', async (req, res) => {\n  const task = { ...req.body, createdAt: new Date() };\n  await db.collection('tasks').insertOne(task);\n  await redis.del(`proj:${task.projectId}:tasks`);\n  res.status(201).json(task);\n});\n\napp.listen(3000, () => console.log('TaskFlow on :3000'));\n" }
+      ],
+      "explain": "MongoDB holds durable tasks with an index; Redis caches the list and is invalidated on write.",
+      "terminal": {
+        "welcome": "Run this step in the browser console.",
+        "commands": [
+          { "name": "npm install", "description": "Install dependencies.", "linux": "npm install express mongodb ioredis", "windows": "npm install express mongodb ioredis", "output": "added 120 packages" }
+        ]
+      }
+    },
+    {
+      "n": 4,
+      "title": "Run and test",
+      "commands": [
+        { "label": "Start server", "linux": "npm start", "windows": "npm start", "output": "TaskFlow on :3000" },
+        { "label": "Create a task", "linux": "curl -X POST localhost:3000/tasks -H 'Content-Type: application/json' -d '{\"projectId\":\"p1\",\"title\":\"Write docs\"}'", "windows": "Invoke-RestMethod -Method Post -Uri http://localhost:3000/tasks -ContentType 'application/json' -Body '{\"projectId\":\"p1\",\"title\":\"Write docs\"}'", "output": "{ \"projectId\": \"p1\", \"title\": \"Write docs\", ... }" },
+        { "label": "List tasks", "linux": "curl localhost:3000/projects/p1/tasks", "windows": "Invoke-RestMethod http://localhost:3000/projects/p1/tasks", "output": "[ { \"projectId\": \"p1\", \"title\": \"Write docs\" } ]" }
+      ],
+      "files": [],
+      "explain": "The first list call hits MongoDB and populates Redis; the second is served from cache.",
+      "terminal": {
+        "welcome": "Run this step in the browser console.",
+        "commands": [
+          { "name": "curl create", "description": "Create a task.", "linux": "curl -X POST localhost:3000/tasks -H 'Content-Type: application/json' -d '{\"projectId\":\"p1\",\"title\":\"Write docs\"}'", "windows": "Invoke-RestMethod -Method Post -Uri http://localhost:3000/tasks -ContentType 'application/json' -Body '{\"projectId\":\"p1\",\"title\":\"Write docs\"}'", "output": "{ \"projectId\": \"p1\", \"title\": \"Write docs\" }" },
+          { "name": "curl list", "description": "List tasks.", "linux": "curl localhost:3000/projects/p1/tasks", "windows": "Invoke-RestMethod http://localhost:3000/projects/p1/tasks", "output": "[ { \"projectId\": \"p1\", \"title\": \"Write docs\" } ]" }
+        ]
+      }
+    }
+  ],
+  "tree": "taskflow/\n├── package.json\n└── server.js",
+  "config": [
+    { "path": ".env.example", "lang": "bash", "code": "MONGO_URL=mongodb://localhost:27017\nREDIS_URL=redis://localhost:6379\nPORT=3000" }
+  ],
+  "deploymentChecklist": [
+    "Use a managed MongoDB and Redis in production",
+    "Enable authentication on both stores",
+    "Set connection timeouts and retries",
+    "Add health checks for both stores",
+    "Monitor cache hit rate and query latency"
+  ],
+  "failures": [
+    { "symptom": "Tasks not appearing after create", "cause": "Cache not invalidated", "fix": "Delete the cache key on write, as shown." },
+    { "symptom": "Slow task list", "cause": "Missing index on projectId", "fix": "Create the compound index." },
+    { "symptom": "Connection errors on startup", "cause": "Stores not ready", "fix": "Add retry/backoff to connect calls." }
+  ],
+  "extensions": [
+    "Add user sessions in Redis with TTL",
+    "Add an outbox collection for task events",
+    "Add pagination with cursor-based queries"
+  ]
+}

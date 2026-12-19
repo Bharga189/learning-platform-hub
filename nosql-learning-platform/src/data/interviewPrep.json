@@ -1,0 +1,87 @@
+{
+  "meta": { "topic": "NoSQL Databases", "slug": "nosql" },
+  "levels": [
+    {
+      "id": "junior",
+      "title": "Junior",
+      "summary": "What a 0-2 year candidate is expected to know cold.",
+      "qa": [
+        { "q": "What is NoSQL?", "a": "A family of databases that do not use the relational table model. Includes document, key-value, wide-column, and graph stores.", "tags": ["fundamentals"] },
+        { "q": "Name the four NoSQL families.", "a": "Document, key-value, wide-column, and graph.", "tags": ["families"] },
+        { "q": "What is a document store?", "a": "A database that stores JSON-like documents in collections with flexible schemas, e.g. MongoDB.", "tags": ["mongodb"] },
+        { "q": "What is Redis used for?", "a": "In-memory key-value store used for caches, sessions, counters, and rate limiting.", "tags": ["redis"] },
+        { "q": "What is CAP theorem?", "a": "A distributed system cannot be simultaneously consistent, available, and partition-tolerant; during a partition you choose consistency or availability.", "tags": ["cap"] },
+        { "q": "What is eventual consistency?", "a": "Reads may be stale but all replicas converge to the latest write over time.", "tags": ["consistency"] },
+        { "q": "What is a TTL?", "a": "Time-to-live: automatic expiry of a key or row after a duration.", "tags": ["redis", "cassandra"] },
+        { "q": "Why index a field?", "a": "To avoid scanning every document on queries that filter or sort by that field.", "tags": ["indexing"] },
+        { "q": "What is sharding?", "a": "Splitting data across machines by a key to scale horizontally.", "tags": ["sharding"] },
+        { "q": "Embed vs reference in MongoDB?", "a": "Embed related data in one document for fast reads; reference when data is shared or unbounded.", "tags": ["modeling"] }
+      ],
+      "challenges": [
+        { "title": "Cache-aside read", "statement": "Implement a function that reads a user from Redis, falling back to MongoDB on miss and populating the cache.", "hints": ["Check Redis first", "On miss query Mongo and SET with TTL"], "solution": "async function getUser(id){const c=await redis.get('user:'+id);if(c)return JSON.parse(c);const u=await mongo.collection('users').findOne({_id:id});if(u)await redis.set('user:'+id,JSON.stringify(u),'EX',300);return u;}", "lang": "javascript", "complexity": "Time O(1) cache hit, O(log n) on miss; space O(n) cache." },
+        { "title": "Rate limiter", "statement": "Implement a sliding-window rate limiter using a Redis sorted set.", "hints": ["ZADD with timestamp", "ZREMRANGEBYSCORE to drop old"], "solution": "async function allow(key,limit,window){const now=Date.now();await redis.zremrangebyscore(key,0,now-window);const n=await redis.zcard(key);if(n>=limit)return false;await redis.zadd(key,now,now+Math.random());await redis.expire(key,window/1000);return true;}", "lang": "javascript", "complexity": "Time O(log n + m); space O(n) where n is requests in window." }
+      ],
+      "systemDesign": [
+        { "prompt": "Design a session store for a web app.", "talkingPoints": ["Redis with TTL", "Replication for HA", "Sticky sessions vs shared store"] },
+        { "prompt": "Design a product catalogue with varying attributes.", "talkingPoints": ["MongoDB documents", "Index on category and price", "Cache hot products in Redis"] }
+      ],
+      "redFlags": ["Says NoSQL has no schema at all", "Cannot name a consistency level", "Thinks replication is a backup"],
+      "proTips": ["Interviewers probe whether you know when NOT to use NoSQL.", "Mention access-pattern-first modeling to stand out."]
+    },
+    {
+      "id": "mid",
+      "title": "Mid",
+      "summary": "What a 2-5 year candidate is expected to reason about.",
+      "qa": [
+        { "q": "How do you choose a shard key?", "a": "High cardinality, even distribution, query alignment, and immutability. Avoid low-cardinality keys like status.", "tags": ["sharding"] },
+        { "q": "Range vs hash partitioning trade-offs?", "a": "Range supports range scans but hot recent ranges; hash spreads load but breaks range scans.", "tags": ["sharding"] },
+        { "q": "How does a replica set elect a primary?", "a": "Secondaries vote; the candidate with the most up-to-date data and majority wins. An arbiter can break ties.", "tags": ["replication"] },
+        { "q": "What is replication lag risk?", "a": "Recent writes may be lost on failover if they had not reached the new primary; reads from secondaries can be stale.", "tags": ["replication"] },
+        { "q": "How do you diagnose a slow MongoDB query?", "a": "Use explain executionStats; check totalDocsExamined vs nReturned and add or fix indexes.", "tags": ["indexing"] },
+        { "q": "When is a compound index better than single-field indexes?", "a": "When queries filter and sort on multiple fields; one compound index supports prefix queries and sort order.", "tags": ["indexing"] },
+        { "q": "What is a tombstone in Cassandra?", "a": "A marker written on delete; compaction removes it later. Many tombstones slow reads.", "tags": ["cassandra"] },
+        { "q": "When should you not shard?", "a": "When a single well-tuned node handles the load; sharding adds operational complexity.", "tags": ["sharding"] },
+        { "q": "Explain the outbox pattern.", "a": "Write events to an outbox table in the same transaction as data, then publish asynchronously for reliable delivery.", "tags": ["transactions"] },
+        { "q": "What is a saga?", "a": "A sequence of local transactions with compensating actions on failure, used instead of distributed transactions.", "tags": ["transactions"] },
+        { "q": "LSM vs B-tree write performance?", "a": "LSM buffers writes in memory and flushes sequentially, better for write-heavy; B-tree does random I/O in place.", "tags": ["storage-engine"] }
+      ],
+      "challenges": [
+        { "title": "Idempotent order creation", "statement": "Design an endpoint that creates an order once even if the client retries, using an idempotency key stored in Redis.", "hints": ["SETNX on the key", "Store the response"], "solution": "if (!await redis.setnx('idemp:'+key, 'processing')) return cached; try { result = await createOrder(); await redis.set('idemp:'+key, JSON.stringify(result)); } catch { await redis.del('idemp:'+key); throw; }", "lang": "javascript", "complexity": "Time O(1); space O(1) per key with TTL." },
+        { "title": "Query plan review", "statement": "Given explain output showing COLLSCAN and 100k docs examined for 10 returned, propose the fix.", "hints": ["Add index on filter field", "Check sort"], "solution": "Create an index on the filter field (and sort field if needed); re-run explain to confirm IXSCAN and examined close to returned.", "lang": "text", "complexity": "Index creation O(n log n); query O(log n + k)." }
+      ],
+      "systemDesign": [
+        { "prompt": "Design a global user profile service with low latency reads.", "talkingPoints": ["MongoDB with sharding by userId", "Redis cache per region", "Read from secondaries with lag tolerance"] },
+        { "prompt": "Design an IoT telemetry pipeline.", "talkingPoints": ["Cassandra partitioned by device+day", "TTL for retention", "Compaction tuning"] }
+      ],
+      "redFlags": ["Cannot explain a real trade-off", "Proposes distributed transactions across stores by default", "Ignores replication lag"],
+      "proTips": ["Bring numbers: cardinality, QPS, data size.", "Mention monitoring: cache hit rate, compaction pending."]
+    },
+    {
+      "id": "senior",
+      "title": "Senior",
+      "summary": "What a staff-level candidate is expected to reason about.",
+      "qa": [
+        { "q": "How do you reason about consistency across a polyglot system?", "a": "Define per-data-class staleness budgets; use sagas and idempotency; reserve strong consistency for money and inventory.", "tags": ["consistency", "transactions"] },
+        { "q": "How do you handle hot partitions?", "a": "Split the key, add a random suffix, or move hot data to a separate store; monitor per-partition load.", "tags": ["sharding"] },
+        { "q": "What are the write/read/space amplification trade-offs in LSM?", "a": "LSM has high write amplification (compaction) and read amplification (many SSTables); B-tree has lower write amplification but random I/O.", "tags": ["storage-engine"] },
+        { "q": "How do you plan a zero-downtime migration between NoSQL stores?", "a": "Dual-write with backfill, verify counts and checksums, switch reads, then remove old writes.", "tags": ["operations"] },
+        { "q": "When is multi-document transaction acceptable in MongoDB?", "a": "Small scope, short duration, on a replica set; not for cross-shard or high-throughput paths.", "tags": ["transactions"] },
+        { "q": "How do you tune Cassandra compaction?", "a": "Choose leveled for read-heavy, size-tiered for write-heavy; monitor pending compactions and tombstone ratios.", "tags": ["cassandra"] },
+        { "q": "How do graph databases handle scale-out?", "a": "Often harder than KV/document; many use replication and read scaling; sharding graphs is complex due to cross-partition traversals.", "tags": ["graph"] },
+        { "q": "What is the difference between availability and durability?", "a": "Availability is serving requests; durability is surviving crashes. A store can be available but lose data, or durable but unavailable.", "tags": ["cap"] },
+        { "q": "How do you prevent split-brain?", "a": "Quorums, fencing tokens, and majority-based elections; avoid even node counts without an arbiter.", "tags": ["replication"] },
+        { "q": "How do you model a many-to-many in a document store?", "a": "Usually reference arrays with indexes; consider a graph store if traversal depth grows.", "tags": ["modeling"] }
+      ],
+      "challenges": [
+        { "title": "Design a migration plan", "statement": "Migrate a 1TB MongoDB collection to a new schema with a new shard key with zero downtime.", "hints": ["Dual-write", "Backfill", "Switch reads"], "solution": "Add new fields via dual-write; backfill in batches with rate limiting; verify with counts and sampling; switch reads to new path; remove old writes after soak.", "lang": "text", "complexity": "Time O(n) backfill; cutover O(1); space 2x during migration." },
+        { "title": "Hot key mitigation", "statement": "A single Redis key receives 100k writes/sec and becomes a bottleneck. Propose a fix.", "hints": ["Split the key", "Local aggregation", "Shard by suffix"], "solution": "Split into N sub-keys with a random suffix; aggregate on read; or move to a store that shards by key range.", "lang": "text", "complexity": "Time O(1) per write; read O(N); space O(N)." }
+      ],
+      "systemDesign": [
+        { "prompt": "Design a multi-region e-commerce platform with cart, catalogue, and orders.", "talkingPoints": ["Catalogue in MongoDB sharded by category", "Cart in Redis per region", "Orders with saga across inventory and payment", "Consistency budgets per domain"] },
+        { "prompt": "Design a fraud-detection graph over transactions.", "talkingPoints": ["Neo4j for relationship traversal", "Stream new transactions into graph", "Combine with rule engine and ML"] }
+      ],
+      "redFlags": ["Hand-waves consistency", "No operational plan", "Ignores cost and monitoring"],
+      "proTips": ["Staff interviews reward naming what you would NOT do and why.", "Always include a rollback plan."]
+    }
+  ]
+}

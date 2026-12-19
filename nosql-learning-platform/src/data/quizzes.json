@@ -1,0 +1,53 @@
+{
+  "meta": { "topic": "NoSQL Databases", "slug": "nosql" },
+  "quizzes": [
+    {
+      "id": "q-basic",
+      "tier": "basic",
+      "title": "Basic Tier Check",
+      "moduleIds": ["b1-what-is-nosql", "b2-document-stores-mongodb", "b3-key-value-stores-redis", "b4-cap-theorem-and-consistency"],
+      "questions": [
+        { "id": "q-basic-1", "type": "mcq", "prompt": "Which NoSQL family stores data as JSON-like documents in collections?", "options": ["Key-value", "Document", "Wide-column", "Graph"], "answerIndex": 1, "explanation": "Document stores such as MongoDB keep records as flexible documents inside collections.", "difficulty": "easy", "tags": ["families"] },
+        { "id": "q-basic-2", "type": "mcq", "prompt": "What does a TTL on a Redis key do?", "options": ["Compresses the value", "Deletes the key after the given seconds", "Replicates the key", "Indexes the key"], "answerIndex": 1, "explanation": "TTL sets an expiry so Redis removes the key automatically, which suits caches and sessions.", "difficulty": "easy", "tags": ["redis"] },
+        { "id": "q-basic-3", "type": "code-output", "prompt": "What does this MongoDB query return?\n\ndb.users.find({ tags: \"vip\" })", "options": ["All users", "Users whose tags array contains \"vip\"", "Users with exactly one tag", "An error"], "answerIndex": 1, "explanation": "A filter on an array field matches documents where the array contains the value.", "difficulty": "easy", "tags": ["mongodb", "query"] },
+        { "id": "q-basic-4", "type": "mcq", "prompt": "CAP theorem says that during a network partition you cannot have both:", "options": ["Consistency and availability", "Availability and partition tolerance", "Consistency and partition tolerance", "Durability and availability"], "answerIndex": 0, "explanation": "CAP forces a choice between consistency and availability when a partition occurs; partition tolerance is required.", "difficulty": "medium", "tags": ["cap"] },
+        { "id": "q-basic-5", "type": "scenario", "prompt": "You need a cache for user sessions that expires after 30 minutes. Which store and feature fit best?", "options": ["MongoDB with a date field", "Redis with TTL", "Cassandra with TTL column", "Neo4j with a property"], "answerIndex": 1, "explanation": "Redis is in-memory and has native key expiry, ideal for session caches.", "difficulty": "medium", "tags": ["redis", "cache"] },
+        { "id": "q-basic-6", "type": "mcq", "prompt": "Which consistency level guarantees reads see the latest write?", "options": ["Eventual", "Strong", "Causal", "Read-your-writes only"], "answerIndex": 1, "explanation": "Strong consistency means every read returns the most recent write.", "difficulty": "easy", "tags": ["consistency"] },
+        { "id": "q-basic-7", "type": "mcq", "prompt": "In MongoDB, an unindexed find on a large collection:", "options": ["Uses a hash index", "Scans every document", "Returns an error", "Uses the primary key only"], "answerIndex": 1, "explanation": "Without a matching index, MongoDB performs a collection scan.", "difficulty": "easy", "tags": ["indexing"] },
+        { "id": "q-basic-8", "type": "scenario", "prompt": "A product catalogue has varying attributes per product and needs flexible queries. Best fit?", "options": ["Redis key-value", "MongoDB document store", "Cassandra wide-column", "Neo4j graph"], "answerIndex": 1, "explanation": "Document stores handle variable shapes and field queries well.", "difficulty": "easy", "tags": ["families", "modeling"] }
+      ]
+    },
+    {
+      "id": "q-advanced",
+      "tier": "advanced",
+      "title": "Advanced Tier Check",
+      "moduleIds": ["a1-data-modeling-and-denormalization", "a2-sharding-and-partitioning", "a3-replication-and-failover", "a4-indexing-and-query-performance"],
+      "questions": [
+        { "id": "q-adv-1", "type": "mcq", "prompt": "In NoSQL data modeling you should design around:", "options": ["Entities and normalization", "Access patterns and queries", "Foreign keys", "Table joins"], "answerIndex": 1, "explanation": "NoSQL schemas are shaped by the reads the app performs, often denormalizing.", "difficulty": "medium", "tags": ["modeling"] },
+        { "id": "q-adv-2", "type": "scenario", "prompt": "An array inside a document grows without bound over time. What should you do?", "options": ["Keep embedding it", "Move it to a separate collection", "Add an index only", "Shard the document"], "answerIndex": 1, "explanation": "Unbounded arrays cause document bloat; split them into their own collection.", "difficulty": "medium", "tags": ["modeling"] },
+        { "id": "q-adv-3", "type": "mcq", "prompt": "A good shard key must have:", "options": ["Low cardinality and even distribution", "High cardinality and even distribution", "A boolean value", "The current timestamp only"], "answerIndex": 1, "explanation": "High cardinality with even distribution avoids hot shards.", "difficulty": "medium", "tags": ["sharding"] },
+        { "id": "q-adv-4", "type": "code-output", "prompt": "What does this Cassandra CQL declare?\n\nPRIMARY KEY (device_id, ts)", "options": ["device_id is clustering, ts is partition", "device_id is partition, ts is clustering", "Both are partition keys", "Both are clustering"], "answerIndex": 1, "explanation": "The first column is the partition key; the rest are clustering columns.", "difficulty": "medium", "tags": ["cassandra", "sharding"] },
+        { "id": "q-adv-5", "type": "mcq", "prompt": "Reading from MongoDB secondaries:", "options": ["Is always strongly consistent", "Scales reads but may be stale", "Disables replication", "Requires a transaction"], "answerIndex": 1, "explanation": "Secondary reads scale but can lag behind the primary.", "difficulty": "medium", "tags": ["replication"] },
+        { "id": "q-adv-6", "type": "mcq", "prompt": "An arbiter in a replica set:", "options": ["Stores a full copy of data", "Votes in elections but holds no data", "Is the primary", "Backs up data"], "answerIndex": 1, "explanation": "Arbiters break ties without storing data; never rely on them as data nodes.", "difficulty": "easy", "tags": ["replication"] },
+        { "id": "q-adv-7", "type": "code-output", "prompt": "A compound index { customerId: 1, createdAt: -1 } supports which query best?", "options": ["Sort by createdAt alone", "Filter by customerId and sort by createdAt", "Filter by createdAt only", "Full collection scan"], "answerIndex": 1, "explanation": "Compound indexes support prefix queries and the declared sort order.", "difficulty": "medium", "tags": ["indexing"] },
+        { "id": "q-adv-8", "type": "scenario", "prompt": "A collection is write-heavy and read-light. Indexing strategy?", "options": ["Index every field", "Index only queried fields", "No indexes at all always", "One index per document"], "answerIndex": 1, "explanation": "Indexing every field wastes write throughput; index only what queries use.", "difficulty": "medium", "tags": ["indexing"] }
+      ]
+    },
+    {
+      "id": "q-deep",
+      "tier": "deep",
+      "title": "Deep Tier Check",
+      "moduleIds": ["d1-storage-engines-and-lsm-trees", "d2-wide-column-stores-cassandra", "d3-graph-databases-neo4j", "d4-transactions-and-consistency-patterns"],
+      "questions": [
+        { "id": "q-deep-1", "type": "mcq", "prompt": "LSM trees optimize for:", "options": ["Read latency", "Write throughput", "In-place updates", "Random reads"], "answerIndex": 1, "explanation": "LSM trees buffer writes in memory and flush sequentially, optimizing write throughput.", "difficulty": "medium", "tags": ["storage-engine"] },
+        { "id": "q-deep-2", "type": "mcq", "prompt": "Compaction in an LSM tree:", "options": ["Deletes indexes", "Merges SSTables and removes tombstones", "Shards data", "Replicates data"], "answerIndex": 1, "explanation": "Compaction merges sorted files and reclaims space from deleted or updated keys.", "difficulty": "medium", "tags": ["storage-engine"] },
+        { "id": "q-deep-3", "type": "scenario", "prompt": "Cassandra reads are slow and tombstone warnings appear. Likely cause?", "options": ["Too few replicas", "Excessive deletes creating tombstones", "Missing partition key in write", "Too many indexes"], "answerIndex": 1, "explanation": "Tombstones from deletes slow reads until compaction removes them; prefer TTLs.", "difficulty": "hard", "tags": ["cassandra"] },
+        { "id": "q-deep-4", "type": "mcq", "prompt": "In Cassandra, a query missing the partition key:", "options": ["Uses an index", "Triggers a full-cluster scan", "Returns cached results", "Is rewritten automatically"], "answerIndex": 1, "explanation": "Without the partition key Cassandra cannot locate the partition and scans broadly.", "difficulty": "medium", "tags": ["cassandra"] },
+        { "id": "q-deep-5", "type": "code-output", "prompt": "What does this Cypher query do?\n\nMATCH (a:Person)-[:KNOWS*1..3]->(b) RETURN a, b;", "options": ["One-hop friends", "Friends up to three hops away", "Shortest path", "All nodes"], "answerIndex": 1, "explanation": "*1..3 matches paths of length 1 to 3.", "difficulty": "medium", "tags": ["neo4j", "cypher"] },
+        { "id": "q-deep-6", "type": "mcq", "prompt": "Graph databases excel at:", "options": ["Bulk aggregations", "Variable-depth traversals", "Simple key lookups", "Tabular reports"], "answerIndex": 1, "explanation": "Graphs follow relationships efficiently for variable-depth queries.", "difficulty": "easy", "tags": ["graph"] },
+        { "id": "q-deep-7", "type": "scenario", "prompt": "You need atomicity across two documents in MongoDB. Best approach?", "options": ["Two separate updates", "A multi-document transaction", "Embed them in one document", "Use a saga"], "answerIndex": 2, "explanation": "Embedding keeps the update single-document and atomic; transactions are heavier.", "difficulty": "hard", "tags": ["transactions"] },
+        { "id": "q-deep-8", "type": "mcq", "prompt": "The outbox pattern solves:", "options": ["Slow queries", "Publishing events consistently with data writes", "Shard balancing", "Index bloat"], "answerIndex": 1, "explanation": "The outbox writes events in the same transaction as data, then publishes them asynchronously.", "difficulty": "medium", "tags": ["transactions", "saga"] }
+      ]
+    }
+  ]
+}

@@ -13,6 +13,7 @@ import designPatternsEntry from './design-patterns/platform-entry.js';
 import talendEntry from './talend/platform-entry.js';
 import databricksEntry from './databricks/platform-entry.js';
 import kubernetesEntry from './kubernetes/platform-entry.js';
+import nosqlEntry from './nosql/platform-entry.js';
 
 export const remoteEntries = {
   etl: () => Promise.resolve({ default: etlEntry }),
@@ -26,4 +27,5 @@ export const remoteEntries = {
   talend: () => Promise.resolve({ default: talendEntry }),
   databricks: () => Promise.resolve({ default: databricksEntry }),
   kubernetes: () => Promise.resolve({ default: kubernetesEntry }),
+  nosql: () => Promise.resolve({ default: nosqlEntry }),
 };
