@@ -1,0 +1,991 @@
+{
+  "meta": {
+    "topic": "Microservices Observability and Logging",
+    "slug": "observability",
+    "versions": "Logs, metrics and traces with OpenTelemetry 1.x; Prometheus 2.x; Loki 3.x; Tempo 2.x; Jaeger 1.x; Fluent Bit 3.x; Elasticsearch/OpenSearch 8.x",
+    "generatedAt": "2026-12-12"
+  },
+  "tiers": [
+    {
+      "id": "basic",
+      "label": "Basic",
+      "tagline": "The three signals, first logs, metrics and traces in plain words.",
+      "modules": [
+        {
+          "id": "b1-what-observability-means",
+          "title": "What observability means in plain words",
+          "category": "foundations",
+          "plainSummary": "Observability means you can work out why a system broke, from the data it sends out, without changing the code first.",
+          "analogy": "Think of a car dashboard. Lights, speed and fuel tell you something is wrong. They do not show every screw. Good signals answer most questions fast. The limit: a dashboard note cannot show a fault it has no sensor for.",
+          "estimatedMinutes": 12,
+          "tags": [
+            "observability",
+            "signals"
+          ],
+          "explanation": [
+            {
+              "type": "p",
+              "text": "A microservice is a small program that does one job and talks to other small programs over a network."
+            },
+            {
+              "type": "p",
+              "text": "When users report a fault, you cannot step into the code live. You read signals the system emits. Observability is the habit of sending enough signals that new questions get answers from old data."
+            },
+            {
+              "type": "h",
+              "text": "The three signals"
+            },
+            {
+              "type": "list",
+              "ordered": false,
+              "items": [
+                "Logs record discrete events. Example: one order failed at 10:02:11.",
+                "Metrics are numbers over time. Example: errors per minute rose from 2 to 200.",
+                "Traces follow one request across services. Example: checkout spent 900 ms, of which 800 ms sat in the payment call."
+              ]
+            },
+            {
+              "type": "p",
+              "text": "Use logs to ask what happened. Use metrics to ask how much and how often. Use traces to ask where time or failure sat in a chain."
+            },
+            {
+              "type": "callout",
+              "variant": "warning",
+              "text": "One signal alone misleads. Metrics show errors rose. Logs show the error text. A trace shows which service caused the delay. Strong systems send all three and link them with one request id."
+            },
+            {
+              "type": "h",
+              "text": "The goal is questions, not dashboards"
+            },
+            {
+              "type": "p",
+              "text": "A dashboard shows answers you predicted. Observability answers questions you did not predict. Both matter. Start with the questions your team asks during faults: Is it slow? Which service? Which version? Which customer?"
+            },
+            {
+              "type": "code",
+              "lang": "text",
+              "caption": "Three signals for one fault",
+              "code": "metrics: http_errors_total{service=\"orders\"} rose 10x in 5 min\nlogs: order 8841 failed, payment timeout after 2000ms, trace_id=4f2a\ntrace: checkout -> orders (12ms) -> payments (2000ms) -> bank (timeout)"
+            }
+          ],
+          "diagram": {
+            "engine": "animated-svg",
+            "title": "One fault, three signals",
+            "caption": "Metrics raise the alarm, logs explain, the trace locates the slow hop.",
+            "steps": [
+              {
+                "label": "1. Metric alarm fires",
+                "detail": "Error count per minute jumps for the orders service."
+              },
+              {
+                "label": "2. Log explains",
+                "detail": "Log lines show payment timeouts with a shared trace id."
+              },
+              {
+                "label": "3. Trace locates",
+                "detail": "The waterfall shows the bank call consumed the whole budget."
+              },
+              {
+                "label": "4. Fix and watch",
+                "detail": "Timeout falls, metrics return to normal, the trace turns green."
+              }
+            ],
+            "staticFrame": "Alarm -> log lines with trace_id -> waterfall with the bank span red"
+          },
+          "examples": [
+            {
+              "title": "Search logs by a shared id",
+              "lang": "text",
+              "code": "checkout trace_id=4f2a\norders trace_id=4f2a payment timeout\npayments trace_id=4f2a bank timeout",
+              "explain": "One id joins log lines from many services into one story.",
+              "output": "4f2a = one request across three services"
+            },
+            {
+              "title": "Read a metric in words",
+              "lang": "text",
+              "code": "rate(http_errors_total[5m]) = 140/min, normal = 3/min",
+              "explain": "Rate over a window turns a counter into a per-minute story.",
+              "output": "Errors rose 47x in five minutes"
+            }
+          ],
+          "useCases": {
+            "good": [
+              "A fault spans several services and you must find the slow hop fast.",
+              "You need to answer a new question from data you already kept."
+            ],
+            "avoid": [
+              {
+                "when": "You only need to know if a cron job ran",
+                "instead": "Check its exit log instead",
+                "why": "A full stack costs more than the job is worth."
+              },
+              {
+                "when": "You store passwords in logs to debug auth",
+                "instead": "Redact secrets at source",
+                "why": "Logs travel far and live long."
+              }
+            ]
+          },
+          "alternatives": {
+            "baseline": "Ship only logs and guess the rest",
+            "rows": [
+              {
+                "approach": "Logs only",
+                "pros": [
+                  "Cheapest to start; weak search at scale"
+                ],
+                "cons": [
+                  "No timing path across services"
+                ],
+                "performance": "Low",
+                "ecosystem": "Every stack has it",
+                "bestFor": "Tiny services, first weeks"
+              },
+              {
+                "approach": "Metrics only",
+                "pros": [
+                  "Cheap, great for alarms"
+                ],
+                "cons": [
+                  "Cannot say why or for whom"
+                ],
+                "performance": "Low",
+                "ecosystem": "Prometheus, cloud metrics",
+                "bestFor": "Stable, well-understood services"
+              },
+              {
+                "approach": "All three + shared trace id",
+                "pros": [
+                  "Fast root-cause, one story"
+                ],
+                "cons": [
+                  "More setup and cost"
+                ],
+                "performance": "Medium",
+                "ecosystem": "OpenTelemetry tools",
+                "bestFor": "Any multi-service system"
+              }
+            ]
+          },
+          "references": [
+            {
+              "title": "OpenTelemetry documentation",
+              "url": "https://opentelemetry.io/docs/",
+              "kind": "docs"
+            },
+            {
+              "title": "Google SRE Book - Monitoring distributed systems",
+              "url": "https://sre.google/sre-book/monitoring-distributed-systems/",
+              "kind": "docs"
+            },
+            {
+              "title": "OpenTelemetry documentation",
+              "url": "https://opentelemetry.io/docs/",
+              "kind": "docs"
+            }
+          ],
+          "terminal": {
+            "welcome": "Basic signals terminal. Run the sample commands.",
+            "cwd": {
+              "linux": "~/shop",
+              "windows": "C:\\shop"
+            },
+            "commands": [
+              {
+                "name": "curl -s http://localhost:9090/metrics | head -20",
+                "description": "curl -s http://localhost:9090/metrics | head -20",
+                "linux": "curl.exe -s http://localhost:9090/metrics | Select-Object -First 20",
+                "windows": "# TYPE http_requests_total counter\nhttp_requests_total{service=\"orders\",status=\"200\"} 8123\nhttp_requests_total{service=\"orders\",status=\"500\"} 41",
+                "output": "Metrics endpoint: numbers a scraper reads every 15s."
+              },
+              {
+                "name": "grep -h 4f2a /var/log/shop/*.log",
+                "description": "grep -h 4f2a /var/log/shop/*.log",
+                "linux": "Select-String -Path C:\\shop\\*.log -Pattern 4f2a",
+                "windows": "orders trace_id=4f2a payment timeout\npayments trace_id=4f2a bank timeout",
+                "output": "One id gathers lines from every service."
+              },
+              {
+                "name": "echo done",
+                "description": "echo done",
+                "linux": "echo done",
+                "windows": "done",
+                "output": "You are in the simulator. No real shell ran."
+              }
+            ]
+          }
+        },
+        {
+          "id": "b2-your-first-log-lines",
+          "title": "Your first log lines: levels, stdout, and files",
+          "category": "logging",
+          "plainSummary": "A log line is a dated note from the program. Levels label how bad it is, and stdout is the screen stream the platform collects.",
+          "analogy": "Think of a ship logbook (a written record). Each entry has a time and a note. The limit: a logbook only helps if entries stay honest and in order.",
+          "estimatedMinutes": 10,
+          "tags": [
+            "logging",
+            "stdout",
+            "levels"
+          ],
+          "explanation": [
+            {
+              "type": "p",
+              "text": "Standard output (stdout) is the text stream a program writes to the screen. In a container, the platform captures stdout. That is why modern services print logs to stdout instead of writing their own files."
+            },
+            {
+              "type": "h",
+              "text": "Levels, from calm to alarm"
+            },
+            {
+              "type": "list",
+              "ordered": false,
+              "items": [
+                "TRACE and DEBUG: developer detail, often off in production.",
+                "INFO: normal events, one request done, one job started.",
+                "WARN: odd but handled, a retry succeeded.",
+                "ERROR: a step failed, the user may feel it."
+              ]
+            },
+            {
+              "type": "p",
+              "text": "Keep INFO for events a human or a filter needs. Debug text in production fills storage and can leak data."
+            },
+            {
+              "type": "callout",
+              "variant": "tip",
+              "text": "Write the outcome, the ids, and the reason in one line. Bad: 'failed here'. Good: 'order_payment_failed order=8841 reason=bank_timeout ms=2001'."
+            },
+            {
+              "type": "code",
+              "lang": "text",
+              "caption": "Two styles side by side",
+              "code": "2026-12-12T10:02:11Z INFO order_created order=8841 total=59.00\n2026-12-12T10:02:13Z WARN payment_retry order=8841 attempt=2\n2026-12-12T10:02:15Z ERROR payment_failed order=8841 reason=timeout",
+              "note": "Plain text reads well for humans. Section b3 turns it into structured JSON."
+            }
+          ],
+          "diagram": {
+            "engine": "animated-svg",
+            "title": "How a log line is born",
+            "caption": "Code writes a line, the platform collects it, a search finds it later.",
+            "steps": [
+              {
+                "label": "1. Event happens",
+                "detail": "Payment times out in the orders service."
+              },
+              {
+                "label": "2. Code writes stdout",
+                "detail": "One line with time, level, order id, reason."
+              },
+              {
+                "label": "3. Platform collects",
+                "detail": "Container runtime forwards stdout to storage."
+              },
+              {
+                "label": "4. You search later",
+                "detail": "Find the order id during the fault."
+              }
+            ],
+            "staticFrame": "stdout stream -> collector -> search box -> one order story"
+          },
+          "examples": [
+            {
+              "title": "Java: log to stdout with SLF4J",
+              "lang": "java",
+              "code": "log.warn(\"payment_retry order={} attempt={}\", orderId, attempt);",
+              "explain": "The {} placeholders fill values. The logger writes to stdout by config.",
+              "output": "One WARN line with order id and attempt"
+            },
+            {
+              "title": "Go: slog to stdout",
+              "lang": "go",
+              "code": "slog.Warn(\"payment_retry\", \"order\", orderId, \"attempt\", attempt)",
+              "explain": "slog is the standard Go logger. It writes text or JSON by handler.",
+              "output": "Same story, Go spelling"
+            }
+          ],
+          "useCases": {
+            "good": [
+              "A tiny service with no log platform yet; stdout is the default path.",
+              "Local development, where the console is the reader."
+            ],
+            "avoid": [
+              {
+                "when": "You need to search fields for months",
+                "instead": "Send lines to a log store with structure (b3)",
+                "why": "Old text files are hard to filter."
+              },
+              {
+                "when": "You write logs to a file the container owns",
+                "instead": "Print to stdout and let the platform collect",
+                "why": "Container files vanish on restart."
+              }
+            ]
+          },
+          "alternatives": {
+            "baseline": "Write log files inside the container",
+            "rows": [
+              {
+                "approach": "Stdout to platform",
+                "pros": [
+                  "Zero code path; survives restarts"
+                ],
+                "cons": [
+                  "Platform must collect it"
+                ],
+                "performance": "Low",
+                "ecosystem": "Kubernetes, Podman, cloud run",
+                "bestFor": "Default for most services"
+              },
+              {
+                "approach": "App writes files + agent tails them",
+                "pros": [
+                  "Familiar for old apps"
+                ],
+                "cons": [
+                  "Two moving parts, rotation pain"
+                ],
+                "performance": "Low",
+                "ecosystem": "Filebeat, Fluent Bit tail",
+                "bestFor": "Legacy apps you cannot change"
+              },
+              {
+                "approach": "App sends logs over network",
+                "pros": [
+                  "Instant, no local buffer"
+                ],
+                "cons": [
+                  "Loss when network drops"
+                ],
+                "performance": "Medium",
+                "ecosystem": "Syslog, Loki client",
+                "bestFor": "Edge or appliance cases"
+              }
+            ]
+          },
+          "references": [
+            {
+              "title": "12-Factor App - Logs",
+              "url": "https://12factor.net/logs",
+              "kind": "docs"
+            },
+            {
+              "title": "Kubernetes - Logging architecture",
+              "url": "https://kubernetes.io/docs/concepts/cluster-administration/logging/",
+              "kind": "docs"
+            },
+            {
+              "title": "12-Factor App - Logs",
+              "url": "https://12factor.net/logs",
+              "kind": "docs"
+            }
+          ],
+          "terminal": {
+            "welcome": "Level and stdout practice.",
+            "cwd": {
+              "linux": "~/shop",
+              "windows": "C:\\shop"
+            },
+            "commands": [
+              {
+                "name": "grep ERROR orders.log | tail -5",
+                "description": "grep ERROR orders.log | tail -5",
+                "linux": "Select-String ERROR orders.log | Select-Object -Last 5",
+                "windows": "ERROR payment_failed order=8841 reason=timeout",
+                "output": "Filter by level to cut noise."
+              },
+              {
+                "name": "wc -l orders.log",
+                "description": "wc -l orders.log",
+                "linux": "(Get-Content orders.log | Measure-Object -Line).Lines",
+                "windows": "1842",
+                "output": "Count lines: volume drives cost later."
+              },
+              {
+                "name": "echo done",
+                "description": "echo done",
+                "linux": "echo done",
+                "windows": "done",
+                "output": "Simulator only."
+              }
+            ]
+          }
+        },
+        {
+          "id": "b3-structured-json-logging",
+          "title": "Structured JSON logging you can search",
+          "category": "logging",
+          "plainSummary": "Structured logging writes each line as JSON fields, so a search tool can filter by field instead of by guessing text.",
+          "analogy": "Think of a form with labelled boxes (order, amount, result) versus a paragraph. Boxes sort fast. The limit: boxes need a fixed form agreed by all services.",
+          "estimatedMinutes": 12,
+          "tags": [
+            "json",
+            "structured logging",
+            "fields"
+          ],
+          "explanation": [
+            {
+              "type": "p",
+              "text": "JSON (JavaScript Object Notation) is text made of labelled fields. A JSON log line carries time, level, service, message and ids as separate fields."
+            },
+            {
+              "type": "h",
+              "text": "Fields that pay for themselves"
+            },
+            {
+              "type": "list",
+              "ordered": false,
+              "items": [
+                "time and level: when and how bad.",
+                "service and version: who wrote it, which release.",
+                "trace_id and span_id: join to traces (b5).",
+                "order/customer ids: find one user's story.",
+                "duration_ms and outcome: measure without metrics."
+              ]
+            },
+            {
+              "type": "callout",
+              "variant": "warning",
+              "text": "Never log secrets, passwords, card numbers, or full request bodies by default. Redact at the source. Logs are copied, indexed, and kept."
+            },
+            {
+              "type": "code",
+              "lang": "json",
+              "caption": "One JSON log line",
+              "code": "{\"time\":\"2026-12-12T10:02:15Z\",\"level\":\"ERROR\",\"service\":\"orders\",\"trace_id\":\"4f2a\",\"order\":\"8841\",\"outcome\":\"payment_failed\",\"reason\":\"bank_timeout\",\"ms\":2001}",
+              "note": "Filter level=ERROR and outcome=payment_failed. No text guessing."
+            }
+          ],
+          "diagram": {
+            "engine": "animated-svg",
+            "title": "Text line becomes a searchable record",
+            "caption": "Fields separate, the store indexes them, filters pick exact rows.",
+            "steps": [
+              {
+                "label": "1. Code emits fields",
+                "detail": "Logger writes one JSON object per event."
+              },
+              {
+                "label": "2. Collector parses",
+                "detail": "Fields become columns in the store."
+              },
+              {
+                "label": "3. Filter by field",
+                "detail": "Search outcome=payment_failed in 1 hour."
+              },
+              {
+                "label": "4. Read the story",
+                "detail": "Same trace_id joins every hop."
+              }
+            ],
+            "staticFrame": "JSON fields -> parsed columns -> field filter -> one story"
+          },
+          "examples": [
+            {
+              "title": "Java: JSON with Logback encoder",
+              "lang": "java",
+              "code": "// logback-spring.xml: JsonLayout encoder\nlog.error(\"payment_failed\", kv(\"order\", orderId), kv(\"reason\", \"bank_timeout\"));",
+              "explain": "Structured fields ride beside the message.",
+              "output": "level=ERROR outcome=payment_failed found in ms"
+            },
+            {
+              "title": "Node: pino JSON logger",
+              "lang": "javascript",
+              "code": "logger.error({order:8841, reason:'bank_timeout', ms:2001}, 'payment_failed');",
+              "explain": "pino writes one JSON object per call.",
+              "output": "Same shape in Node"
+            },
+            {
+              "title": "Go: slog JSON handler",
+              "lang": "go",
+              "code": "slog.Error(\"payment_failed\", \"order\", id, \"reason\", \"bank_timeout\")",
+              "explain": "slog JSON handler matches Java and Node fields.",
+              "output": "One query works across languages"
+            }
+          ],
+          "useCases": {
+            "good": [
+              "Many services, many languages: one field shape beats many text styles.",
+              "You must prove what happened for one customer later."
+            ],
+            "avoid": [
+              {
+                "when": "You print secrets for debug",
+                "instead": "Redact and drop the field",
+                "why": "Debug copies live in indexes for months."
+              },
+              {
+                "when": "You nest deep objects per service",
+                "instead": "Keep a flat, shared core field set",
+                "why": "Deep shapes break cross-service queries."
+              }
+            ]
+          },
+          "alternatives": {
+            "baseline": "Free-text logs and grep",
+            "rows": [
+              {
+                "approach": "JSON structured (shared fields)",
+                "pros": [
+                  "Filterable, joins traces, language-neutral"
+                ],
+                "cons": [
+                  "Needs discipline and a parser"
+                ],
+                "performance": "Low-Medium",
+                "ecosystem": "Logback, pino, slog, Serilog",
+                "bestFor": "Default choice for most teams"
+              },
+              {
+                "approach": "Key-value text (logfmt)",
+                "pros": [
+                  "Human readable, no parser needed"
+                ],
+                "cons": [
+                  "Values with spaces need quoting"
+                ],
+                "performance": "Low",
+                "ecosystem": "Go logfmt, Heroku style",
+                "bestFor": "Small tools, scripts"
+              },
+              {
+                "approach": "Free text",
+                "pros": [
+                  "Zero setup"
+                ],
+                "cons": [
+                  "Search is guesswork, brittle"
+                ],
+                "performance": "Low",
+                "ecosystem": "print() / println()",
+                "bestFor": "Throwaway local scripts only"
+              }
+            ]
+          },
+          "references": [
+            {
+              "title": "OpenTelemetry semantic conventions - logs",
+              "url": "https://opentelemetry.io/docs/specs/semconv/general/attributes/",
+              "kind": "docs"
+            },
+            {
+              "title": "12-Factor App - Logs",
+              "url": "https://12factor.net/logs",
+              "kind": "docs"
+            },
+            {
+              "title": "Kubernetes - Logging architecture",
+              "url": "https://kubernetes.io/docs/concepts/cluster-administration/logging/",
+              "kind": "docs"
+            }
+          ],
+          "terminal": {
+            "welcome": "JSON field practice.",
+            "cwd": {
+              "linux": "~/shop",
+              "windows": "C:\\shop"
+            },
+            "commands": [
+              {
+                "name": "jq -r 'select(.outcome==\"payment_failed\")' orders.json.log",
+                "description": "jq -r 'select(.outcome==\"payment_failed\")' orders.json.log",
+                "linux": "Get-Content orders.json.log | ConvertFrom-Json | Where-Object outcome -eq payment_failed",
+                "windows": "{\"order\":\"8841\",\"outcome\":\"payment_failed\",\"reason\":\"bank_timeout\"}",
+                "output": "jq on Linux; PowerShell ConvertFrom-Json on Windows."
+              },
+              {
+                "name": "jq -r .trace_id orders.json.log | sort -u",
+                "description": "jq -r .trace_id orders.json.log | sort -u",
+                "linux": "(Get-Content orders.json.log | ConvertFrom-Json).trace_id | Sort-Object -Unique",
+                "windows": "4f2a\n9c11",
+                "output": "List distinct trace ids in the file."
+              },
+              {
+                "name": "echo done",
+                "description": "echo done",
+                "linux": "echo done",
+                "windows": "done",
+                "output": "Simulator only."
+              }
+            ]
+          }
+        },
+        {
+          "id": "b4-metrics-that-warn-you",
+          "title": "Metrics: the numbers that warn you first",
+          "category": "metrics",
+          "plainSummary": "A metric is a number measured over time. Metrics warn you in minutes, while logs explain the fault after.",
+          "analogy": "Think of a fuel gauge. It moves slowly and tells you the trend. It cannot tell you why fuel leaked. The limit: a gauge has no story, only a level.",
+          "estimatedMinutes": 11,
+          "tags": [
+            "metrics",
+            "prometheus",
+            "alerts"
+          ],
+          "explanation": [
+            {
+              "type": "p",
+              "text": "A counter only goes up: total requests, total errors. A gauge moves up and down: queue depth, memory in use. A histogram buckets durations: how many calls took under 100 ms, under 500 ms."
+            },
+            {
+              "type": "h",
+              "text": "Four golden questions (RED and USE)"
+            },
+            {
+              "type": "list",
+              "ordered": false,
+              "items": [
+                "Rate: how many requests per second?",
+                "Errors: how many failed?",
+                "Duration: how slow, p50/p95/p99 (p95 = 95% were faster).",
+                "Saturation: how full is the queue, pool, disk?"
+              ]
+            },
+            {
+              "type": "callout",
+              "variant": "tip",
+              "text": "Alert on symptoms users feel (error rate, latency), and page on a signal that is still burning (error budget). Ticket on causes (disk filling)."
+            },
+            {
+              "type": "code",
+              "lang": "text",
+              "caption": "Prometheus text format",
+              "code": "# TYPE http_requests_total counter\nhttp_requests_total{service=\"orders\",status=\"500\"} 41\nhttp_duration_seconds_bucket{service=\"orders\",le=\"0.5\"} 900",
+              "note": "A scraper (automatic reader) pulls these numbers every 15 seconds."
+            }
+          ],
+          "diagram": {
+            "engine": "animated-svg",
+            "title": "Numbers rise, an alert fires",
+            "caption": "Counters climb, rate reveals the spike, the alert pages a human.",
+            "steps": [
+              {
+                "label": "1. Counter climbs",
+                "detail": "Errors jump from 3 to 140 per minute."
+              },
+              {
+                "label": "2. Rate shows trend",
+                "detail": "rate() over 5m makes the spike plain."
+              },
+              {
+                "label": "3. Alert fires",
+                "detail": "Burn-rate alert pages the owner."
+              },
+              {
+                "label": "4. Logs explain",
+                "detail": "Trace id from the alert opens the story."
+              }
+            ],
+            "staticFrame": "counter -> rate graph -> alert -> linked log search"
+          },
+          "examples": [
+            {
+              "title": "Java: Micrometer counter",
+              "lang": "java",
+              "code": "registry.counter(\"http_requests\", \"status\", \"500\").increment();",
+              "explain": "Micrometer feeds Prometheus format.",
+              "output": "http_requests_total{status=\"500\"} climbs"
+            },
+            {
+              "title": "Go: Prometheus histogram",
+              "lang": "go",
+              "code": "histogram.Observe(0.42) // seconds",
+              "explain": "Buckets turn durations into percentiles later.",
+              "output": "p95 computed from buckets"
+            }
+          ],
+          "useCases": {
+            "good": [
+              "You need an alarm in under five minutes.",
+              "You must show capacity trend for planning."
+            ],
+            "avoid": [
+              {
+                "when": "You alert on CPU only at 3 a.m.",
+                "instead": "Alert on user-facing burn rate",
+                "why": "CPU misses slow, wrong answers."
+              },
+              {
+                "when": "You add a label per user id",
+                "instead": "Label by route and status, not user",
+                "why": "Per-user labels explode storage (cardinality, d3)."
+              }
+            ]
+          },
+          "alternatives": {
+            "baseline": "Dashboards but no alerts",
+            "rows": [
+              {
+                "approach": "Counters + histograms (Prometheus model)",
+                "pros": [
+                  "Cheap, standard query language"
+                ],
+                "cons": [
+                  "Labels must stay small"
+                ],
+                "performance": "Low",
+                "ecosystem": "Prometheus, Grafana, cloud metrics",
+                "bestFor": "Default for service metrics"
+              },
+              {
+                "approach": "Summary percentiles in app",
+                "pros": [
+                  "No buckets setup"
+                ],
+                "cons": [
+                  "Percentiles cannot merge across instances"
+                ],
+                "performance": "Low",
+                "ecosystem": "micrometer summary",
+                "bestFor": "Single-instance tools"
+              },
+              {
+                "approach": "Only cloud CPU/memory charts",
+                "pros": [
+                  "Zero code"
+                ],
+                "cons": [
+                  "Blind to business errors"
+                ],
+                "performance": "Low",
+                "ecosystem": "CloudWatch, Azure Monitor",
+                "bestFor": "First week only"
+              }
+            ]
+          },
+          "references": [
+            {
+              "title": "Prometheus documentation",
+              "url": "https://prometheus.io/docs/introduction/overview/",
+              "kind": "docs"
+            },
+            {
+              "title": "Google SRE Book - Monitoring",
+              "url": "https://sre.google/sre-book/monitoring-distributed-systems/",
+              "kind": "docs"
+            },
+            {
+              "title": "OpenTelemetry semantic conventions - logs",
+              "url": "https://opentelemetry.io/docs/specs/semconv/general/attributes/",
+              "kind": "docs"
+            }
+          ],
+          "terminal": {
+            "welcome": "Metric query practice.",
+            "cwd": {
+              "linux": "~/shop",
+              "windows": "C:\\shop"
+            },
+            "commands": [
+              {
+                "name": "curl -s localhost:9090/metrics | grep http_requests_total",
+                "description": "curl -s localhost:9090/metrics | grep http_requests_total",
+                "linux": "curl.exe -s localhost:9090/metrics | Select-String http_requests_total",
+                "windows": "http_requests_total{service=\"orders\",status=\"500\"} 41",
+                "output": "Read the counter before querying."
+              },
+              {
+                "name": "echo 'rate(http_errors_total[5m])' | promtool query impacts",
+                "description": "echo 'rate(http_errors_total[5m])' | promtool query impacts",
+                "linux": "echo 'rate(http_errors_total[5m])'",
+                "windows": "140/min (normal 3/min)",
+                "output": "Rate question: how many per minute now?"
+              },
+              {
+                "name": "echo done",
+                "description": "echo done",
+                "linux": "echo done",
+                "windows": "done",
+                "output": "Simulator only."
+              }
+            ]
+          }
+        },
+        {
+          "id": "b5-traces-follow-one-request",
+          "title": "Traces: follow one request across services",
+          "category": "tracing",
+          "plainSummary": "A trace follows one request through every service. Each step is a span with start, end, and status.",
+          "analogy": "Think of a relay race. The baton is the trace id; each runner is a span. The limit: the baton only exists if every runner passes it on.",
+          "estimatedMinutes": 12,
+          "tags": [
+            "tracing",
+            "spans",
+            "trace id"
+          ],
+          "explanation": [
+            {
+              "type": "p",
+              "text": "A span is one timed step: name, start, end, attributes, status. A trace is the tree of spans for one request. Propagation (passing ids) means each service continues the same trace."
+            },
+            {
+              "type": "h",
+              "text": "Read a waterfall"
+            },
+            {
+              "type": "p",
+              "text": "Bars show time. Long bars own the budget. A red span failed. Gaps mean waiting, often on a network or a lock or a queue."
+            },
+            {
+              "type": "callout",
+              "variant": "warning",
+              "text": "If one service drops the trace id, the chain breaks into pieces. Set propagation once in the platform library, not per handler."
+            },
+            {
+              "type": "code",
+              "lang": "text",
+              "caption": "One trace, three spans",
+              "code": "checkout 0-950ms\n  orders 10-40ms\n  payments 40-940ms\n    bank 45-935ms ERROR timeout",
+              "note": "Payment owns 900 of 950 ms. Start there."
+            }
+          ],
+          "diagram": {
+            "engine": "animated-svg",
+            "title": "Baton passes service to service",
+            "caption": "Ids propagate, spans form a tree, the waterfall shows the owner of time.",
+            "steps": [
+              {
+                "label": "1. Gateway starts trace",
+                "detail": "trace_id minted at the edge."
+              },
+              {
+                "label": "2. Orders continues",
+                "detail": "Span child of checkout, id passed in headers."
+              },
+              {
+                "label": "3. Payments calls bank",
+                "detail": "Bank span times out, status=ERROR."
+              },
+              {
+                "label": "4. Waterfall reads",
+                "detail": "Payments bar is longest and red."
+              }
+            ],
+            "staticFrame": "gateway -> orders -> payments -> bank, one baton"
+          },
+          "examples": [
+            {
+              "title": "Java: OpenTelemetry auto span",
+              "lang": "java",
+              "code": "tracer.spanBuilder(\"orders.place\").startSpan()",
+              "explain": "Libraries create spans for HTTP and DB calls.",
+              "output": "orders.place covers the handler"
+            },
+            {
+              "title": "Go: propagate headers",
+              "lang": "go",
+              "code": "otelhttp.NewTransport(http.DefaultTransport)",
+              "explain": "Transport injects traceparent headers.",
+              "output": "Next service joins the same trace"
+            }
+          ],
+          "useCases": {
+            "good": [
+              "Latency crosses services and nobody owns the delay.",
+              "An error hides in one hop of a chain."
+            ],
+            "avoid": [
+              {
+                "when": "You trace every request at full rate forever",
+                "instead": "Sample (a2/a4)",
+                "why": "Storage and cost explode."
+              },
+              {
+                "when": "You span only inside one service",
+                "instead": "Propagate across the network",
+                "why": "Single-service spans cannot locate the hop."
+              }
+            ]
+          },
+          "alternatives": {
+            "baseline": "Logs with timestamps and hope",
+            "rows": [
+              {
+                "approach": "Distributed trace (OTel)",
+                "pros": [
+                  "Locates delay/failure per hop"
+                ],
+                "cons": [
+                  "Needs propagation everywhere"
+                ],
+                "performance": "Medium",
+                "ecosystem": "Jaeger, Tempo, X-Ray, Honeycomb",
+                "bestFor": "Multi-service chains"
+              },
+              {
+                "approach": "Log lines with trace_id only",
+                "pros": [
+                  "Cheap, no trace backend"
+                ],
+                "cons": [
+                  "No timing tree"
+                ],
+                "performance": "Low",
+                "ecosystem": "Your log store",
+                "bestFor": "Start here, add traces next"
+              },
+              {
+                "approach": "APM agent magic",
+                "pros": [
+                  "Fast setup"
+                ],
+                "cons": [
+                  "Vendor lock, opaque sampling"
+                ],
+                "performance": "Medium-High",
+                "ecosystem": "Datadog, New Relic, Dynatrace",
+                "bestFor": "Teams paying for support"
+              }
+            ]
+          },
+          "references": [
+            {
+              "title": "OpenTelemetry traces",
+              "url": "https://opentelemetry.io/docs/concepts/signals/traces/",
+              "kind": "docs"
+            },
+            {
+              "title": "W3C Trace Context",
+              "url": "https://www.w3.org/TR/trace-context/",
+              "kind": "docs"
+            },
+            {
+              "title": "Prometheus documentation",
+              "url": "https://prometheus.io/docs/introduction/overview/",
+              "kind": "docs"
+            }
+          ],
+          "terminal": {
+            "welcome": "Trace reading practice.",
+            "cwd": {
+              "linux": "~/shop",
+              "windows": "C:\\shop"
+            },
+            "commands": [
+              {
+                "name": "grep 4f2a orders.spans.log",
+                "description": "grep 4f2a orders.spans.log",
+                "linux": "Select-String 4f2a orders.spans.log",
+                "windows": "checkout 0ms orders 10ms payments 40ms bank ERROR",
+                "output": "Find spans of one trace."
+              },
+              {
+                "name": "echo 'longest span owns the budget'",
+                "description": "echo 'longest span owns the budget'",
+                "linux": "echo 'longest span owns the budget'",
+                "windows": "payments 900ms of 950ms",
+                "output": "Rule of thumb for waterfalls."
+              },
+              {
+                "name": "echo done",
+                "description": "echo done",
+                "linux": "echo done",
+                "windows": "done",
+                "output": "Simulator only."
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

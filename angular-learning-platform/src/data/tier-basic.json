@@ -1,0 +1,675 @@
+{
+  "id": "basic",
+  "title": "Basic — First Components and First Data",
+  "level": 1,
+  "summary": "After this tier you can build a small Angular app: components with templates, signal-based state, services, and routes that change the page.",
+  "assumes": "You know HTML, CSS, and modern JavaScript (let, arrow functions, modules). You do not need Angular experience.",
+  "modules": [
+    {
+      "id": "b1-components-and-templates",
+      "title": "Components and Templates",
+      "plainSummary": "A component is one piece of the page with its own data and its own HTML. Angular joins components into a page, like bricks in a wall.",
+      "analogy": "A component is a car door. It has its own frame, its own window, and its own wiring. The car only needs to know where to attach it. The comparison stops at reuse: a component can also talk back to its parent through events.",
+      "estimatedMinutes": 18,
+      "tags": ["components", "templates", "control flow"],
+      "explanation": [
+        {
+          "type": "p",
+          "text": "Angular (a framework from Google for building web apps) splits the page into components. A component is a TypeScript class with a template attached. The class holds data and methods. The template is HTML that reads the data and calls the methods. Since Angular 19, components are standalone by default: one file, one class, and an `imports` list of what the template may use. You do not register components in a module."
+        },
+        {
+          "type": "code",
+          "lang": "typescript",
+          "caption": "A complete component in one file",
+          "code": "import { Component, signal } from '@angular/core';\n\n@Component({\n  selector: 'app-counter',\n  template: `\n    <button type=\"button\" (click)=\"increment()\">\n      Clicked {{ count() }} times\n    </button>\n  `,\n})\nexport class Counter {\n  // A signal is a box that holds a value and tells Angular when it changes.\n  readonly count = signal(0);\n\n  increment(): void {\n    this.count.update((value) => value + 1);\n  }\n}"
+        },
+        {
+          "type": "p",
+          "text": "The template talks to the class in three ways. `{{ count() }}` is an interpolation: it prints a value as text. `[disabled]=\"isBusy()\"` is a property binding: it sets a DOM property to a value. `(click)=\"increment()\"` is an event binding: it runs code when the event fires. One component can pass data to a child with an input, and the child can report back with an output."
+        },
+        {
+          "type": "h",
+          "text": "Control flow lives in the template"
+        },
+        {
+          "type": "p",
+          "text": "Since Angular 17 the template has built-in blocks instead of directives: `@if`, `@for`, and `@switch`. The `@for` block needs a `track` expression so Angular can keep DOM nodes stable when the list changes. A missing or lazy `track` (such as `track $index`) rebuilds every row on each update."
+        },
+        {
+          "type": "code",
+          "lang": "html",
+          "caption": "Conditional rendering and a tracked list",
+          "code": "@if (issues().length === 0) {\n  <p>No issues yet.</p>\n} @else {\n  <ul>\n    @for (issue of issues(); track issue.id) {\n      <li [class.is-closed]=\"issue.closed\">\n        <app-issue-row [issue]=\"issue\" (toggle)=\"close(issue.id)\" />\n      </li>\n    }\n  </ul>\n}"
+        },
+        {
+          "type": "list",
+          "ordered": false,
+          "items": [
+            "Use `@for` with a real identity in `track` (an id), not `$index`, when rows can be reordered or removed.",
+            "Keep templates declarative. Put branching logic in the class when it needs more than one condition.",
+            "The component's styles are scoped to it by default, so names such as `.title` cannot leak into the rest of the app."
+          ]
+        },
+        {
+          "type": "callout",
+          "variant": "info",
+          "text": "A component is not a page. One page is usually a tree: a shell component that holds a header, a router outlet, and a feature component. Keep each component small enough to read in one screen."
+        },
+        {
+          "type": "p",
+          "text": "Inputs and outputs connect the tree. In modern Angular you declare them with functions instead of decorators: `input.required<Issue>()` creates a required input, `output<void>()` creates an output. The parent binds them like normal HTML attributes."
+        }
+      ],
+      "diagram": {
+        "engine": "animated-svg",
+        "title": "From a signal change to a DOM update",
+        "caption": "A click sets a signal, Angular marks the component, and only the changed text is written to the DOM.",
+        "steps": [
+          {
+            "label": "Event",
+            "detail": "The user clicks the button. Angular runs `increment()` in the component class."
+          },
+          {
+            "label": "Signal write",
+            "detail": "`count.update(...)` stores a new value and marks every consumer of the signal as dirty."
+          },
+          {
+            "label": "Mark for check",
+            "detail": "Angular marks this component's view. Nothing else is checked, because the app is zoneless and the default strategy is OnPush."
+          },
+          {
+            "label": "Render",
+            "detail": "The template function runs, reads `count()`, compares the new text with the old text, and updates one DOM text node."
+          }
+        ],
+        "staticFrame": "Signal → dirty view → template function → one DOM text node update."
+      },
+      "examples": [
+        {
+          "title": "A child component with an input and an output",
+          "lang": "typescript",
+          "caption": "The parent owns the data; the child reports intent",
+          "code": "import { Component, input, output } from '@angular/core';\n\nexport interface Issue {\n  id: number;\n  title: string;\n  closed: boolean;\n}\n\n@Component({\n  selector: 'app-issue-row',\n  template: `\n    <span>{{ issue().title }}</span>\n    <button type=\"button\" (click)=\"toggle.emit(issue().id)\">\n      {{ issue().closed ? 'Reopen' : 'Close' }}\n    </button>\n  `,\n})\nexport class IssueRow {\n  readonly issue = input.required<Issue>();\n  readonly toggle = output<number>();\n}",
+          "explain": "The child never changes the issue. It emits the id and the parent decides what happens, so the data has one owner and the child stays reusable.",
+          "output": "The parent binds `<app-issue-row [issue]=\"issue\" (toggle)=\"close($event)\" />`."
+        },
+        {
+          "title": "Track by identity keeps focus and scroll",
+          "lang": "typescript",
+          "caption": "A filter that would break `track $index`",
+          "code": "@Component({\n  selector: 'app-issue-list',\n  template: `\n    <input [value]=\"query()\" (input)=\"onQuery($event)\" />\n    @for (issue of visible(); track issue.id) {\n      <app-issue-row [issue]=\"issue\" (toggle)=\"toggle.emit($event)\" />\n    }\n  `,\n})\nexport class IssueList {\n  readonly issues = input.required<Issue[]>();\n  readonly toggle = output<number>();\n  readonly query = signal('');\n  readonly visible = computed(() => {\n    const term = this.query().toLowerCase();\n    return this.issues().filter((issue) => issue.title.toLowerCase().includes(term));\n  });\n\n  onQuery(event: Event): void {\n    this.query.set((event.target as HTMLInputElement).value);\n  }\n}",
+          "explain": "`track issue.id` lets Angular move existing rows instead of destroying them. With `$index`, typing in the filter would remount rows and steal the caret from the input in larger lists.",
+          "output": "The list updates as you type and keeps the focused element alive."
+        }
+      ],
+      "useCases": {
+        "good": [
+          "Splitting a page into small parts that each own one idea",
+          "Reusing a row, card, or form across routes",
+          "Keeping styles safe with scoped CSS"
+        ],
+        "avoid": [
+          {
+            "when": "The component only exists to wrap one element",
+            "instead": "An attribute directive",
+            "why": "A directive adds behaviour to an existing element without adding a DOM level."
+          },
+          {
+            "when": "A component grows past a few hundred lines of template",
+            "instead": "Split it into child components",
+            "why": "Large templates are slow to read, slow to test, and re-render more than needed."
+          }
+        ]
+      },
+      "alternatives": {
+        "baseline": "Angular components",
+        "rows": [
+          {
+            "approach": "React function components",
+            "pros": ["Very small API surface", "Enormous ecosystem"],
+            "cons": ["No built-in routing, DI, or forms", "Rerender rules must be managed with memo hooks"],
+            "performance": "Fast; fine-grained control depends on manual memoization",
+            "ecosystem": "Largest",
+            "bestFor": "Teams that want to pick every library"
+          },
+          {
+            "approach": "Vue single-file components",
+            "pros": ["Template, script, and style in one file", "Gentle learning curve"],
+            "cons": ["Smaller enterprise tooling", "Reactivity rules differ from Angular signals"],
+            "performance": "Fast, dependency tracking is automatic",
+            "ecosystem": "Large, smaller than React",
+            "bestFor": "Small teams shipping pages quickly"
+          },
+          {
+            "approach": "Svelte components",
+            "pros": ["Compiles to small output", "Almost no runtime"],
+            "cons": ["Smaller hiring pool", "Fewer batteries included"],
+            "performance": "Excellent on small bundles",
+            "ecosystem": "Growing",
+            "bestFor": "Content-heavy sites that must stay light"
+          }
+        ]
+      },
+      "references": [
+        { "title": "Angular essentials — components", "url": "https://angular.dev/essentials/components", "kind": "official" },
+        { "title": "Angular essentials — templates", "url": "https://angular.dev/essentials/templates", "kind": "official" },
+        { "title": "Control flow guide", "url": "https://angular.dev/guide/templates/control-flow", "kind": "official" },
+        { "title": "Component inputs and outputs", "url": "https://angular.dev/guide/components/inputs", "kind": "official" }
+      ],
+      "terminal": {
+        "welcome": "Create and run an Angular app. Type help to see the available commands.",
+        "cwd": { "linux": "~/projects", "windows": "C:\\Users\\learner\\projects" },
+        "commands": [
+          {
+            "name": "Create a new app",
+            "linux": "npx @angular/cli@22 new pulse --style=css --ssr=false",
+            "windows": "npx @angular/cli@22 new pulse --style=css --ssr=false",
+            "output": "✔ Which zoneless change detection? Yes\n✔ Packages installed successfully.\nCREATE pulse/src/app/app.ts (214 bytes)\nCREATE pulse/src/app/app.html (3.4 kB)\nCREATE pulse/angular.json (2.9 kB)\nCREATE pulse/package.json (1.3 kB)"
+          },
+          {
+            "name": "Start the dev server",
+            "linux": "cd pulse && ng serve",
+            "linuxNote": "Run this in a second terminal.",
+            "windows": "Set-Location pulse; ng serve",
+            "output": "✔ Building...\nInitial chunk files | Names | Raw size\nmain.js | main | 218.42 kB\nApplication bundle generation complete. [1.204 seconds]\n➜ Local: http://localhost:4200/"
+          },
+          {
+            "name": "Generate a component",
+            "linux": "ng generate component issue-row",
+            "windows": "ng generate component issue-row",
+            "output": "CREATE src/app/issue-row/issue-row.ts (245 bytes)\nCREATE src/app/issue-row/issue-row.html (24 bytes)\nCREATE src/app/issue-row/issue-row.css (0 bytes)\nUPDATE src/app/app.ts (1123 bytes)"
+          }
+        ]
+      }
+    },
+    {
+      "id": "b2-signals-for-state",
+      "title": "Signals: State That Tells Angular Where It Is Used",
+      "plainSummary": "A signal is a variable that Angular watches. When the value changes, Angular updates the parts of the page that read it, and nothing else.",
+      "analogy": "A signal is a spreadsheet cell. A formula that reads the cell recalculates when the cell changes. Unlike a spreadsheet, the recalculation happens on the next frame, not the moment you type.",
+      "estimatedMinutes": 17,
+      "tags": ["signals", "computed", "effect", "reactivity"],
+      "explanation": [
+        {
+          "type": "p",
+          "text": "Plain class fields do not tell Angular that something changed. Before signals, Angular found out by checking every component after any async event, a job done by a library called Zone.js. Signals replace that: each signal keeps a list of the places that read it, so a write marks exactly those places dirty. Angular 20 made the signal APIs stable and Angular 21 made apps zoneless by default."
+        },
+        {
+          "type": "code",
+          "lang": "typescript",
+          "caption": "signal, computed, and effect",
+          "code": "import { Component, computed, effect, signal } from '@angular/core';\n\n@Component({ selector: 'app-cart', template: `...` })\nexport class Cart {\n  readonly items = signal<Item[]>([]);\n  readonly taxRate = signal(0.19);\n\n  // computed recalculates only when a signal it read has changed.\n  readonly subtotal = computed(() =>\n    this.items().reduce((sum, item) => sum + item.price * item.quantity, 0)\n  );\n  readonly total = computed(() => this.subtotal() * (1 + this.taxRate()));\n\n  constructor() {\n    // effect runs after render when one of its dependencies changed.\n    effect(() => console.log('cart total is now', this.total()));\n  }\n\n  add(item: Item): void {\n    this.items.update((list) => [...list, item]);\n  }\n}"
+        },
+        {
+          "type": "p",
+          "text": "There are three kinds of signal. `signal(initial)` is writable: call `.set(value)` or `.update(fn)`. `computed(fn)` is read-only and caches its result. `effect(fn)` runs a side effect after render. A signal that is never written, such as one created from a component input, can be declared `signal.asReadonly()` to stop accidental writes."
+        },
+        {
+          "type": "list",
+          "ordered": false,
+          "items": [
+            "`computed` is lazy: it recalculates on the first read after a dependency changes, then caches.",
+            "`effect` is for side effects such as logging, localStorage, or a canvas draw. Do not use it to compute state; use `computed`.",
+            "Reads must happen inside a reactive context (a template, `computed`, or `effect`) to be tracked. A read inside a `setTimeout` is not tracked."
+          ]
+        },
+        {
+          "type": "callout",
+          "variant": "warning",
+          "text": "Do not write a signal inside a `computed`. Angular throws `NG0600` when it detects a write during a computation. If two signals must stay in step, use `linkedSignal`, which resets when its source changes."
+        },
+        {
+          "type": "code",
+          "lang": "typescript",
+          "caption": "linkedSignal: a writable value that resets when its source changes",
+          "code": "import { linkedSignal } from '@angular/core';\n\nreadonly page = signal(1);\nreadonly pageSize = signal(20);\n// The user can change the size; a new filter resets it to 20.\nreadonly size = linkedSignal({\n  source: () => this.filter(),\n  computation: () => this.pageSize(),\n});"
+        }
+      ],
+      "diagram": {
+        "engine": "animated-svg",
+        "title": "The signal graph",
+        "caption": "Writes travel along dependencies: a write marks consumers dirty, and dirty consumers are recomputed only when read.",
+        "steps": [
+          {
+            "label": "Write",
+            "detail": "`items.update(...)` stores a new array and bumps the signal's version number."
+          },
+          {
+            "label": "Invalidate",
+            "detail": "Every computed and view that read `items` is marked dirty. Untouched branches stay clean."
+          },
+          {
+            "label": "Pull",
+            "detail": "The template reads `total()`. `total` sees that `subtotal` is dirty, so it pulls a fresh value first, then caches its own."
+          },
+          {
+            "label": "Flush",
+            "detail": "Angular runs queued effects after the render pass and resets the dirty flags."
+          }
+        ],
+        "staticFrame": "Write → dirty → pull on read → effects flush after render."
+      },
+      "examples": [
+        {
+          "title": "Filtered and sorted list without pipes",
+          "lang": "typescript",
+          "caption": "Derived state is a computed, so the filter never runs twice for one read",
+          "code": "readonly query = signal('');\nreadonly issues = signal<Issue[]>([]);\n\nreadonly visible = computed(() => {\n  const term = this.query().trim().toLowerCase();\n  return this.issues()\n    .filter((issue) => !term || issue.title.toLowerCase().includes(term))\n    .toSorted((a, b) => b.priority - a.priority);\n});\n\nreadonly openCount = computed(() => this.visible().filter((i) => !i.closed).length);",
+          "explain": "`visible` reads `query` and `issues`, so it updates when either changes. `openCount` reads `visible`, so the chain is tracked automatically. No subscriptions and no manual invalidation.",
+          "output": "Typing in the search box updates both the list and the count."
+        },
+        {
+          "title": "Persist a preference with an effect",
+          "lang": "typescript",
+          "caption": "A side effect, which is exactly what effect is for",
+          "code": "export class Settings {\n  readonly theme = signal<'light' | 'dark'>(\n    (localStorage.getItem('theme') as 'light' | 'dark') ?? 'dark'\n  );\n\n  constructor() {\n    effect(() => {\n      localStorage.setItem('theme', this.theme());\n      document.documentElement.dataset.theme = this.theme();\n    });\n  }\n\n  toggle(): void {\n    this.theme.update((value) => (value === 'dark' ? 'light' : 'dark'));\n  }\n}",
+          "explain": "The effect reads `theme`, so it runs once at start and again on every change. The DOM is not the source of truth; the signal is.",
+          "output": "The theme survives a reload and applies to the whole page."
+        }
+      ],
+      "useCases": {
+        "good": [
+          "Derived values such as totals, filters, and counts",
+          "State shared through a service and read by many components",
+          "Replacing manual subscribe/unsubscribe code"
+        ],
+        "avoid": [
+          {
+            "when": "The value never changes and is known at build time",
+            "instead": "A plain `readonly` field",
+            "why": "A signal adds tracking work that a constant does not need."
+          },
+          {
+            "when": "You need to react to every value including intermediate ones in a stream",
+            "instead": "RxJS observable",
+            "why": "Signals keep only the current value. They do not queue events."
+          }
+        ]
+      },
+      "alternatives": {
+        "baseline": "Angular signals",
+        "rows": [
+          {
+            "approach": "RxJS BehaviorSubject",
+            "pros": ["Powerful operators", "Works with async streams"],
+            "cons": ["Manual subscription cleanup", "Value is not a function call, so templates need the async pipe"],
+            "performance": "Good, but every subscriber runs on each emission",
+            "ecosystem": "Mature, still used for event streams",
+            "bestFor": "Streams of events, retries, and complex timing"
+          },
+          {
+            "approach": "React useState",
+            "pros": ["Simple mental model", "Huge community"],
+            "cons": ["Rerenders the whole component", "Derived values need memo to stay cheap"],
+            "performance": "Fine; coarse-grained updates",
+            "ecosystem": "Largest",
+            "bestFor": "Apps where component rerender cost is low"
+          },
+          {
+            "approach": "Vue ref/computed",
+            "pros": ["Automatic dependency tracking", "Small API"],
+            "cons": ["Proxy-based, so raw versus reactive objects matter", "Smaller enterprise ecosystem"],
+            "performance": "Excellent, fine-grained",
+            "ecosystem": "Large",
+            "bestFor": "Teams that want reactivity without a framework-wide DI system"
+          }
+        ]
+      },
+      "references": [
+        { "title": "Angular signals guide", "url": "https://angular.dev/guide/signals", "kind": "official" },
+        { "title": "Angular essentials — reactivity", "url": "https://angular.dev/essentials/signals", "kind": "official" },
+        { "title": "linkedSignal", "url": "https://angular.dev/guide/signals/linked-signal", "kind": "official" },
+        { "title": "Angular v20 release notes", "url": "https://blog.angular.dev/announcing-angular-v20-b5c9c06cf12d", "kind": "article" }
+      ],
+      "terminal": {
+        "welcome": "Check your Angular version and explore the CLI. Type help for the command list.",
+        "cwd": { "linux": "~/projects/pulse", "windows": "C:\\Users\\learner\\projects\\pulse" },
+        "commands": [
+          {
+            "name": "Show the Angular version",
+            "linux": "ng version",
+            "windows": "ng version",
+            "output": "Angular CLI: 22.0.4\nNode: 24.13.1\nAngular: 22.0.4\n@angular/core: 22.0.4\nTypeScript: 6.0.2"
+          },
+          {
+            "name": "List available generators",
+            "linux": "ng generate --help",
+            "windows": "ng generate --help",
+            "output": "component  Creates a new standalone component\ndirective  Creates a new directive\nservice    Creates a new service\nsignal     Creates a new signal\nguard      Creates a new route guard\ninterceptor Creates a new HTTP interceptor"
+          },
+          {
+            "name": "Build for production",
+            "linux": "ng build",
+            "windows": "ng build",
+            "output": "Application bundle generation complete. [2.311 seconds]\nInitial total | 231.44 kB\nOutput location: dist/pulse/browser"
+          }
+        ]
+      }
+    },
+    {
+      "id": "b3-services-and-di",
+      "title": "Services and Dependency Injection",
+      "plainSummary": "A service is a class that holds logic or data that several components need. Dependency injection gives each component the services it asks for, so the component does not create them itself.",
+      "analogy": "A service is a shared kitchen. Each table (component) orders what it needs, and nobody builds a new kitchen in the dining room. The comparison stops at ownership: the kitchen is not copied per table, but a service can be created per route when you scope it.",
+      "estimatedMinutes": 16,
+      "tags": ["services", "dependency injection", "inject"],
+      "explanation": [
+        {
+          "type": "p",
+          "text": "Dependency injection (DI) is a pattern where a class lists what it needs and the framework supplies it. In Angular you ask with the `inject()` function inside a field initialiser or the constructor. The framework builds a service once, keeps it in an injector (a container of instances), and returns the same instance to every caller in the same injector."
+        },
+        {
+          "type": "code",
+          "lang": "typescript",
+          "caption": "A service that holds app state",
+          "code": "import { Service, computed, inject, signal } from '@angular/core';\nimport { HttpClient } from '@angular/common/http';\n\n// @Service() is short for @Injectable({ providedIn: 'root' }).\n// providedIn: 'root' means one instance for the whole app (a singleton).\n@Service()\nexport class IssueStore {\n  private readonly http = inject(HttpClient);\n\n  readonly issues = signal<Issue[]>([]);\n  readonly open = computed(() => this.issues().filter((issue) => !issue.closed));\n\n  async load(): Promise<void> {\n    const list = await fetch('/api/issues').then((res) => res.json());\n    this.issues.set(list);\n  }\n\n  add(title: string): void {\n    this.issues.update((list) => [\n      ...list,\n      { id: crypto.randomUUID(), title, closed: false },\n    ]);\n  }\n}"
+        },
+        {
+          "type": "p",
+          "text": "Angular 22 added the `@Service()` decorator for the common case: a class that should exist once for the whole app. It is the same as `@Injectable({ providedIn: 'root' })`. Use `@Injectable` when you need `providedIn` on a component, a factory, or `useClass` configuration. A service with `@Service()` is also eligible for `injectAsync`, which loads the class lazily on first use."
+        },
+        {
+          "type": "h",
+          "text": "Where the instance lives"
+        },
+        {
+          "type": "p",
+          "text": "Angular builds an injector tree: a root injector, one per lazy route, and one per component. A request walks up from the component until it finds a provider. That rule gives you two common patterns. `providedIn: 'root'` is one shared instance. `providers: [IssueStore]` on a route or a component creates a fresh instance for that subtree, which is how you reset state when a user leaves a page."
+        },
+        {
+          "type": "code",
+          "lang": "typescript",
+          "caption": "One instance per feature, so state resets on navigation",
+          "code": "export const routes: Routes = [\n  {\n    path: 'issues',\n    // A new store per activation of this route.\n    providers: [IssueStore],\n    loadComponent: () => import('./issue-page').then((m) => m.IssuePage),\n  },\n];"
+        },
+        {
+          "type": "callout",
+          "variant": "info",
+          "text": "Do not call `new Service()` in a component. You lose the shared instance, you break testing overrides, and the service cannot use `inject()`."
+        }
+      ],
+      "diagram": {
+        "engine": "animated-svg",
+        "title": "How an inject() request is resolved",
+        "caption": "The element injector is asked first, then the route injector, then the root injector.",
+        "steps": [
+          {
+            "label": "Request",
+            "detail": "A component calls `inject(IssueStore)` while its fields are initialised."
+          },
+          {
+            "label": "Local",
+            "detail": "Angular asks the component's own injector and its parent elements. Nothing is registered, so it moves up."
+          },
+          {
+            "label": "Route",
+            "detail": "The route injector has `providers: [IssueStore]`, so it builds one instance and caches it for that route."
+          },
+          {
+            "label": "Cache",
+            "detail": "Every later request in the same route gets the cached instance. Navigating away destroys it and its state."
+          }
+        ],
+        "staticFrame": "Element injector → route injector → root injector, first provider wins."
+      },
+      "examples": [
+        {
+          "title": "An injection token for configuration",
+          "lang": "typescript",
+          "caption": "Tokens inject values, not only classes",
+          "code": "import { InjectionToken, inject } from '@angular/core';\n\nexport interface AppConfig {\n  apiBase: string;\n  pageSize: number;\n}\n\nexport const APP_CONFIG = new InjectionToken<AppConfig>('app.config');\n\nexport class IssueStore {\n  private readonly config = inject(APP_CONFIG);\n  readonly pageSize = this.config.pageSize;\n}\n\n// main.ts\nbootstrapApplication(App, {\n  providers: [\n    { provide: APP_CONFIG, useValue: { apiBase: '/api', pageSize: 20 } },\n  ],\n});",
+          "explain": "A token is a key. It lets you provide a plain object in tests without importing the real environment file.",
+          "output": "In a test: `{ provide: APP_CONFIG, useValue: { apiBase: '/test', pageSize: 5 } }`."
+        },
+        {
+          "title": "Load a heavy service on first use",
+          "lang": "typescript",
+          "caption": "injectAsync splits the report code out of the main bundle",
+          "code": "import { Component, injectAsync } from '@angular/core';\n\n@Component({\n  selector: 'app-report-button',\n  template: `<button type=\"button\" (click)=\"exportCsv()\">Export</button>`,\n})\nexport class ReportButton {\n  private readonly exporter = injectAsync(() => import('./report-exporter'));\n\n  async exportCsv(): Promise<void> {\n    const exporter = await this.exporter();\n    exporter.download();\n  }\n}",
+          "explain": "`ReportExporter` must be auto-provided with `@Service()`. The dynamic import creates a separate chunk, so users who never export never download the code.",
+          "output": "First click downloads a small chunk, then runs the export."
+        }
+      ],
+      "useCases": {
+        "good": [
+          "Shared state that several routes read and write",
+          "Wrappers around HTTP, storage, or logging",
+          "Configuration and environment values"
+        ],
+        "avoid": [
+          {
+            "when": "Only one component uses the value and it never leaves the component",
+            "instead": "A signal in the component",
+            "why": "A service adds indirection and an instance lifetime you must reason about."
+          },
+          {
+            "when": "The service is a bag of unrelated helpers",
+            "instead": "Split it by responsibility",
+            "why": "Large services become test bottlenecks and hide dependencies."
+          }
+        ]
+      },
+      "alternatives": {
+        "baseline": "Angular DI",
+        "rows": [
+          {
+            "approach": "React context",
+            "pros": ["Built into React", "Simple for one or two values"],
+            "cons": ["Every consumer rerenders on change", "No scoped instances per route without extra work"],
+            "performance": "Coarse for large trees",
+            "ecosystem": "Large, many wrappers",
+            "bestFor": "A few global values such as theme or user"
+          },
+          {
+            "approach": "Manual module imports",
+            "pros": ["No framework magic", "Explicit wiring"],
+            "cons": ["Singletons leak between tests", "Hard to swap per route or per test"],
+            "performance": "No overhead",
+            "ecosystem": "Not idiomatic anywhere",
+            "bestFor": "Tiny scripts"
+          },
+          {
+            "approach": "Vue provide/inject",
+            "pros": ["Scoped to a component subtree", "Small API"],
+            "cons": ["No token-based interface", "No lazy service loading"],
+            "performance": "No overhead",
+            "ecosystem": "Adequate",
+            "bestFor": "A parent with a few descendants"
+          }
+        ]
+      },
+      "references": [
+        { "title": "Angular dependency injection guide", "url": "https://angular.dev/guide/di", "kind": "official" },
+        { "title": "Lazy loading services with injectAsync", "url": "https://angular.dev/guide/di/lazy-loading-services", "kind": "official" },
+        { "title": "InjectionToken API", "url": "https://angular.dev/api/core/InjectionToken", "kind": "official" }
+      ],
+      "terminal": {
+        "welcome": "Generate a service and inspect the project. Type help for the command list.",
+        "cwd": { "linux": "~/projects/pulse", "windows": "C:\\Users\\learner\\projects\\pulse" },
+        "commands": [
+          {
+            "name": "Generate a service",
+            "linux": "ng generate service issues/issue-store",
+            "windows": "ng generate service issues/issue-store",
+            "output": "CREATE src/app/issues/issue-store.ts (196 bytes)"
+          },
+          {
+            "name": "Find every inject() call",
+            "linux": "grep -rn \"inject(\" src/app",
+            "windows": "Select-String -Path src\\app\\**\\*.ts -Pattern \"inject\\(\"",
+            "output": "src/app/issues/issue-store.ts:8:  private readonly http = inject(HttpClient);\nsrc/app/issues/issue-page.ts:11:  private readonly store = inject(IssueStore);"
+          },
+          {
+            "name": "Check the dependency graph",
+            "linux": "npx madge --extensions ts src/app",
+            "windows": "npx madge --extensions ts src/app",
+            "output": "Processed 14 files (2.1s)\n\nsrc/app/app.ts\n  src/app/issues/issue-page.ts\nsrc/app/issues/issue-page.ts\n  src/app/issues/issue-store.ts"
+          }
+        ]
+      }
+    },
+    {
+      "id": "b4-routing-and-navigation",
+      "title": "Routing: One App, Many Pages",
+      "plainSummary": "The router maps a URL to a component. When the URL changes, Angular shows a different component without a full page reload.",
+      "analogy": "The router is a building directory. The URL is the room number, and the router sends you to the right room. Unlike a directory, the router can stop you at the door (a guard) or load the room only when someone asks.",
+      "estimatedMinutes": 18,
+      "tags": ["routing", "navigation", "guards"],
+      "explanation": [
+        {
+          "type": "p",
+          "text": "An Angular app is a single HTML page. The router watches the URL, picks a route, and renders the route's component into a `router-outlet`. Routes are a tree: the top level is in `app.routes.ts`, and children render into a nested outlet. Since Angular 19 a route can lazy-load its component with `loadComponent`, which puts that component in a separate file that downloads on first navigation."
+        },
+        {
+          "type": "code",
+          "lang": "typescript",
+          "caption": "A route tree with lazy children and a parameter",
+          "code": "import { Routes } from '@angular/router';\n\nexport const routes: Routes = [\n  { path: '', pathMatch: 'full', redirectTo: 'issues' },\n  {\n    path: 'issues',\n    title: 'Issues',\n    loadComponent: () => import('./issues/issue-list').then((m) => m.IssueList),\n  },\n  {\n    path: 'issues/:id',\n    title: 'Issue detail',\n    loadComponent: () => import('./issues/issue-detail').then((m) => m.IssueDetail),\n  },\n  {\n    path: 'admin',\n    canActivate: [adminGuard],\n    loadChildren: () => import('./admin/admin.routes').then((m) => m.ADMIN_ROUTES),\n  },\n  { path: '**', loadComponent: () => import('./not-found').then((m) => m.NotFound) },\n];"
+        },
+        {
+          "type": "p",
+          "text": "Link with `routerLink`, not `href`. A plain `href` asks the browser for a new document and throws away app state. `routerLink` changes the URL with the history API and lets the router swap the component. Route parameters are read as signals: `inject(ActivatedRoute).paramMap` is an observable, while `toSignal` converts it; in Angular 22 the router also exposes `currentNavigation` as a signal."
+        },
+        {
+          "type": "code",
+          "lang": "typescript",
+          "caption": "Read a parameter and link between pages",
+          "code": "import { Component, inject, input } from '@angular/core';\nimport { RouterLink } from '@angular/router';\n\n// Angular 22 can bind route params straight to inputs when you opt in with withComponentInputBinding().\n@Component({\n  selector: 'app-issue-detail',\n  imports: [RouterLink],\n  template: `\n    <h1>Issue {{ id() }}</h1>\n    <a routerLink=\"/issues\">Back to the list</a>\n  `,\n})\nexport class IssueDetail {\n  readonly id = input.required<string>();\n}"
+        },
+        {
+          "type": "list",
+          "ordered": false,
+          "items": [
+            "Use `loadComponent` for feature pages. The first load stays small and the client downloads what it needs.",
+            "Give each route a `title`. It sets the browser tab text and helps screen-reader users know the page changed.",
+            "A guard returns `true`, `false`, or a `UrlTree` (a redirect). Prefer a redirect over a silent block."
+          ]
+        },
+        {
+          "type": "callout",
+          "variant": "warning",
+          "text": "A component does not rerun its constructor when only the route parameter changes. If you read the id once into a plain field, the page will show the old item. Read it from the signal input or the parameter stream."
+        }
+      ],
+      "diagram": {
+        "engine": "animated-svg",
+        "title": "One navigation, step by step",
+        "caption": "The router runs guards, then loads the chunk, then renders the component into the outlet.",
+        "steps": [
+          {
+            "label": "Link click",
+            "detail": "`routerLink=\"/issues/42\"` calls the router instead of asking the browser for a page."
+          },
+          {
+            "label": "Match",
+            "detail": "The router walks the route tree and finds the `issues/:id` route with `id = 42`."
+          },
+          {
+            "label": "Guard",
+            "detail": "`canActivate` guards run. A `false` cancels the navigation; a `UrlTree` redirects."
+          },
+          {
+            "label": "Load and render",
+            "detail": "The lazy chunk downloads once, the component is created, and the outlet swaps content."
+          }
+        ],
+        "staticFrame": "Click → route match → guards → optional chunk load → render in outlet."
+      },
+      "examples": [
+        {
+          "title": "A guard that redirects with a return path",
+          "lang": "typescript",
+          "caption": "canActivate can return a UrlTree instead of a boolean",
+          "code": "import { inject } from '@angular/core';\nimport { CanActivateFn, Router } from '@angular/router';\n\nexport const adminGuard: CanActivateFn = (_route, state) => {\n  const session = inject(SessionService);\n  if (session.isAdmin()) return true;\n  return inject(Router).createUrlTree(['/login'], {\n    queryParams: { returnTo: state.url },\n  });\n};",
+          "explain": "Returning a UrlTree tells the router to redirect. The user lands on the login page with a note of where they wanted to go.",
+          "output": "A non-admin visiting /admin lands on /login?returnTo=%2Fadmin."
+        },
+        {
+          "title": "Bind the route parameter to an input",
+          "lang": "typescript",
+          "caption": "withComponentInputBinding turns params into inputs",
+          "code": "// app.config.ts\nexport const appConfig: ApplicationConfig = {\n  providers: [provideRouter(routes, withComponentInputBinding())],\n};\n\n// issue-detail.ts\nexport class IssueDetail {\n  readonly id = input.required<string>();\n  private readonly store = inject(IssueStore);\n  readonly issue = computed(() => this.store.byId(this.id()));\n}",
+          "explain": "The component receives `id` as an input. When the user moves from /issues/41 to /issues/42, Angular updates the input and the computed value, so no manual subscription is needed.",
+          "output": "Navigating between detail pages reuses the component and updates the shown issue."
+        }
+      ],
+      "useCases": {
+        "good": [
+          "Feature pages that load on demand",
+          "Deep links that restore a page on reload",
+          "Shared layouts with a nested outlet"
+        ],
+        "avoid": [
+          {
+            "when": "Two screens are steps in one wizard",
+            "instead": "A signal that holds the step",
+            "why": "A URL per step pollutes history and makes the back button confusing."
+          },
+          {
+            "when": "The URL would need to encode a temporary UI state such as a hovered row",
+            "instead": "Component state",
+            "why": "Short-lived state does not belong in navigation history."
+          }
+        ]
+      },
+      "alternatives": {
+        "baseline": "Angular Router",
+        "rows": [
+          {
+            "approach": "React Router",
+            "pros": ["Flexible, component-based routes", "Large community"],
+            "cons": ["Routing rules live in JSX and can nest deeply", "Lazy loading is manual"],
+            "performance": "Good",
+            "ecosystem": "Very large",
+            "bestFor": "React apps of any size"
+          },
+          {
+            "approach": "Vue Router",
+            "pros": ["Simple config object", "Strong docs"],
+            "cons": ["Guards are less typed", "Smaller enterprise footprint than Angular Router"],
+            "performance": "Good",
+            "ecosystem": "Large",
+            "bestFor": "Vue apps that need nested layouts"
+          },
+          {
+            "approach": "TanStack Router",
+            "pros": ["End-to-end type safety", "Search-param-first design"],
+            "cons": ["Younger API churn", "Framework-agnostic learning curve"],
+            "performance": "Good, fine-grained params",
+            "ecosystem": "Growing",
+            "bestFor": "Apps with complex filters in the URL"
+          }
+        ]
+      },
+      "references": [
+        { "title": "Angular routing guide", "url": "https://angular.dev/guide/routing", "kind": "official" },
+        { "title": "Route guards", "url": "https://angular.dev/guide/routing/route-guards", "kind": "official" },
+        { "title": "Router API", "url": "https://angular.dev/api/router", "kind": "official" }
+      ],
+      "terminal": {
+        "welcome": "Explore the routes of the sample app. Type help for the command list.",
+        "cwd": { "linux": "~/projects/pulse", "windows": "C:\\Users\\learner\\projects\\pulse" },
+        "commands": [
+          {
+            "name": "Generate a lazy page",
+            "linux": "ng generate component issues/issue-detail --skip-tests",
+            "windows": "ng generate component issues/issue-detail --skip-tests",
+            "output": "CREATE src/app/issues/issue-detail/issue-detail.ts (268 bytes)\nCREATE src/app/issues/issue-detail/issue-detail.html (18 bytes)\nUPDATE src/app/app.routes.ts (742 bytes)"
+          },
+          {
+            "name": "Serve and open a deep link",
+            "linux": "ng serve --open",
+            "windows": "ng serve --open",
+            "output": "Application bundle generation complete. [1.402 seconds]\n➜ Local: http://localhost:4200/issues/42"
+          },
+          {
+            "name": "Check that the route chunk is separate",
+            "linux": "ls dist/pulse/browser | grep -i detail",
+            "windows": "Get-ChildItem dist\\pulse\\browser | Where-Object Name -like '*detail*'",
+            "output": "chunk-ISSUE_DETAIL.js   4.12 kB"
+          }
+        ]
+      }
+    }
+  ]
+}

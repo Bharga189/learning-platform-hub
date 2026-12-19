@@ -1,0 +1,381 @@
+{
+  "meta": {
+    "topic": "Java",
+    "slug": "java",
+    "title": "Capstone: notesd — a zero-dependency notes API on the JDK"
+  },
+  "overview": "You build `notesd`, a small HTTP notes service that uses only the JDK: records and sealed types for the domain, a file-backed store with atomic writes and read-write locks, a hand-written JSON codec, the built-in `HttpServer` with a virtual-thread executor, and a test harness that runs with plain `java`. It exercises all three tiers: modern language features, production concerns such as concurrency and failure handling, and internals such as module-free compilation and thread scheduling.",
+  "architecture": {
+    "engine": "animated-svg",
+    "title": "Request path through notesd",
+    "caption": "One virtual thread per request; the store serializes writes and keeps reads parallel.",
+    "steps": [
+      { "label": "Accept", "detail": "HttpServer accepts a connection and hands the request to a virtual thread." },
+      { "label": "Parse", "detail": "The handler reads the body, extracts the id from the path, and validates the JSON." },
+      { "label": "Validate", "detail": "The Note record rejects a blank title before any file is touched." },
+      { "label": "Store", "detail": "FileNotes takes the write lock, writes a temp file, and moves it into place atomically." },
+      { "label": "Respond", "detail": "The handler serializes the note back to JSON and returns a status code." }
+    ],
+    "staticFrame": "Client → HttpServer (virtual thread) → handler → FileNotes (lock, temp file, atomic move) → JSON response."
+  },
+  "prerequisites": [
+    "JDK 25 (or any JDK 21+; nothing here uses a preview feature)",
+    "A terminal, `curl`, and a text editor",
+    "No build tool, no dependencies, no network access needed at run time"
+  ],
+  "steps": [
+    {
+      "n": 1,
+      "title": "Scaffold the project",
+      "commands": [
+        {
+          "label": "Create the source tree",
+          "linux": "mkdir -p notesd/src/notesd notesd/data && cd notesd",
+          "windows": "mkdir notesd\\src\\notesd notesd\\data; cd notesd",
+          "output": "(no output)"
+        },
+        {
+          "label": "Check the JDK",
+          "linux": "java -version",
+          "windows": "java -version",
+          "output": "openjdk version \"25.0.1\" 2025-10-21 LTS\nOpenJDK Runtime Environment (build 25.0.1+8-LTS)\nOpenJDK 64-Bit Server VM (build 25.0.1+8-LTS, mixed mode, sharing)"
+        }
+      ],
+      "files": [
+        {
+          "path": "notesd/README.md",
+          "lang": "markdown",
+          "code": "# notesd\n\nA notes API with zero third-party dependencies.\n\n    javac -d out src/notesd/*.java\n    java -cp out notesd.Main\n\nThen:\n\n    curl http://localhost:8080/health\n"
+        }
+      ],
+      "explain": "One package keeps the example small, while the directory layout is the one a real project would use. `out/` is build output and should be ignored by version control.",
+      "terminal": {
+        "welcome": "Run this step in the browser console. Output is simulated.",
+        "commands": [
+          {
+            "name": "mkdir notesd/src/notesd",
+            "description": "Create the project directories.",
+            "linux": "mkdir -p notesd/src/notesd notesd/data && cd notesd",
+            "windows": "mkdir notesd\\src\\notesd notesd\\data; cd notesd",
+            "output": "(no output)"
+          },
+          {
+            "name": "java -version",
+            "description": "Confirm the JDK version.",
+            "linux": "java -version",
+            "windows": "java -version",
+            "output": "openjdk version \"25.0.1\" 2025-10-21 LTS\nOpenJDK Runtime Environment (build 25.0.1+8-LTS)"
+          }
+        ]
+      }
+    },
+    {
+      "n": 2,
+      "title": "Model the domain with a record",
+      "explain": "A record gives you the constructor, accessors, `equals`, `hashCode`, and `toString` for free. The compact constructor is the one place to enforce the invariant, so no caller can create a note with a blank title.",
+      "files": [
+        {
+          "path": "notesd/src/notesd/Note.java",
+          "lang": "java",
+          "code": "package notesd;\n\nimport java.time.Instant;\n\npublic record Note(long id, String title, String body, Instant createdAt) {\n    public Note {\n        if (id < 1) throw new IllegalArgumentException(\"id must be positive\");\n        if (title == null || title.isBlank()) {\n            throw new IllegalArgumentException(\"title is required\");\n        }\n        if (title.length() > 120) {\n            throw new IllegalArgumentException(\"title is longer than 120 characters\");\n        }\n        body = body == null ? \"\" : body;\n        if (body.length() > 10_000) {\n            throw new IllegalArgumentException(\"body is longer than 10000 characters\");\n        }\n    }\n}\n"
+        },
+        {
+          "path": "notesd/src/notesd/Notes.java",
+          "lang": "java",
+          "code": "package notesd;\n\nimport java.util.List;\nimport java.util.Optional;\n\npublic interface Notes {\n    Note create(String title, String body);\n\n    Optional<Note> find(long id);\n\n    List<Note> all();\n\n    boolean delete(long id);\n}\n"
+        }
+      ],
+      "terminal": {
+        "welcome": "Compile the two domain files on their own.",
+        "commands": [
+          {
+            "name": "javac -d out src/notesd/Note.java src/notesd/Notes.java",
+            "description": "Compile the domain types.",
+            "linux": "javac -d out src/notesd/Note.java src/notesd/Notes.java",
+            "windows": "javac -d out src\\notesd\\Note.java src\\notesd\\Notes.java",
+            "output": "(no output)"
+          }
+        ]
+      }
+    },
+    {
+      "n": 3,
+      "title": "Write the JSON codec",
+      "explain": "The service writes the JSON, so the codec only needs to handle the shape it emits: a flat object of strings and one number. Parsing it yourself shows where escaping matters; in production you would use a library and a schema.",
+      "files": [
+        {
+          "path": "notesd/src/notesd/Json.java",
+          "lang": "java",
+          "code": "package notesd;\n\nimport java.util.LinkedHashMap;\nimport java.util.List;\nimport java.util.Map;\n\nfinal class Json {\n    private Json() {}\n\n    static String encodeNote(Note note) {\n        return \"{\\\"id\\\":\" + note.id()\n                + \",\\\"title\\\":\\\"\" + escape(note.title())\n                + \"\\\",\\\"body\\\":\\\"\" + escape(note.body())\n                + \"\\\",\\\"createdAt\\\":\\\"\" + note.createdAt() + \"\\\"}\";\n    }\n\n    static String encodeList(List<Note> notes) {\n        var sb = new StringBuilder(\"[\");\n        for (int i = 0; i < notes.size(); i++) {\n            if (i > 0) sb.append(',');\n            sb.append(encodeNote(notes.get(i)));\n        }\n        return sb.append(']').toString();\n    }\n\n    static Note decodeNote(String json) {\n        Map<String, String> fields = parseFlatObject(json);\n        String id = fields.get(\"id\");\n        String title = fields.get(\"title\");\n        String createdAt = fields.get(\"createdAt\");\n        if (id == null || title == null || createdAt == null) {\n            throw new IllegalArgumentException(\"note JSON needs id, title, and createdAt\");\n        }\n        return new Note(Long.parseLong(id), title, fields.getOrDefault(\"body\", \"\"),\n                java.time.Instant.parse(createdAt));\n    }\n\n    static String field(String json, String name) {\n        return parseFlatObject(json).getOrDefault(name, \"\");\n    }\n\n    private static String escape(String value) {\n        var sb = new StringBuilder(value.length() + 8);\n        for (char c : value.toCharArray()) {\n            switch (c) {\n                case '\"' -> sb.append(\"\\\\\\\"\");\n                case '\\\\' -> sb.append(\"\\\\\\\\\");\n                case '\\n' -> sb.append(\"\\\\n\");\n                case '\\r' -> sb.append(\"\\\\r\");\n                case '\\t' -> sb.append(\"\\\\t\");\n                default -> sb.append(c);\n            }\n        }\n        return sb.toString();\n    }\n\n    // Flat objects only: {\"key\": value, ...} where each value is a JSON string or number.\n    private static Map<String, String> parseFlatObject(String json) {\n        var out = new LinkedHashMap<String, String>();\n        int i = skipSpace(json, 0);\n        if (i >= json.length() || json.charAt(i) != '{') {\n            throw new IllegalArgumentException(\"expected a JSON object\");\n        }\n        i++;\n        while (true) {\n            i = skipSpace(json, i);\n            if (i >= json.length()) throw new IllegalArgumentException(\"unterminated object\");\n            if (json.charAt(i) == '}') return out;\n\n            if (json.charAt(i) != '\"') throw new IllegalArgumentException(\"expected a key at offset \" + i);\n            int keyEnd = json.indexOf('\"', i + 1);\n            if (keyEnd < 0) throw new IllegalArgumentException(\"unterminated key\");\n            String key = json.substring(i + 1, keyEnd);\n\n            int colon = json.indexOf(':', keyEnd);\n            if (colon < 0) throw new IllegalArgumentException(\"missing colon after \" + key);\n            i = skipSpace(json, colon + 1);\n            String value;\n\n            if (i < json.length() && json.charAt(i) == '\"') {\n                var sb = new StringBuilder();\n                i++;\n                while (i < json.length() && json.charAt(i) != '\"') {\n                    char c = json.charAt(i++);\n                    if (c == '\\\\' && i < json.length()) {\n                        char next = json.charAt(i++);\n                        sb.append(switch (next) {\n                            case 'n' -> '\\n';\n                            case 'r' -> '\\r';\n                            case 't' -> '\\t';\n                            default -> next;\n                        });\n                    } else {\n                        sb.append(c);\n                    }\n                }\n                i++;\n                value = sb.toString();\n            } else {\n                int start = i;\n                while (i < json.length() && \",}\".indexOf(json.charAt(i)) < 0) i++;\n                value = json.substring(start, i).trim();\n            }\n\n            out.put(key, value);\n            i = skipSpace(json, i);\n            if (i < json.length() && json.charAt(i) == ',') i++;\n        }\n    }\n\n    private static int skipSpace(String s, int i) {\n        while (i < s.length() && Character.isWhitespace(s.charAt(i))) i++;\n        return i;\n    }\n}\n"
+        }
+      ],
+      "terminal": {
+        "welcome": "Compile the codec together with the domain types.",
+        "commands": [
+          {
+            "name": "javac -d out src/notesd/*.java",
+            "description": "Compile everything in the package.",
+            "linux": "javac -d out src/notesd/*.java",
+            "windows": "javac -d out src\\notesd\\*.java",
+            "output": "(no output: class files are written to out/notesd/)"
+          }
+        ]
+      }
+    },
+    {
+      "n": 4,
+      "title": "Persist notes with atomic writes",
+      "explain": "One file per note keeps the code small and lets you inspect the data. A write goes to a temp file first and is then moved into place, so a crash cannot leave a half-written note. A read-write lock lets reads run in parallel while writes exclude everything.",
+      "files": [
+        {
+          "path": "notesd/src/notesd/FileNotes.java",
+          "lang": "java",
+          "code": "package notesd;\n\nimport java.io.IOException;\nimport java.io.UncheckedIOException;\nimport java.nio.file.AtomicMoveNotSupportedException;\nimport java.nio.file.Files;\nimport java.nio.file.Path;\nimport java.nio.file.StandardCopyOption;\nimport java.time.Instant;\nimport java.util.Comparator;\nimport java.util.List;\nimport java.util.Optional;\nimport java.util.concurrent.atomic.AtomicLong;\nimport java.util.concurrent.locks.ReentrantReadWriteLock;\nimport java.util.stream.Stream;\n\npublic final class FileNotes implements Notes {\n    private final Path dir;\n    private final AtomicLong nextId = new AtomicLong(1);\n    private final ReentrantReadWriteLock lock = new ReentrantReadWriteLock();\n\n    public FileNotes(Path dir) throws IOException {\n        this.dir = dir;\n        Files.createDirectories(dir);\n        try (Stream<Path> files = Files.list(dir)) {\n            nextId.set(files.map(p -> p.getFileName().toString())\n                    .filter(name -> name.endsWith(\".json\"))\n                    .mapToLong(name -> {\n                        try {\n                            return Long.parseLong(name.substring(0, name.length() - 5));\n                        } catch (NumberFormatException ignored) {\n                            return 0L;\n                        }\n                    })\n                    .max().orElse(0L) + 1);\n        }\n    }\n\n    @Override\n    public Note create(String title, String body) {\n        var note = new Note(nextId.getAndIncrement(), title, body, Instant.now());\n        write(note);\n        return note;\n    }\n\n    @Override\n    public Optional<Note> find(long id) {\n        lock.readLock().lock();\n        try {\n            Path file = fileFor(id);\n            if (!Files.exists(file)) return Optional.empty();\n            return Optional.of(Json.decodeNote(Files.readString(file)));\n        } catch (IOException e) {\n            throw new UncheckedIOException(e);\n        } finally {\n            lock.readLock().unlock();\n        }\n    }\n\n    @Override\n    public List<Note> all() {\n        lock.readLock().lock();\n        try (Stream<Path> files = Files.list(dir)) {\n            return files.filter(p -> p.toString().endsWith(\".json\"))\n                    .map(this::readQuietly)\n                    .sorted(Comparator.comparingLong(Note::id))\n                    .toList();\n        } catch (IOException e) {\n            throw new UncheckedIOException(e);\n        } finally {\n            lock.readLock().unlock();\n        }\n    }\n\n    @Override\n    public boolean delete(long id) {\n        lock.writeLock().lock();\n        try {\n            return Files.deleteIfExists(fileFor(id));\n        } catch (IOException e) {\n            throw new UncheckedIOException(e);\n        } finally {\n            lock.writeLock().unlock();\n        }\n    }\n\n    private Note readQuietly(Path file) {\n        try {\n            return Json.decodeNote(Files.readString(file));\n        } catch (IOException e) {\n            throw new UncheckedIOException(e);\n        }\n    }\n\n    private void write(Note note) {\n        lock.writeLock().lock();\n        try {\n            Path target = fileFor(note.id());\n            Path tmp = Files.createTempFile(dir, \"note-\", \".tmp\");\n            Files.writeString(tmp, Json.encodeNote(note));\n            try {\n                Files.move(tmp, target, StandardCopyOption.ATOMIC_MOVE,\n                        StandardCopyOption.REPLACE_EXISTING);\n            } catch (AtomicMoveNotSupportedException e) {\n                Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING);\n            }\n        } catch (IOException e) {\n            throw new UncheckedIOException(e);\n        } finally {\n            lock.writeLock().unlock();\n        }\n    }\n\n    private Path fileFor(long id) {\n        return dir.resolve(id + \".json\");\n    }\n}\n"
+        }
+      ],
+      "terminal": {
+        "welcome": "Compile and confirm that the class files land in out/.",
+        "commands": [
+          {
+            "name": "javac -d out src/notesd/*.java",
+            "description": "Compile the store with the rest.",
+            "linux": "javac -d out src/notesd/*.java",
+            "windows": "javac -d out src\\notesd\\*.java",
+            "output": "(no output)"
+          },
+          {
+            "name": "ls out/notesd",
+            "description": "List the compiled classes.",
+            "linux": "ls out/notesd",
+            "windows": "dir out\\notesd",
+            "output": "FileNotes.class  Json.class  Note.class  Notes.class"
+          }
+        ]
+      }
+    },
+    {
+      "n": 5,
+      "title": "Serve HTTP with virtual threads",
+      "explain": "`com.sun.net.httpserver.HttpServer` is part of the JDK and is documented as a simple server, not a front-end for the internet. It is enough to learn the shape: routing, status codes, and a virtual thread per task so a slow client cannot starve the others. The `route` helper is the only place that catches exceptions, so every failure becomes a JSON error with a status code instead of a closed socket. The store is injected, which is what makes the test in step 7 possible without a network.",
+      "files": [
+        {
+          "path": "notesd/src/notesd/Server.java",
+          "lang": "java",
+          "code": "package notesd;\n\nimport com.sun.net.httpserver.HttpExchange;\nimport com.sun.net.httpserver.HttpServer;\n\nimport java.io.IOException;\nimport java.net.InetSocketAddress;\nimport java.nio.charset.StandardCharsets;\nimport java.util.concurrent.Executors;\n\npublic final class Server {\n    private final HttpServer http;\n\n    public Server(int port, Notes notes) throws IOException {\n        http = HttpServer.create(new InetSocketAddress(port), 128);\n        http.setExecutor(Executors.newVirtualThreadPerTaskExecutor());\n        http.createContext(\"/health\", exchange -> route(exchange, () ->\n                send(exchange, 200, \"{\\\"status\\\":\\\"ok\\\"}\")));\n        http.createContext(\"/notes\", exchange -> route(exchange, () -> handleNotes(exchange, notes)));\n    }\n\n    public void start() {\n        http.start();\n    }\n\n    public void stop() {\n        http.stop(0);\n    }\n\n    private static void route(HttpExchange exchange, Handler handler) throws IOException {\n        try {\n            handler.handle();\n        } catch (IllegalArgumentException e) {\n            send(exchange, 400, error(e.getMessage()));\n        } catch (RuntimeException e) {\n            send(exchange, 500, error(\"internal error\"));\n        } finally {\n            exchange.close();\n        }\n    }\n\n    private static void handleNotes(HttpExchange exchange, Notes notes) throws IOException {\n        String method = exchange.getRequestMethod();\n        long id = idOf(exchange.getRequestURI().getPath());\n\n        switch (method) {\n            case \"GET\" -> {\n                if (id == 0) {\n                    send(exchange, 200, Json.encodeList(notes.all()));\n                } else {\n                    var found = notes.find(id);\n                    if (found.isPresent()) {\n                        send(exchange, 200, Json.encodeNote(found.get()));\n                    } else {\n                        send(exchange, 404, error(\"note \" + id + \" not found\"));\n                    }\n                }\n            }\n            case \"POST\" -> {\n                if (id != 0) throw new IllegalArgumentException(\"POST goes to /notes\");\n                String body = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);\n                var note = notes.create(Json.field(body, \"title\"), Json.field(body, \"body\"));\n                send(exchange, 201, Json.encodeNote(note));\n            }\n            case \"DELETE\" -> {\n                if (id == 0) throw new IllegalArgumentException(\"DELETE needs a note id\");\n                if (notes.delete(id)) {\n                    send(exchange, 204, \"\");\n                } else {\n                    send(exchange, 404, error(\"note \" + id + \" not found\"));\n                }\n            }\n            default -> send(exchange, 405, error(\"method \" + method + \" not allowed\"));\n        }\n    }\n\n    private static long idOf(String path) {\n        if (path.equals(\"/notes\") || path.equals(\"/notes/\")) return 0;\n        String tail = path.substring(path.lastIndexOf('/') + 1);\n        try {\n            return Long.parseLong(tail);\n        } catch (NumberFormatException e) {\n            throw new IllegalArgumentException(\"bad note id: \" + tail);\n        }\n    }\n\n    private static void send(HttpExchange exchange, int status, String body) throws IOException {\n        byte[] bytes = body.getBytes(StandardCharsets.UTF_8);\n        exchange.getResponseHeaders().set(\"content-type\", \"application/json; charset=utf-8\");\n        exchange.sendResponseHeaders(status, bytes.length == 0 ? -1 : bytes.length);\n        try (var out = exchange.getResponseBody()) {\n            out.write(bytes);\n        }\n    }\n\n    private static String error(String message) {\n        return \"{\\\"error\\\":\\\"\" + message.replace(\"\\\"\", \"'\") + \"\\\"}\";\n    }\n\n    @FunctionalInterface\n    private interface Handler {\n        void handle() throws IOException;\n    }\n}\n"
+        },
+        {
+          "path": "notesd/src/notesd/Main.java",
+          "lang": "java",
+          "code": "package notesd;\n\nimport java.nio.file.Path;\n\npublic final class Main {\n    public static void main(String[] args) throws Exception {\n        int port = Integer.parseInt(System.getProperty(\"notesd.port\", \"8080\"));\n        Path dir = Path.of(System.getProperty(\"notesd.dir\", \"data\"));\n\n        var notes = new FileNotes(dir);\n        var server = new Server(port, notes);\n        server.start();\n\n        System.out.println(\"notesd listening on http://localhost:\" + port\n                + \" (data: \" + dir.toAbsolutePath() + \")\");\n        Runtime.getRuntime().addShutdownHook(new Thread(server::stop));\n    }\n}\n"
+        }
+      ],
+      "terminal": {
+        "welcome": "Compile the whole service. Output is simulated.",
+        "commands": [
+          {
+            "name": "javac -d out src/notesd/*.java",
+            "description": "Compile all classes.",
+            "linux": "javac -d out src/notesd/*.java",
+            "windows": "javac -d out src\\notesd\\*.java",
+            "output": "(no output)"
+          },
+          {
+            "name": "java -cp out notesd.Main",
+            "description": "Start the server on port 8080.",
+            "linux": "java -cp out notesd.Main",
+            "windows": "java -cp out notesd.Main",
+            "output": "notesd listening on http://localhost:8080 (data: /home/learner/notesd/data)",
+            "note": "The server blocks this terminal. Use a second terminal for the curl calls in step 6."
+          }
+        ]
+      }
+    },
+    {
+      "n": 6,
+      "title": "Exercise the API",
+      "explain": "Create, read, list, and delete. The 204 for delete and the 404 for a missing note are the two easy cases to get wrong.",
+      "commands": [
+        {
+          "label": "Create a note",
+          "linux": "curl -s -X POST localhost:8080/notes -d '{\"title\":\"first\",\"body\":\"hello\"}'",
+          "windows": "curl.exe -s -X POST http://localhost:8080/notes -d \"{\\\"title\\\":\\\"first\\\",\\\"body\\\":\\\"hello\\\"}\"",
+          "output": "{\"id\":1,\"title\":\"first\",\"body\":\"hello\",\"createdAt\":\"2026-12-12T10:15:04.512Z\"}"
+        },
+        {
+          "label": "List notes",
+          "linux": "curl -s localhost:8080/notes",
+          "windows": "curl.exe -s http://localhost:8080/notes",
+          "output": "[{\"id\":1,\"title\":\"first\",\"body\":\"hello\",\"createdAt\":\"2026-12-12T10:15:04.512Z\"}]"
+        },
+        {
+          "label": "Read one note",
+          "linux": "curl -s localhost:8080/notes/1",
+          "windows": "curl.exe -s http://localhost:8080/notes/1",
+          "output": "{\"id\":1,\"title\":\"first\",\"body\":\"hello\",\"createdAt\":\"2026-12-12T10:15:04.512Z\"}"
+        },
+        {
+          "label": "Delete it",
+          "linux": "curl -s -o /dev/null -w '%{http_code}\\n' -X DELETE localhost:8080/notes/1",
+          "windows": "curl.exe -s -o NUL -w \"%{http_code}\" -X DELETE http://localhost:8080/notes/1",
+          "output": "204"
+        }
+      ],
+      "terminal": {
+        "welcome": "Run the same calls in the simulated console.",
+        "commands": [
+          {
+            "name": "curl -s localhost:8080/health",
+            "description": "Check that the service is up.",
+            "linux": "curl -s localhost:8080/health",
+            "windows": "curl.exe -s http://localhost:8080/health",
+            "output": "{\"status\":\"ok\"}"
+          },
+          {
+            "name": "curl -s localhost:8080/notes",
+            "description": "List all notes.",
+            "linux": "curl -s localhost:8080/notes",
+            "windows": "curl.exe -s http://localhost:8080/notes",
+            "output": "[{\"id\":1,\"title\":\"first\",\"body\":\"hello\",\"createdAt\":\"2026-12-12T10:15:04.512Z\"}]"
+          },
+          {
+            "name": "curl -s localhost:8080/notes/99",
+            "description": "Ask for a note that does not exist.",
+            "linux": "curl -s localhost:8080/notes/99",
+            "windows": "curl.exe -s http://localhost:8080/notes/99",
+            "output": "{\"error\":\"note 99 not found\"}"
+          }
+        ]
+      }
+    },
+    {
+      "n": 7,
+      "title": "Test the store without a network",
+      "explain": "The store is the part with locks and file writes, so it gets the test. A plain `main` with assertions is enough here; a real project would use JUnit 5 and the same checks.",
+      "files": [
+        {
+          "path": "notesd/src/notesd/NotesTest.java",
+          "lang": "java",
+          "code": "package notesd;\n\nimport java.nio.file.Files;\nimport java.util.concurrent.Executors;\n\npublic final class NotesTest {\n    public static void main(String[] args) throws Exception {\n        var dir = Files.createTempDirectory(\"notesd-test\");\n        var notes = new FileNotes(dir);\n\n        Note first = notes.create(\"first\", \"body with \\\"quotes\\\" and\\na newline\");\n        check(first.id() == 1, \"the first id is 1\");\n        check(notes.find(1).orElseThrow().body().contains(\"quotes\"), \"body survives the JSON round trip\");\n        check(notes.all().size() == 1, \"one note is listed\");\n\n        try {\n            notes.create(\"   \", \"x\");\n            throw new AssertionError(\"a blank title must be rejected\");\n        } catch (IllegalArgumentException expected) {\n            // expected\n        }\n\n        try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {\n            for (int i = 0; i < 200; i++) {\n                pool.submit(() -> notes.create(\"t\", \"b\"));\n            }\n        }\n        check(notes.all().size() == 201, \"concurrent creates are not lost\");\n\n        check(notes.delete(1), \"the first delete returns true\");\n        check(!notes.delete(1), \"the second delete returns false\");\n\n        System.out.println(\"all checks passed\");\n    }\n\n    private static void check(boolean condition, String message) {\n        if (!condition) throw new AssertionError(message);\n    }\n}\n"
+        }
+      ],
+      "commands": [
+        {
+          "label": "Compile and run the test",
+          "linux": "javac -d out src/notesd/*.java && java -cp out notesd.NotesTest",
+          "windows": "javac -d out src\\notesd\\*.java; java -cp out notesd.NotesTest",
+          "output": "all checks passed"
+        }
+      ],
+      "terminal": {
+        "welcome": "Run the checks in the simulated console.",
+        "commands": [
+          {
+            "name": "javac -d out src/notesd/*.java",
+            "description": "Compile everything, test included.",
+            "linux": "javac -d out src/notesd/*.java",
+            "windows": "javac -d out src\\notesd\\*.java",
+            "output": "(no output)"
+          },
+          {
+            "name": "java -cp out notesd.NotesTest",
+            "description": "Run the assertions.",
+            "linux": "java -cp out notesd.NotesTest",
+            "windows": "java -cp out notesd.NotesTest",
+            "output": "all checks passed"
+          }
+        ]
+      }
+    },
+    {
+      "n": 8,
+      "title": "Package and run from a jar",
+      "explain": "A jar with a main class needs no class path argument. This is the last packaging step before a container image, and it shows why a manifest matters.",
+      "files": [
+        {
+          "path": "notesd/notesd.properties",
+          "lang": "properties",
+          "code": "notesd.port=8080\nnotesd.dir=data\n"
+        }
+      ],
+      "commands": [
+        {
+          "label": "Build the jar",
+          "linux": "jar --create --file notesd.jar --main-class notesd.Main -C out .",
+          "windows": "jar --create --file notesd.jar --main-class notesd.Main -C out .",
+          "output": "(no output)"
+        },
+        {
+          "label": "Run it with a different port",
+          "linux": "java -Dnotesd.port=9090 -jar notesd.jar",
+          "windows": "java \"-Dnotesd.port=9090\" -jar notesd.jar",
+          "output": "notesd listening on http://localhost:9090 (data: /home/learner/notesd/data)"
+        }
+      ],
+      "terminal": {
+        "welcome": "Package the service and start it on another port.",
+        "commands": [
+          {
+            "name": "jar --create --file notesd.jar --main-class notesd.Main -C out .",
+            "description": "Create an executable jar.",
+            "linux": "jar --create --file notesd.jar --main-class notesd.Main -C out .",
+            "windows": "jar --create --file notesd.jar --main-class notesd.Main -C out .",
+            "output": "(no output)"
+          },
+          {
+            "name": "java -jar notesd.jar",
+            "description": "Start the packaged service.",
+            "linux": "java -jar notesd.jar",
+            "windows": "java -jar notesd.jar",
+            "output": "notesd listening on http://localhost:8080 (data: /home/learner/notesd/data)"
+          }
+        ]
+      }
+    }
+  ],
+  "tree": "notesd/\n├── README.md\n├── notesd.properties\n├── notesd.jar            (build output)\n├── data/\n│   └── 1.json            (one file per note)\n├── out/                  (build output, ignore in version control)\n└── src/\n    └── notesd/\n        ├── Note.java\n        ├── Notes.java\n        ├── Json.java\n        ├── FileNotes.java\n        ├── Server.java\n        ├── Main.java\n        └── NotesTest.java",
+  "config": [
+    {
+      "path": "notesd/.gitignore",
+      "lang": "bash",
+      "code": "out/\nnotesd.jar\ndata/\n*.hprof\n"
+    }
+  ],
+  "deploymentChecklist": [
+    "Set `notesd.port` and `notesd.dir` with `-D` flags or a container environment; do not edit the jar",
+    "Mount `notesd.dir` on a volume, or every container restart loses the notes",
+    "Run with a memory limit that leaves headroom above `-Xmx` for threads and metaspace",
+    "Do not expose `HttpServer` directly to the internet; put a reverse proxy in front",
+    "Log the request id and status from one place, so an error has a trace",
+    "Add a startup check that the data directory is writable before you accept traffic"
+  ],
+  "failures": [
+    {
+      "symptom": "`Address already in use` at startup",
+      "cause": "Another process listens on the same port, often a previous notesd run",
+      "fix": "Run with `-Dnotesd.port=9090`, or find and stop the old process with `jps -l`."
+    },
+    {
+      "symptom": "A 400 with `expected a JSON object`",
+      "cause": "The request body is not a JSON object with a title, for example an empty body or a form post",
+      "fix": "Send `-d '{\"title\":\"...\"}'` with `curl` and check the content type in the client."
+    },
+    {
+      "symptom": "Notes disappear after a restart",
+      "cause": "The process runs with a different working directory, so `data/` is elsewhere",
+      "fix": "Pass an absolute `-Dnotesd.dir` and mount it as a volume."
+    },
+    {
+      "symptom": "Duplicate or lost notes under concurrent load",
+      "cause": "A new id is allocated before the write lock is taken, or the temp file is reused",
+      "fix": "Allocate the id once per note with `AtomicLong` and write a unique temp file inside the lock."
+    }
+  ],
+  "extensions": [
+    "Replace `FileNotes` with an in-memory store behind the same interface and benchmark both",
+    "Add an update endpoint and decide whether `createdAt` or `updatedAt` orders the list",
+    "Add pagination to `GET /notes` and test it with 10,000 notes",
+    "Move the JSON codec to a library and keep the same tests",
+    "Add a `/metrics` endpoint with request count, queue depth, and a histogram of durations",
+    "Package the jar in a distroless container image with a pinned JDK"
+  ]
+}

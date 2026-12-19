@@ -1,0 +1,522 @@
+{
+  "meta": {
+    "topic": "Design Patterns",
+    "slug": "design-patterns",
+    "version": "Java 25"
+  },
+  "levels": [
+    {
+      "id": "junior",
+      "title": "Junior",
+      "summary": "Checks that you can name the principles, use the first patterns correctly, and explain why a class is easy or hard to change.",
+      "qa": [
+        {
+          "q": "What does the single responsibility principle mean in practice?",
+          "a": "A class should have one reason to change: one group of people or one kind of decision that can ask for a change. A class that computes totals, renders HTML, and saves to a database has three reasons. Split by the decision each part serves, not by line count.",
+          "tags": [
+            "SRP"
+          ]
+        },
+        {
+          "q": "What is the difference between cohesion and coupling?",
+          "a": "Cohesion is how strongly the parts of one class belong together. Coupling is how much one class knows about another. You want high cohesion and low coupling, because that keeps changes local.",
+          "tags": [
+            "design"
+          ]
+        },
+        {
+          "q": "What does open–closed mean in Java?",
+          "a": "You add behaviour by adding code, not by editing tested methods. An interface with several implementations is one way. A sealed interface with an exhaustive switch is another: a new case fails to compile until every switch handles it.",
+          "tags": [
+            "OCP"
+          ]
+        },
+        {
+          "q": "State the Liskov substitution principle in one sentence.",
+          "a": "A subtype must be usable anywhere the supertype is expected, without the caller knowing. Preconditions cannot get stronger, postconditions cannot get weaker, and no new checked exceptions may appear.",
+          "tags": [
+            "LSP"
+          ]
+        },
+        {
+          "q": "Why split a fat interface?",
+          "a": "Every caller would depend on methods it does not use, and every test double would implement all of them. Split by role: reader, writer, importer. Then a fake for the read side is three lines.",
+          "tags": [
+            "ISP"
+          ]
+        },
+        {
+          "q": "What does dependency inversion actually invert?",
+          "a": "The direction of the source dependency. The high-level policy declares the interface it needs, and the database or HTTP adapter implements it. The domain does not import the framework.",
+          "tags": [
+            "DIP"
+          ]
+        },
+        {
+          "q": "When do you use a builder?",
+          "a": "When an object has many optional parameters, or when validation needs all the values before construction. For two required fields, a constructor or a record is clearer.",
+          "tags": [
+            "builder"
+          ]
+        },
+        {
+          "q": "Why is an enum the safest singleton in Java?",
+          "a": "The JVM guarantees one instance per enum constant, including during deserialization, and reflection cannot create another. A hand-written singleton needs extra guards. Prefer passing one instance from `main` when you can.",
+          "tags": [
+            "singleton"
+          ]
+        },
+        {
+          "q": "What is the difference between a static factory method and the Factory Method pattern?",
+          "a": "A static factory method is a named constructor, such as `Money.of(...)`. The Factory Method pattern is a method that decides which class to build, so the caller can stay unchanged when the implementation changes.",
+          "tags": [
+            "factory"
+          ]
+        },
+        {
+          "q": "What is the difference between composition and inheritance?",
+          "a": "Inheritance says \"is a kind of\" and shares the parent's implementation. Composition says \"has a\" and delegates. Composition keeps the wrapped class replaceable at run time and avoids the fragile base class.",
+          "tags": [
+            "composition"
+          ]
+        },
+        {
+          "q": "A public record offers a static factory. Why does it still need a compact constructor?",
+          "a": "A public record keeps its canonical constructor public, so callers can skip the factory with `new`. The compact constructor is the one place every path passes through. Put the rule there, and let the factory add naming, caching, or a default.",
+          "tags": [
+            "factory",
+            "records"
+          ]
+        },
+        {
+          "q": "What does a builder add when an object has many optional parts?",
+          "a": "A builder keeps the call site readable and checks the rules once, in `build()`. A long constructor hides the order of arguments and asks for values the caller does not have. The builder collects the parts and hands them to one validating constructor.",
+          "tags": [
+            "builder"
+          ]
+        }
+      ],
+      "challenges": [
+        {
+          "title": "Split a class with three reasons to change",
+          "statement": "Given a class that computes an invoice total, renders HTML, and saves rows with JDBC, split it into three types that keep the same behaviour. Name each type after its job.",
+          "hints": [
+            "The total belongs with the data.",
+            "The renderer needs only the invoice.",
+            "Storage goes behind an interface so a test can replace it."
+          ],
+          "solution": "public record Invoice(List<Line> lines) {\n    public BigDecimal total() {\n        return lines.stream().map(Line::amount).reduce(BigDecimal.ZERO, BigDecimal::add);\n    }\n}\n\npublic final class HtmlInvoiceRenderer {\n    public String render(Invoice invoice) {\n        return \"<p>\" + invoice.total() + \"</p>\";\n    }\n}\n\npublic interface InvoiceRepository {\n    void save(Invoice invoice);\n}",
+          "lang": "java",
+          "complexity": "The total is O(n) over the lines. The split changes structure, not cost."
+        },
+        {
+          "title": "Add a rule without editing the pricing call",
+          "statement": "A checkout calls `pricing.apply(price)`. Add a 'free above 50' rule without changing the checkout. Then add a '10% off' rule that composes with it.",
+          "hints": [
+            "Both rules take the current price and return a new price.",
+            "One rule needs another rule inside it.",
+            "Do not add a boolean parameter."
+          ],
+          "solution": "public interface PriceRule {\n    BigDecimal apply(BigDecimal price);\n}\n\npublic record FreeOver(BigDecimal threshold, PriceRule fallback) implements PriceRule {\n    public BigDecimal apply(BigDecimal price) {\n        return price.compareTo(threshold) >= 0 ? BigDecimal.ZERO : fallback.apply(price);\n    }\n}\n\npublic record PercentOff(BigDecimal rate) implements PriceRule {\n    public BigDecimal apply(BigDecimal price) {\n        return price.subtract(price.multiply(rate));\n    }\n}\n\n// Checkout stays unchanged:\n// new Checkout(new PercentOff(new BigDecimal(\"0.1\")))",
+          "lang": "java",
+          "complexity": "One object per rule; each call is O(number of composed rules)."
+        },
+        {
+          "title": "Explain a broken subtype",
+          "statement": "A `ReadOnlyList` extends `ArrayList` and throws on `add`. Name the principle it breaks, the harm, and two fixes.",
+          "hints": [
+            "The caller was written against `List`.",
+            "A refused operation is not a valid substitute.",
+            "One fix changes the type; the other changes the API."
+          ],
+          "solution": "// Breaks Liskov substitution: a List caller may add.\n// Harm: UnsupportedOperationException in code that looked correct.\n// Fix 1: expose an immutable copy or Collections.unmodifiableList(...)\n//        and return List, accepting that mutation throws by design of the wrapper.\nList<String> fixed = List.copyOf(items);\n\n// Fix 2: change the API to a read-only interface.\npublic interface ReadOnlyList<T> extends Iterable<T> {\n    T get(int index);\n    int size();\n}",
+          "lang": "java",
+          "complexity": "No cost change; the fix removes a runtime failure."
+        }
+      ],
+      "systemDesign": [
+        {
+          "prompt": "Design the classes for a small order-pricing feature.",
+          "talkingPoints": [
+            "Domain records for Order and Line, with the total on the record.",
+            "A `PriceRule` strategy for discounts, composed instead of flagged.",
+            "A repository interface and one JDBC adapter.",
+            "A composition root in `main` that wires the rules."
+          ]
+        },
+        {
+          "prompt": "How would you choose between a switch and a strategy here?",
+          "talkingPoints": [
+            "A switch is right for two or three stable cases with no per-case state.",
+            "A strategy is right when new rules arrive from configuration or other teams.",
+            "Sealed types plus an exhaustive switch give compile-time safety for closed sets.",
+            "Composition lets rules stack, which a switch cannot do without nesting."
+          ]
+        }
+      ],
+      "redFlags": [
+        "Cannot explain when not to use a pattern",
+        "Adds an interface for every class without a second implementation",
+        "Thinks SOLID means one class per file",
+        "Uses inheritance to share three fields"
+      ],
+      "proTips": [
+        "Name the variation point: which two cases exist today?",
+        "Say what you would remove to simplify, not only what you would add.",
+        "Use Java's own code as evidence: BufferedReader, Comparator, ServiceLoader."
+      ]
+    },
+    {
+      "id": "mid",
+      "title": "Mid-level",
+      "summary": "Checks production judgment: wrapping without leaking, events that fail safely, transactions, and refactors that ship.",
+      "qa": [
+        {
+          "q": "Compare Strategy and Template Method and say when you choose each.",
+          "a": "Strategy composes a whole algorithm behind an interface; every strategy is complete and testable alone. Template Method inherits a fixed skeleton and lets subclasses fill slots. Choose Strategy when the variant is chosen at run time or must compose; choose Template Method when the order and shared steps are the point and subclasses are few.",
+          "tags": [
+            "strategy",
+            "template method"
+          ]
+        },
+        {
+          "q": "How do you keep a decorator stack readable?",
+          "a": "Give every decorator the same constructor shape, so the construction line reads as a sentence. Document order because it changes behaviour: caching outside timing measures cache hits. Do not swallow exceptions in a layer that is not meant to catch them.",
+          "tags": [
+            "decorator"
+          ]
+        },
+        {
+          "q": "When does an observer implementation need a queue?",
+          "a": "When a listener is slow, when a listener may re-enter the publisher, or when ordering across publishers matters. A synchronous loop makes the publisher as slow as the slowest listener and can loop if a listener publishes the same event type.",
+          "tags": [
+            "observer"
+          ]
+        },
+        {
+          "q": "What does a Command buy over calling a method?",
+          "a": "Three things: the request becomes an object that can be queued, logged, retried, or undone. If you need none of those, a method call is simpler and faster.",
+          "tags": [
+            "command"
+          ]
+        },
+        {
+          "q": "How do you decide between Adapter and Decorator?",
+          "a": "Adapter changes the interface because the wrapped type does not fit. Decorator keeps the same interface and adds behaviour. If the caller must speak a different language, it is an adapter.",
+          "tags": [
+            "adapter",
+            "decorator"
+          ]
+        },
+        {
+          "q": "Where should transactions live with repositories?",
+          "a": "At the use case, because the unit of work spans several repository calls. A transaction inside each repository method commits half a change. Pass a `TransactionRunner` interface so the domain owns the boundary and the adapter owns the implementation.",
+          "tags": [
+            "repository",
+            "transactions"
+          ]
+        },
+        {
+          "q": "What belongs in a repository interface?",
+          "a": "Only the queries the use cases need, expressed in domain terms. Avoid `findAll()` and query builders, and return domain objects rather than ORM entities or rows.",
+          "tags": [
+            "repository"
+          ]
+        },
+        {
+          "q": "Why can a self-invocation in a Spring bean skip `@Transactional`?",
+          "a": "Transactions are applied by a proxy around the bean. A call from one method to another inside the same instance never passes through the proxy, so the advice does not run. Move the method to another bean or inject the proxy.",
+          "tags": [
+            "proxy",
+            "Spring"
+          ]
+        },
+        {
+          "q": "How do you test a pattern-based refactor?",
+          "a": "Write characterization tests first, recording today's outputs including odd cases. Move one branch at a time behind the seam, run the tests after each move, and delete the old path in a separate commit.",
+          "tags": [
+            "refactoring",
+            "testing"
+          ]
+        },
+        {
+          "q": "What is the cost of a dynamic proxy?",
+          "a": "Reflection cost per call, opaque stack traces, and no extra methods beyond the interface. Use it where the framework already does, and prefer a hand-written wrapper for two or three methods.",
+          "tags": [
+            "proxy"
+          ]
+        },
+        {
+          "q": "How does a sealed type with an exhaustive switch change the visitor trade-off?",
+          "a": "It gives the same trade with less code: adding an operation is a new switch, and adding a type edits every switch. The compiler reports the second case, which a classic visitor only finds at runtime. Pick a switch when operations grow and types are fixed; pick a method on each type when types grow.",
+          "tags": [
+            "visitor",
+            "sealed",
+            "dispatch"
+          ]
+        },
+        {
+          "q": "Why must an event bus copy its listener list and catch per listener?",
+          "a": "A listener can subscribe or unsubscribe while the event is being published, which breaks a plain loop over a mutable list. One listener can also throw, and then the listeners after it never run. Copy the list, catch per listener, report the failure, and keep going.",
+          "tags": [
+            "observer"
+          ]
+        }
+      ],
+      "challenges": [
+        {
+          "title": "Add retry without touching the client",
+          "statement": "A `Fetcher` interface has one method. Add retry with three attempts and exponential backoff, without changing the interface or the implementation. Keep the tests deterministic.",
+          "hints": [
+            "Wrap the fetcher with a decorator that has the same interface.",
+            "Take a `Sleeper` or clock so tests do not wait.",
+            "Rethrow the last failure after the final attempt."
+          ],
+          "solution": "public final class RetryingFetcher implements Fetcher {\n    private final Fetcher delegate;\n    private final int attempts;\n    private final Sleeper sleeper;\n\n    public RetryingFetcher(Fetcher delegate, int attempts, Sleeper sleeper) {\n        this.delegate = delegate;\n        this.attempts = attempts;\n        this.sleeper = sleeper;\n    }\n\n    public String fetch(String url) {\n        RuntimeException last = null;\n        for (int i = 1; i <= attempts; i++) {\n            try {\n                return delegate.fetch(url);\n            } catch (RuntimeException e) {\n                last = e;\n                sleeper.sleepMillis(50L << i);\n            }\n        }\n        throw last;\n    }\n}",
+          "lang": "java",
+          "complexity": "O(attempts) calls. Total wall time is dominated by the sleeps, which the test fake skips."
+        },
+        {
+          "title": "Make one failing listener harmless",
+          "statement": "An event bus calls listeners in a loop. One listener throws and stops delivery for the rest. Fix it so every listener runs and failures are visible.",
+          "hints": [
+            "Catch per listener, not around the loop.",
+            "Log with the listener identity.",
+            "Decide whether the publisher should learn that something failed."
+          ],
+          "solution": "public void publish(OrderPlaced event) {\n    for (var listener : listeners) {\n        try {\n            listener.accept(event);\n        } catch (RuntimeException e) {\n            System.getLogger(\"events\").log(\n                System.Logger.Level.ERROR,\n                \"listener \" + listener.getClass().getName() + \" failed\",\n                e);\n        }\n    }\n}",
+          "lang": "java",
+          "complexity": "Still O(number of listeners); one try block per iteration, no allocation in the happy path."
+        },
+        {
+          "title": "Replace a switch with rules, safely",
+          "statement": "A shipping calculator is a 60-line switch. Plan the migration in steps that keep the build green and the behaviour identical.",
+          "hints": [
+            "Characterization test first.",
+            "Extract one branch per commit.",
+            "Delete the switch in its own commit."
+          ],
+          "solution": "// Step 1: record current outputs, including the odd case.\n@Test\nvoid currentRules() {\n    assertThat(calc.cost(de(80))).isEqualByComparingTo(\"4.95\");\n    assertThat(calc.cost(de(51))).isEqualByComparingTo(\"0\");\n    assertThat(calc.cost(us(80))).isEqualByComparingTo(\"12.00\");\n}\n\n// Step 2: interface + one implementation that is the old logic verbatim.\n// Step 3: move one case at a time, tests green after each.\n// Step 4: compose FreeOver over ByWeight; delete the switch.\nShippingRule rule = new FreeOver(new BigDecimal(\"50\"),\n    new ByWeight(new BigDecimal(\"1.20\"), new BigDecimal(\"2.00\")));",
+          "lang": "java",
+          "complexity": "Each step is reviewable in minutes. Final cost is one virtual call instead of a switch."
+        }
+      ],
+      "systemDesign": [
+        {
+          "prompt": "Design a pricing service that must add a new rule each month.",
+          "talkingPoints": [
+            "A `PriceRule` interface with small implementations, chosen by configuration.",
+            "Composition through decorators for stacking rules such as free-over and percent-off.",
+            "Rules tested in isolation and one integration test for the order of composition.",
+            "If a rule needs data from another service, keep it out of the pure rule and pass the data in."
+          ]
+        },
+        {
+          "prompt": "Design notifications for an order system with email, in-app, and webhook channels.",
+          "talkingPoints": [
+            "An observer or a queue with one listener per channel, each independently failing.",
+            "A command per notification for retries and an audit trail.",
+            "A durable queue if notifications must survive a crash, because in-process listeners do not.",
+            "Idempotency keys so a retry does not send twice."
+          ]
+        },
+        {
+          "prompt": "How do you keep a repository layer from leaking the database?",
+          "talkingPoints": [
+            "Return domain records, never entities or `ResultSet`.",
+            "Express queries as named methods, not as query builders.",
+            "Translate SQL exceptions into a domain exception type.",
+            "Test the adapter against a real database; a fake only proves the interface."
+          ]
+        }
+      ],
+      "redFlags": [
+        "Adds a pattern before a second case exists",
+        "No error strategy for listeners",
+        "Transactions inside each repository method",
+        "Refactors without tests and calls it cleanup"
+      ],
+      "proTips": [
+        "State the failure mode you are preventing before naming the pattern.",
+        "Mention the cost: files, indirection, mocks, startup time.",
+        "Show you can delete a layer, not only add one."
+      ]
+    },
+    {
+      "id": "senior",
+      "title": "Senior",
+      "summary": "Checks judgment at scale: when patterns earn their keep, how frameworks implement them, and how to lead a design change without breaking production.",
+      "qa": [
+        {
+          "q": "How do you decide whether an abstraction belongs in a codebase?",
+          "a": "Name the variation point that exists today or is funded. If there are two real cases, or a hard seam such as time, network, or a vendor, the abstraction pays. If not, write the simplest code and extract later; the extraction is cheap while the tests cover behaviour.",
+          "tags": [
+            "judgment"
+          ]
+        },
+        {
+          "q": "What does Visitor buy in a compiler, and what does it cost?",
+          "a": "It adds an operation over a fixed syntax tree as one class, which keeps passes separate: type check, optimise, emit. It costs an `accept` method per node and edits to every visitor when a node type appears. Java 21's exhaustive switch removes much of the boilerplate but keeps the same trade-off.",
+          "tags": [
+            "visitor"
+          ]
+        },
+        {
+          "q": "When would you keep a sealed hierarchy instead of a registry?",
+          "a": "When the set of cases is closed inside your product and exhaustiveness is a feature. A registry suits plugins from other teams, but a missing case becomes a runtime surprise instead of a compile error.",
+          "tags": [
+            "sealed",
+            "extension"
+          ]
+        },
+        {
+          "q": "How do you keep a 200-class codebase from turning into pattern soup?",
+          "a": "Review for variation points, set a default of simple code, and treat new abstractions as a cost that needs a named payoff. Enforce it with a short design guide and examples from the codebase. Track single-implementation interfaces in review, not with a tool that blocks work.",
+          "tags": [
+            "architecture"
+          ]
+        },
+        {
+          "q": "How do framework proxies change your design?",
+          "a": "Behavior such as transactions and security is applied by a wrapper, so self-calls bypass it and final classes cannot be proxied by some frameworks. Keep the advised methods on the bean boundary and call across beans instead of within one.",
+          "tags": [
+            "proxy",
+            "Spring"
+          ]
+        },
+        {
+          "q": "What breaks when a domain model is anemic and services hold the rules?",
+          "a": "Invariants are enforced only if every caller remembers them, and the same rule is duplicated across services. Tests grow with each service. Move invariants into the records and keep services as use cases that coordinate.",
+          "tags": [
+            "domain",
+            "anti-patterns"
+          ]
+        },
+        {
+          "q": "How do you retire an abstraction that no longer pays?",
+          "a": "Invert the refactor: add a test at the current boundary, inline the single implementation, delete the interface, and replace the mocks with the real object or a narrow fake. Do it in small commits with the same test suite green.",
+          "tags": [
+            "refactoring"
+          ]
+        },
+        {
+          "q": "What is the risk of a plugin system built on ServiceLoader?",
+          "a": "It trusts the classpath: anything that can add a jar can add a plugin. There is no isolation, versioning, or sandbox. For third-party plugins with different trust levels, use class loader isolation or a separate process, and sign the artifacts.",
+          "tags": [
+            "ServiceLoader",
+            "security"
+          ]
+        },
+        {
+          "q": "How do you measure whether a pattern improved the code?",
+          "a": "Measure change cost, not line count: time from request to merged change, number of files touched per feature, defect rate in the area, and test runtime. A pattern that reduces future edits shows up in those numbers; one that only looks tidy does not.",
+          "tags": [
+            "measurement"
+          ]
+        },
+        {
+          "q": "When should a team not use a framework's DI container?",
+          "a": "When the object graph is small and stable, or when startup time matters, such as a CLI or a function. A composition root in `main` gives explicit wiring with no reflection, no scanning, and no runtime wiring errors.",
+          "tags": [
+            "DI",
+            "judgment"
+          ]
+        },
+        {
+          "q": "When would you replace a class hierarchy with functions, and when not?",
+          "a": "Replace it when the varying part is one stateless step and callers pass it in. A lambda removes a file, a subclass, and the fragile base class problem. Keep the class when the step carries state, has several methods, needs a name in a debugger, or is configured by a framework. Many GoF patterns become values, but only when the value is the whole difference.",
+          "tags": [
+            "functional",
+            "judgment"
+          ]
+        },
+        {
+          "q": "In a functional core, where do transactions, IO, and logging live?",
+          "a": "At the edge, in the imperative shell. The core parses input, validates it, and returns a new value or a sealed failure. The shell opens the transaction, calls the core, writes once, and reports the result. Keep logging and retries out of the pure functions, or they stop being pure and become hard to test.",
+          "tags": [
+            "functional core",
+            "architecture"
+          ]
+        }
+      ],
+      "challenges": [
+        {
+          "title": "Remove a pattern that stopped paying",
+          "statement": "A `NotificationStrategy` interface has one implementation and a factory with one branch. Fourteen tests mock it. Plan the removal so the behaviour and the test coverage stay the same.",
+          "hints": [
+            "Find what the fourteen tests actually assert.",
+            "Keep the real behaviour under test at the boundary.",
+            "Delete in order: callers, factory, interface, mocks."
+          ],
+          "solution": "// 1. Add one test at the outbound boundary that asserts the message sent.\n// 2. Replace injected NotificationStrategy with the concrete class (or a method).\n// 3. Delete the factory branch and the interface.\n// 4. Replace mocks in the fourteen tests with the real object plus a fake transport.\n\npublic final class EmailNotifier {\n    private final Transport transport;\n    public EmailNotifier(Transport transport) { this.transport = transport; }\n    public void notify(String to, String body) { transport.send(to, \"Order update\", body); }\n}",
+          "lang": "java",
+          "complexity": "The change removes one interface, one factory branch, and fourteen mocks. Coverage moves to the transport boundary."
+        },
+        {
+          "title": "Choose between an in-process bus and a broker",
+          "statement": "A system must notify three downstream services about orders. Compare an in-process event bus with a message broker on durability, ordering, and operational cost, and give a recommendation for a 50-order-per-minute shop.",
+          "hints": [
+            "What happens to an event when the process crashes?",
+            "Who needs to replay events?",
+            "What does the team have to operate?"
+          ],
+          "solution": "// In-process bus: zero infrastructure, synchronous, lost on crash, no replay.\n// Broker: durable, replayable, cross-process, needs operations and monitoring.\n//\n// At 50 orders per minute with three internal consumers and no external replay need,\n// the in-process bus plus an outbox table written in the same transaction is enough.\n// Move to a broker when consumers leave the process or replay becomes a requirement.\n\n// Outbox row and domain change commit together:\ntx.run(() -> { orders.save(order); outbox.add(new OrderPlaced(order.id())); });",
+          "lang": "java",
+          "complexity": "The outbox adds one table write per order and one relay thread; the broker adds infrastructure and a new failure mode."
+        },
+        {
+          "title": "Design a review rule for abstractions",
+          "statement": "Write three review questions that catch pattern soup without blocking legitimate seams, and one exception for each.",
+          "hints": [
+            "Ask for the second case.",
+            "Ask what changes when the implementation changes.",
+            "Allow seams for I/O, time, and third-party code."
+          ],
+          "solution": "// 1. \"Which second implementation or funded change needs this interface?\"\n//    Exception: a seam for time, network, or a vendor SDK that tests must replace.\n\n// 2. \"What breaks if we call the class directly?\"\n//    Exception: the class is in a library with external consumers.\n\n// 3. \"Who reads this code and what do they gain?\"\n//    Exception: framework conventions the team already follows.\n\n// Rule of thumb: a new abstraction names its variation point in the pull request.",
+          "lang": "text",
+          "complexity": "No runtime cost; the rule reduces the number of concepts a reader must hold."
+        }
+      ],
+      "systemDesign": [
+        {
+          "prompt": "Design a plugin architecture for a Java product with third-party extensions.",
+          "talkingPoints": [
+            "A published interface plus a versioned contract, and `ServiceLoader` for in-process discovery.",
+            "Class loader isolation or a separate process when plugins have different trust levels.",
+            "Failure isolation per plugin, timeouts at the boundary, and no shared mutable state.",
+            "A migration policy for the contract: additive changes, deprecation window, contract tests."
+          ]
+        },
+        {
+          "prompt": "Design a refactor plan for a 60-line switch that grows every quarter, with a two-week release cadence.",
+          "talkingPoints": [
+            "Characterization tests first, covering the odd cases nobody documented.",
+            "Extract one branch per commit, keep the old path until the new one is tested.",
+            "Delete the switch in its own commit, and remove dead code in a third.",
+            "Track files changed per future rule as the measure of success."
+          ]
+        },
+        {
+          "prompt": "How do you keep a domain model rich without letting it depend on the framework?",
+          "talkingPoints": [
+            "Records and small classes hold invariants and throw on invalid construction.",
+            "Use cases coordinate repositories and transactions; the domain has no annotations.",
+            "Adapters map between domain records and persistence models.",
+            "Test the domain without a container; test adapters against a real dependency."
+          ]
+        }
+      ],
+      "redFlags": [
+        "Equates more patterns with better design",
+        "Cannot name the cost of an abstraction",
+        "Uses a framework proxy without knowing self-invocation limits",
+        "Proposes a rewrite where an incremental path exists"
+      ],
+      "proTips": [
+        "Lead with the decision and the evidence, then the caveat that would change it.",
+        "Name the variation point or say plainly that there is none.",
+        "Show a removal you have done, not only additions."
+      ]
+    }
+  ]
+}

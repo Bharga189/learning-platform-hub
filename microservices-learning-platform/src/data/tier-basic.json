@@ -1,0 +1,1018 @@
+{
+  "id": "basic",
+  "title": "Basic — Foundations: Services, Data, and Boxes",
+  "level": 1,
+  "summary": "After this tier you can explain what a service is, how services talk, where data lives, and how to run one service in a Podman box with a health check.",
+  "assumes": "You can write a small program in any language and use a terminal. You do not need cloud experience.",
+  "modules": [
+    {
+      "id": "b1-what-a-microservice-is",
+      "title": "What a Microservice Is",
+      "category": "foundations",
+      "plainSummary": "A microservice is a small program that does one job, runs on its own, and talks to other small programs over a network.",
+      "analogy": "Think of a food court. Each stall sells one kind of food. Customers walk from stall to stall. The comparison stops at rent: a stall pays for its own space, but a service can share one computer with many others.",
+      "estimatedMinutes": 18,
+      "tags": [
+        "foundations",
+        "architecture",
+        "mental-model"
+      ],
+      "explanation": [
+        {
+          "type": "p",
+          "text": "A microservice (a small, self-contained program that does one clear job) is the opposite of one big program that does everything. In a monolith (one program that contains all features), orders, payments, and stock live in one codebase and one database. In a microservice system, each job is its own program: an orders service takes orders, a payments service takes money, and a stock service tracks items."
+        },
+        {
+          "type": "code",
+          "lang": "text",
+          "caption": "One big program versus many small programs",
+          "code": "Monolith:  [orders + payments + stock + users] -> one database\nMicroservices: [orders] -> [payments] -> [stock] -> each has its own database"
+        },
+        {
+          "type": "p",
+          "text": "Each service owns its data. The orders service has its own tables. The payments service never opens the orders tables directly. If payments needs order details, it asks the orders service over the network, or it reads an event (a fact published by another service). This rule stops one team from breaking another team's data by accident."
+        },
+        {
+          "type": "h",
+          "text": "Why split at all"
+        },
+        {
+          "type": "list",
+          "ordered": false,
+          "items": [
+            "One team can change and release one service without releasing all services.",
+            "A busy service can get more copies. A quiet service stays small.",
+            "Each service can use the tool that fits it. The orders service can be Java, and the stock service can be Go.",
+            "A fault in one service does not have to stop the whole system, if the other services handle it well."
+          ]
+        },
+        {
+          "type": "callout",
+          "variant": "warning",
+          "text": "Splitting has a cost. Each service adds network calls, separate deploys, and more logs to read. Do not split a program that one small team writes and deploys together. A simple modular monolith (one program with clear internal parts) is often the better first step."
+        },
+        {
+          "type": "p",
+          "text": "A good first question is: what changes for a different reason, or at a different speed? Payments rules change when finance changes them. Stock rules change when the warehouse changes them. That difference is a strong signal for a service boundary. A shared database is a weak signal, and it often creates a hidden monolith."
+        }
+      ],
+      "diagram": {
+        "engine": "animated-svg",
+        "title": "Many small services, each with its own data",
+        "caption": "Each service owns one job and its own store. Calls cross the network, so failure handling matters.",
+        "steps": [
+          {
+            "label": "Start",
+            "detail": "One program handles orders, payments, and stock. One deploy releases everything."
+          },
+          {
+            "label": "Split",
+            "detail": "Orders, payments, and stock become three programs. Each team deploys its own program."
+          },
+          {
+            "label": "Grow",
+            "detail": "The payments service gets busy. Add a second copy. The stock service keeps one copy."
+          },
+          {
+            "label": "Fail",
+            "detail": "The payments service stops. Orders still arrive, but they wait or fail with a clear message. Stock is unaffected."
+          }
+        ],
+        "staticFrame": "One box containing three jobs, followed by three boxes each with one job and its own data store."
+      },
+      "examples": [
+        {
+          "title": "A service boundary you can name in one sentence",
+          "lang": "text",
+          "code": "orders service: accepts an order, checks stock, records the order\npayments service: charges a card, records the charge, refunds on request\nstock service: holds counts, reserves stock, releases stock",
+          "explain": "Each line names one job, one owner, and the data it owns. If a sentence needs the word and twice, the boundary is probably wrong.",
+          "output": "Reviewers can argue about the boundary without opening code, because the jobs are named in plain words."
+        }
+      ],
+      "useCases": {
+        "good": [
+          "A team ships a change without waiting for other teams",
+          "One part gets much more traffic than the rest",
+          "Different parts need different languages or tools"
+        ],
+        "avoid": [
+          {
+            "when": "One small team owns the whole app",
+            "instead": "A modular monolith",
+            "why": "Network calls and separate deploys cost more than the flexibility you gain."
+          },
+          {
+            "when": "You need one transaction across all data (all-or-nothing change)",
+            "instead": "One database with one commit",
+            "why": "Transactions across services are hard. Design for eventual consistency first (see the advanced tier)."
+          }
+        ]
+      },
+      "alternatives": {
+        "baseline": "Microservices with a database per service",
+        "rows": [
+          {
+            "approach": "Modular monolith",
+            "pros": [
+              "One deploy, one database, easy local run"
+            ],
+            "cons": [
+              "Teams still collide in one codebase",
+              "Scaling copies the whole app"
+            ],
+            "performance": "One process, no network hops",
+            "ecosystem": "Very mature",
+            "bestFor": "Small teams and young products"
+          },
+          {
+            "approach": "Services with a shared database",
+            "pros": [
+              "Fewer service APIs to build"
+            ],
+            "cons": [
+              "One team can break another team's data",
+              "Deploys become coupled through schema"
+            ],
+            "performance": "Few network hops, high coupling",
+            "ecosystem": "Common, but a known anti-pattern",
+            "bestFor": "Rarely; only for read reports kept outside the write path"
+          },
+          {
+            "approach": "Serverless functions per job",
+            "pros": [
+              "Pay only when a function runs",
+              "No servers to run"
+            ],
+            "cons": [
+              "Cold starts add delay",
+              "Local debugging is weaker"
+            ],
+            "performance": "Varible, plus start-up delay",
+            "ecosystem": "AWS Lambda, Azure Functions, Google Cloud Functions",
+            "bestFor": "Spiky, short jobs such as image resizing"
+          }
+        ]
+      },
+      "references": [
+        {
+          "title": "microservices.io — What are microservices?",
+          "url": "https://microservices.io/patterns/microservices.html",
+          "kind": "article"
+        },
+        {
+          "title": "Microsoft Azure Architecture Center — Microservices architecture",
+          "url": "https://learn.microsoft.com/en-us/azure/architecture/microservices/",
+          "kind": "official"
+        },
+        {
+          "title": "Martin Fowler — MonolithFirst",
+          "url": "https://martinfowler.com/bliki/MonolithFirst.html",
+          "kind": "article"
+        }
+      ],
+      "terminal": {
+        "welcome": "Run the first commands. These show tools, not a running system yet. Type help for the list.",
+        "cwd": {
+          "linux": "~/shop",
+          "windows": "C:\\Users\\learner\\shop"
+        },
+        "commands": [
+          {
+            "name": "Check podman exists",
+            "description": "Check podman exists",
+            "linux": "podman --version",
+            "windows": "podman --version",
+            "output": "podman version 5.x\nOS: linux/amd64"
+          },
+          {
+            "name": "List running containers",
+            "description": "List running containers",
+            "linux": "podman ps",
+            "windows": "podman ps",
+            "output": "CONTAINER ID  IMAGE  COMMAND  CREATED  STATUS  PORTS  NAMES"
+          },
+          {
+            "name": "Check kubectl exists",
+            "description": "Check kubectl exists",
+            "linux": "kubectl version --client",
+            "windows": "kubectl version --client",
+            "output": "Client Version: v1.31.x\nKustomize Version: v5.4.x"
+          }
+        ]
+      }
+    },
+    {
+      "id": "b2-how-services-talk",
+      "title": "How Services Talk: Requests and Events",
+      "category": "communication",
+      "plainSummary": "Services talk in two ways. A request is a question that waits for an answer. An event is a fact that a service announces and others can hear later.",
+      "analogy": "A request is like asking a neighbour for sugar and waiting at the door. An event is like posting a note on the board that the milk has arrived. The comparison stops at delivery: a note stays on the board even if nobody reads it that minute.",
+      "estimatedMinutes": 20,
+      "tags": [
+        "communication",
+        "http",
+        "events",
+        "kafka"
+      ],
+      "explanation": [
+        {
+          "type": "p",
+          "text": "A synchronous call (a call where the caller waits for the reply) is the default. The caller sends an HTTP request (a message in the format web browsers use) and blocks until the reply comes back. It is simple to debug because the chain of calls is visible in one trace. It is also fragile: if the called service is slow, the caller is slow, and if the called service is down, the caller fails."
+        },
+        {
+          "type": "code",
+          "lang": "text",
+          "caption": "Synchronous chain",
+          "code": "browser -> orders service -> stock service -> returns \"in stock\"\nEvery hop adds delay. Every hop can fail."
+        },
+        {
+          "type": "p",
+          "text": "An asynchronous style (a style where the caller does not wait) uses events. The orders service publishes an OrderPlaced event (a record of something that already happened) to a broker (a middleman program that stores and forwards messages). The stock service reads the event when it can and reserves the item. The buyer does not wait for stock to reply."
+        },
+        {
+          "type": "code",
+          "lang": "java",
+          "caption": "Publish an event instead of waiting for a reply",
+          "code": "// The orders service records the fact, then tells the world.\npublic Order place(OrderCommand cmd) {\n    Order order = orders.save(cmd);            // own database first\n    events.publish(new OrderPlaced(order.id())); // then announce the fact\n    return order;                                // caller does not wait for stock\n}"
+        },
+        {
+          "type": "h",
+          "text": "Pick the right style"
+        },
+        {
+          "type": "list",
+          "ordered": false,
+          "items": [
+            "Need an answer now to complete the user's action? Use a synchronous request, with a timeout.",
+            "Is it enough that another service reacts soon after? Use an event.",
+            "Never wait on a chain of three or more synchronous calls. One slow service slows all of them.",
+            "Treat events as facts in the past tense: OrderPlaced, PaymentTaken. Never as commands: PlaceOrder."
+          ]
+        },
+        {
+          "type": "callout",
+          "variant": "info",
+          "text": "Kafka (a durable event log where messages are stored in order and kept for a time) is the common tool for events at scale. A simple queue (a first-in, first-out line) is fine for one producer and one consumer. The advanced tier compares them in depth."
+        }
+      ],
+      "diagram": {
+        "engine": "animated-svg",
+        "title": "A waiting request versus a stored event",
+        "caption": "Synchronous calls couple availability. Events decouple timing, but the result arrives eventually, not at once.",
+        "steps": [
+          {
+            "label": "Request",
+            "detail": "The browser calls the orders service. The orders service calls the stock service and waits."
+          },
+          {
+            "label": "Delay",
+            "detail": "The stock service is slow for ten seconds. The browser sees a spinner for ten seconds."
+          },
+          {
+            "label": "Event",
+            "detail": "The orders service saves the order and publishes OrderPlaced to Kafka."
+          },
+          {
+            "label": "Later",
+            "detail": "The stock service reads the event, reserves stock, and publishes StockReserved. No caller waited."
+          }
+        ],
+        "staticFrame": "Left: a chain of waiting calls. Right: a saved fact and a published event that others read later."
+      },
+      "examples": [
+        {
+          "title": "Write the fact first, then publish it",
+          "lang": "java",
+          "code": "public Order place(OrderCommand cmd) {\n    Order order = orders.save(cmd);\n    outbox.save(new OrderPlaced(order.id())); // same database commit\n    return order;\n}\n// A relay reads the outbox table and sends each row to Kafka once.",
+          "explain": "Saving the order and the event in one database commit prevents a lost event. The advanced tier explains this outbox pattern.",
+          "output": "The order exists even if Kafka is down for an hour. The relay sends it when Kafka returns."
+        }
+      ],
+      "useCases": {
+        "good": [
+          "A user action needs a yes-or-no answer right away",
+          "One service must react to a fact from another service",
+          "Work can happen minutes later without harm"
+        ],
+        "avoid": [
+          {
+            "when": "A long report that takes five minutes",
+            "instead": "A background job with a status call the user can poll",
+            "why": "A synchronous call that long will time out and waste connections."
+          },
+          {
+            "when": "Two services must agree at the same instant",
+            "instead": "Redesign so one service owns the decision",
+            "why": "Distributed transactions across services fail often and are hard to debug."
+          }
+        ]
+      },
+      "alternatives": {
+        "baseline": "Sync requests for answers, events for facts",
+        "rows": [
+          {
+            "approach": "HTTP request and reply",
+            "pros": [
+              "Simple to trace and debug",
+              "Answer is immediate"
+            ],
+            "cons": [
+              "Caller waits and fails when the callee fails"
+            ],
+            "performance": "One network hop per call",
+            "ecosystem": "Universal",
+            "bestFor": "Checks that gate a user action"
+          },
+          {
+            "approach": "Message queue (RabbitMQ, SQS)",
+            "pros": [
+              "Consumer can catch up later",
+              "Load smoothing"
+            ],
+            "cons": [
+              "Messages are gone once consumed",
+              "Ordering needs care"
+            ],
+            "performance": "Fast, store-and-forward",
+            "ecosystem": "Mature",
+            "bestFor": "Task hand-off between two services"
+          },
+          {
+            "approach": "Event log (Apache Kafka)",
+            "pros": [
+              "Many consumers read the same fact",
+              "Replay old events for a new service"
+            ],
+            "cons": [
+              "More moving parts to run",
+              "Retention needs a policy"
+            ],
+            "performance": "High throughput, batched",
+            "ecosystem": "Large ecosystem",
+            "bestFor": "Facts that many services react to"
+          }
+        ]
+      },
+      "references": [
+        {
+          "title": "Apache Kafka documentation — Introduction",
+          "url": "https://kafka.apache.org/documentation/",
+          "kind": "official"
+        },
+        {
+          "title": "Microsoft — Synchronous vs asynchronous communication",
+          "url": "https://learn.microsoft.com/en-us/azure/architecture/microservices/design/communication",
+          "kind": "official"
+        },
+        {
+          "title": "microservices.io — Event-driven architecture",
+          "url": "https://microservices.io/patterns/data/event-driven-architecture.html",
+          "kind": "article"
+        }
+      ],
+      "terminal": {
+        "welcome": "Try Kafka commands in the simulator. Real output depends on your broker.",
+        "cwd": {
+          "linux": "~/shop",
+          "windows": "C:\\Users\\learner\\shop"
+        },
+        "commands": [
+          {
+            "name": "Make a topic for order facts",
+            "description": "Make a topic for order facts",
+            "linux": "kafka-topics.sh --create --topic orders --bootstrap-server localhost:9092",
+            "windows": "kafka-topics.bat --create --topic orders --bootstrap-server localhost:9092",
+            "output": "Created topic orders."
+          },
+          {
+            "name": "List topics",
+            "description": "List topics",
+            "linux": "kafka-topics.sh --list --bootstrap-server localhost:9092",
+            "windows": "kafka-topics.bat --list --bootstrap-server localhost:9092",
+            "output": "orders\npayments"
+          },
+          {
+            "name": "Send one event",
+            "description": "Send one event",
+            "linux": "echo \"order-42 placed\" | kafka-console-producer.sh --topic orders --bootstrap-server localhost:9092",
+            "windows": "echo \"order-42 placed\" | kafka-console-producer.bat --topic orders --bootstrap-server localhost:9092",
+            "output": "(no output: one line was sent)",
+            "note": "PowerShell echo prints the text the same way, so the pipe works on both systems."
+          }
+        ]
+      }
+    },
+    {
+      "id": "b3-data-sql-and-nosql",
+      "title": "Data Per Service: SQL and NoSQL",
+      "category": "data",
+      "plainSummary": "Each service keeps its own data. A SQL database stores neat tables with strict rules. A NoSQL database stores flexible shapes and trades strict rules for speed and scale.",
+      "analogy": "A SQL table is a spreadsheet with typed columns and checks on every cell. A NoSQL document is a folder of papers in any shape the writer chose. The comparison stops at joins: folders do not join, so you design each folder to hold what one screen needs.",
+      "estimatedMinutes": 22,
+      "tags": [
+        "data",
+        "sql",
+        "nosql",
+        "postgres",
+        "mongodb"
+      ],
+      "explanation": [
+        {
+          "type": "p",
+          "text": "A relational database (SQL, a database that stores data in tables with relations between them) fits data with stable shape and strict rules: orders have lines, lines have prices, and totals must add up. PostgreSQL (a widely used SQL database) enforces types, unique keys, and foreign keys (rules that a value in one table must exist in another). Queries can join tables (combine rows from several tables) at read time, so the write shape stays clean."
+        },
+        {
+          "type": "code",
+          "lang": "sql",
+          "caption": "Relational shape for orders",
+          "code": "create table orders (\n  id bigint primary key,\n  customer_id bigint not null,\n  status text not null check (status in ('placed','paid','cancelled')),\n  total_cents bigint not null check (total_cents >= 0)\n);\ncreate table order_lines (\n  order_id bigint references orders(id),\n  sku text not null,\n  qty int not null check (qty > 0),\n  primary key (order_id, sku)\n);"
+        },
+        {
+          "type": "p",
+          "text": "A NoSQL database (a database family that relaxes table shape for scale or flexibility) fits other shapes. A document store such as MongoDB (a NoSQL store that keeps records as JSON-like documents) holds one order with its lines inside one record, which reads back in one lookup. A key-value store such as Redis (a fast in-memory store) holds a value by key and answers in milliseconds."
+        },
+        {
+          "type": "code",
+          "lang": "json",
+          "caption": "Document shape for the same order",
+          "code": "{\n  \"_id\": \"order-42\",\n  \"customerId\": 7,\n  \"status\": \"placed\",\n  \"lines\": [\n    { \"sku\": \"mug-blue\", \"qty\": 2, \"priceCents\": 1299 }\n  ],\n  \"totalCents\": 2598\n}"
+        },
+        {
+          "type": "h",
+          "text": "Choose by the questions the data must answer"
+        },
+        {
+          "type": "list",
+          "ordered": false,
+          "items": [
+            "Reports join orders, payments, and users? Start with SQL in the service that owns the facts.",
+            "One screen reads one whole record, and the shape changes often? A document store fits.",
+            "A value is read thousands of times per second and can be rebuilt? Cache it in Redis.",
+            "Money and stock counts must never be wrong? Prefer strict checks and transactions in that service."
+          ]
+        },
+        {
+          "type": "callout",
+          "variant": "warning",
+          "text": "NoSQL does not mean no rules. It means the database applies fewer rules, so your code must apply more. State the invariants (rules that must always hold) in code and in tests, or they will drift."
+        }
+      ],
+      "diagram": {
+        "engine": "animated-svg",
+        "title": "Tables with joins versus one document",
+        "caption": "SQL normalises writes and joins at read time. Documents pre-join at write time and read back whole.",
+        "steps": [
+          {
+            "label": "Write",
+            "detail": "A SQL service writes one row in orders and two rows in order_lines. A document service writes one record."
+          },
+          {
+            "label": "Read whole",
+            "detail": "The order page needs lines and total. SQL runs a join. The document reads one record."
+          },
+          {
+            "label": "Report",
+            "detail": "Finance joins orders to payments across services. SQL inside one service cannot join another service's tables."
+          },
+          {
+            "label": "Decide",
+            "detail": "Keep the source of truth in the owning service. Build a read model elsewhere if reports need joins."
+          }
+        ],
+        "staticFrame": "Left: two tables and a join arrow. Right: one document containing the lines."
+      },
+      "examples": [
+        {
+          "title": "One aggregate, one record",
+          "lang": "java",
+          "code": "// Document store: the order and its lines travel together.\nOrderDoc doc = new OrderDoc(\"order-42\", 7, \"placed\", List.of(\n    new Line(\"mug-blue\", 2, 1299)));\ndoc.totalCents = doc.lines().stream()\n    .mapToLong(l -> (long) l.qty() * l.priceCents()).sum();\norders.insert(doc); // one write, one consistent record",
+          "explain": "The total is computed by trusted code before the write, because the store will not check it for you.",
+          "output": "Reading order-42 returns the whole order, lines included, in one lookup."
+        }
+      ],
+      "useCases": {
+        "good": [
+          "Strict rules, joins, and money maths",
+          "A record read whole by one screen, with a changing shape",
+          "Caching a hot, rebuildable value"
+        ],
+        "avoid": [
+          {
+            "when": "Ad-hoc joins across many entity types",
+            "instead": "A relational database",
+            "why": "Documents force you to copy data into every shape, and copies disagree."
+          },
+          {
+            "when": "Strong multi-row transactions as the core need",
+            "instead": "A relational database",
+            "why": "Most NoSQL stores limit transactions or make them expensive."
+          }
+        ]
+      },
+      "alternatives": {
+        "baseline": "Relational tables versus documents and key-value stores",
+        "rows": [
+          {
+            "approach": "PostgreSQL (SQL)",
+            "pros": [
+              "Strict types and checks",
+              "Joins and transactions",
+              "Rich reporting"
+            ],
+            "cons": [
+              "Schema changes need migrations",
+              "Horizontal scale needs care"
+            ],
+            "performance": "Strong on one node, proven at large scale",
+            "ecosystem": "Very large, mature",
+            "bestFor": "Orders, payments, ledgers"
+          },
+          {
+            "approach": "MongoDB (documents)",
+            "pros": [
+              "Flexible shape",
+              "Whole-record reads",
+              "Easy horizontal scaling in replica sets"
+            ],
+            "cons": [
+              "Joins are manual",
+              "Rules live in your code"
+            ],
+            "performance": "Fast whole-record reads",
+            "ecosystem": "Large ecosystem",
+            "bestFor": "Product catalogues, profiles, event payloads"
+          },
+          {
+            "approach": "Redis (key-value)",
+            "pros": [
+              "Microsecond to millisecond reads",
+              "Built-in expiry and locks"
+            ],
+            "cons": [
+              "Memory-bound unless persisted",
+              "Weak query language"
+            ],
+            "performance": "Fastest reads",
+            "ecosystem": "Universal for caches",
+            "bestFor": "Cache, sessions, rates, locks"
+          }
+        ]
+      },
+      "references": [
+        {
+          "title": "PostgreSQL documentation",
+          "url": "https://www.postgresql.org/docs/current/index.html",
+          "kind": "official"
+        },
+        {
+          "title": "MongoDB manual",
+          "url": "https://www.mongodb.com/docs/manual/",
+          "kind": "official"
+        },
+        {
+          "title": "Redis documentation",
+          "url": "https://redis.io/docs/latest/",
+          "kind": "official"
+        }
+      ],
+      "terminal": {
+        "welcome": "Try database commands in the simulator.",
+        "cwd": {
+          "linux": "~/shop",
+          "windows": "C:\\Users\\learner\\shop"
+        },
+        "commands": [
+          {
+            "name": "Create the orders table",
+            "description": "Create the orders table",
+            "linux": "psql -t -c \"create table orders (id bigint primary key, status text);\"",
+            "windows": "psql -t -c \"create table orders (id bigint primary key, status text);\"",
+            "output": "CREATE TABLE"
+          },
+          {
+            "name": "Insert one order",
+            "description": "Insert one order",
+            "linux": "psql -t -c \"insert into orders values (42, 'placed');\"",
+            "windows": "psql -t -c \"insert into orders values (42, 'placed');\"",
+            "output": "INSERT 0 1"
+          },
+          {
+            "name": "Read it back",
+            "description": "Read it back",
+            "linux": "psql -t -c \"select id, status from orders;\"",
+            "windows": "psql -t -c \"select id, status from orders;\"",
+            "output": " 42 | placed"
+          }
+        ]
+      }
+    },
+    {
+      "id": "b4-podman-containers",
+      "title": "Podman: Run a Service in a Box",
+      "category": "runtime",
+      "plainSummary": "Podman runs a program and everything it needs inside a sealed box called a container, without a central server process.",
+      "analogy": "A container is a shipping container for software. The container is the same size box, but the contents differ. The comparison stops at the ship: the port crane is the engine, and Podman is a crane with no central office.",
+      "estimatedMinutes": 20,
+      "tags": [
+        "podman",
+        "containers",
+        "images",
+        "oci"
+      ],
+      "explanation": [
+        {
+          "type": "p",
+          "text": "A container (a sealed box that holds a program and its files) runs the same on a laptop and on a server. An image (a saved snapshot of the box before it runs) is built once and started many times. Podman (a container engine from the Red Hat family that runs without a daemon, a background server process) builds and runs these boxes."
+        },
+        {
+          "type": "code",
+          "lang": "bash",
+          "caption": "Build and run one service",
+          "linux": "podman build -t orders:1.0 . && podman run -d --name orders -p 8080:8080 orders:1.0",
+          "windows": "podman build -t orders:1.0 .; podman run -d --name orders -p 8080:8080 orders:1.0"
+        },
+        {
+          "type": "p",
+          "text": "A Containerfile (the build recipe, also called a Dockerfile in other tools) lists the base image, the files to copy, and the start command. Keep the recipe small and layered. Copy dependency files first so a code change does not rebuild everything. Run the process as a non-root user (a user without full system rights) so a fault in the program gives an attacker less power."
+        },
+        {
+          "type": "code",
+          "lang": "text",
+          "caption": "A small Containerfile for a Java service",
+          "code": "FROM docker.io/library/eclipse-temurin:21-jre\nWORKDIR /app\nCOPY target/orders.jar app.jar\nUSER 1000\nEXPOSE 8080\nENTRYPOINT [\"java\", \"-jar\", \"app.jar\"]"
+        },
+        {
+          "type": "h",
+          "text": "The commands you will use daily"
+        },
+        {
+          "type": "list",
+          "ordered": false,
+          "items": [
+            "podman ps shows running containers. podman logs orders shows what a service printed.",
+            "podman exec -it orders sh opens a shell inside a running box for inspection.",
+            "podman volume holds data across container restarts. Containers are replaced often; volumes persist.",
+            "Pods (a group of containers that share networking on one host) matter when you move to Kubernetes."
+          ]
+        },
+        {
+          "type": "callout",
+          "variant": "info",
+          "text": "Podman writes containers that follow the OCI standard (the open container format shared by Docker and Kubernetes). A box built for Podman runs under Kubernetes with no change. The deep tier uses that fact."
+        }
+      ],
+      "diagram": {
+        "engine": "animated-svg",
+        "title": "Build once, run anywhere",
+        "caption": "The image is immutable. Each start makes a fresh container from the same snapshot.",
+        "steps": [
+          {
+            "label": "Write",
+            "detail": "You write a Containerfile and the service code in one folder."
+          },
+          {
+            "label": "Build",
+            "detail": "podman build stamps out image orders:1.0. The image includes the runtime and your jar."
+          },
+          {
+            "label": "Run",
+            "detail": "podman run -p 8080:8080 starts it. Your machine now answers on port 8080."
+          },
+          {
+            "label": "Replace",
+            "detail": "Build orders:1.1 and start it on port 8081. The old box still runs until you stop it."
+          }
+        ],
+        "staticFrame": "Source folder, arrow to image, arrow to two running containers on different ports."
+      },
+      "examples": [
+        {
+          "title": "Same box, laptop and server",
+          "lang": "bash",
+          "code": "podman build -t orders:1.0 .           # build the box\npodman run -d -p 8080:8080 orders:1.0  # start one copy\ncurl -s localhost:8080/health          # proves it answers",
+          "explain": "The health path is a small URL that returns ok when the service is ready. Kubernetes uses the same idea.",
+          "output": "curl prints ok. The same commands work on a Linux server and in Podman Desktop on Windows."
+        }
+      ],
+      "useCases": {
+        "good": [
+          "One service must run the same on a laptop and in production",
+          "You need to replace a running copy without stopping the old one first"
+        ],
+        "avoid": [
+          {
+            "when": "A ten-line script you run once",
+            "instead": "Run it directly with its interpreter",
+            "why": "A container adds build and start steps for no reuse."
+          },
+          {
+            "when": "Software that needs host devices or a full desktop",
+            "instead": "Install it on the host, or use a virtual machine (a whole emulated computer)",
+            "why": "Containers share the host kernel and cannot fake a full machine."
+          }
+        ]
+      },
+      "alternatives": {
+        "baseline": "Podman containers versus other packaging",
+        "rows": [
+          {
+            "approach": "Podman",
+            "pros": [
+              "No daemon to manage",
+              "Rootless by default",
+              "OCI standard, runs in Kubernetes"
+            ],
+            "cons": [
+              "Smaller community than Docker"
+            ],
+            "performance": "Build and start in seconds",
+            "ecosystem": "Red Hat ecosystem, growing fast",
+            "bestFor": "Developer machines and Linux hosts"
+          },
+          {
+            "approach": "Docker Engine",
+            "pros": [
+              "Largest community and tutorials",
+              "Same image format"
+            ],
+            "cons": [
+              "Daemon runs as root by default",
+              "Licensing terms for large firms"
+            ],
+            "performance": "Same speed class",
+            "ecosystem": "Largest",
+            "bestFor": "Teams already on Docker tooling"
+          },
+          {
+            "approach": "Virtual machines",
+            "pros": [
+              "Strong isolation, any operating system"
+            ],
+            "cons": [
+              "Minutes to boot",
+              "Gigabytes per machine"
+            ],
+            "performance": "Slow start, heavy memory",
+            "ecosystem": "Cloud vendor managed",
+            "bestFor": "Everywhere"
+          }
+        ]
+      },
+      "references": [
+        {
+          "title": "Podman documentation — Getting started",
+          "url": "https://docs.podman.io/en/latest/",
+          "kind": "official"
+        },
+        {
+          "title": "Open Container Initiative specifications",
+          "url": "https://opencontainers.org/",
+          "kind": "official"
+        },
+        {
+          "title": "Podman Desktop",
+          "url": "https://podman-desktop.io/",
+          "kind": "official"
+        }
+      ],
+      "terminal": {
+        "welcome": "Run container commands in the simulator. Nothing starts for real.",
+        "cwd": {
+          "linux": "~/shop",
+          "windows": "C:\\Users\\learner\\shop"
+        },
+        "commands": [
+          {
+            "name": "Build the orders image",
+            "description": "Build the orders image",
+            "linux": "podman build -t orders:1.0 .",
+            "windows": "podman build -t orders:1.0 .",
+            "output": "Successfully tagged localhost/orders:1.0"
+          },
+          {
+            "name": "Start one container",
+            "description": "Start one container",
+            "linux": "podman run -d --name orders -p 8080:8080 orders:1.0",
+            "windows": "podman run -d --name orders -p 8080:8080 orders:1.0",
+            "output": "a1b2c3d4 (container id printed)"
+          },
+          {
+            "name": "See it running",
+            "description": "See it running",
+            "linux": "podman ps",
+            "windows": "podman ps",
+            "output": "CONTAINER ID  IMAGE        STATUS\norders        localhost/orders:1.0  Up 5 seconds"
+          },
+          {
+            "name": "Read its logs",
+            "description": "Read its logs",
+            "linux": "podman logs orders",
+            "windows": "podman logs orders",
+            "output": "orders service started on port 8080",
+            "note": "On Windows the same Podman commands work; the path separator differs only in file paths."
+          }
+        ]
+      }
+    },
+    {
+      "id": "b5-first-service-health-config",
+      "title": "Your First Service: Health, Config, and Logs",
+      "category": "foundations",
+      "plainSummary": "A service is ready to use when it can answer a health check, read its settings from outside its code, and write clear logs.",
+      "analogy": "A new shop needs a door sign that says open, a keys box for the safe combination, and a notebook of the day's events. The comparison stops at people: checks and logs are read by machines thousands of times a day.",
+      "estimatedMinutes": 20,
+      "tags": [
+        "health",
+        "config",
+        "logs",
+        "spring-boot",
+        "go"
+      ],
+      "explanation": [
+        {
+          "type": "p",
+          "text": "A health endpoint (a URL that reports whether the service can work) lets other programs decide if it is safe to send traffic. Liveness (the process is alive) differs from readiness (dependencies are reachable and the service can take work). Kubernetes restarts a dead process but stops sending traffic to a not-ready one."
+        },
+        {
+          "type": "code",
+          "lang": "java",
+          "caption": "Health endpoints in Spring Boot",
+          "code": "// Actuator exposes /actuator/health with liveness and readiness groups.\n// GET /actuator/health/liveness  -> DOWN means restart the process.\n// GET /actuator/health/readiness -> DOWN means stop sending traffic.\n{\"status\":\"UP\",\"components\":{\"db\":{\"status\":\"UP\"}}}"
+        },
+        {
+          "type": "p",
+          "text": "Configuration (settings such as ports, database addresses, and feature flags) must live outside the code. The twelve-factor idea (a set of rules for portable services) says: build once, configure each environment by values. Environment variables (name-value pairs the operating system hands to the process) are the standard channel. Secrets (passwords and keys) belong in a secret store, never in the image or in source control. The advanced tier covers the config server in full."
+        },
+        {
+          "type": "code",
+          "lang": "go",
+          "caption": "Read settings from the environment",
+          "code": "package main\n\nimport (\n    \"log\"\n    \"os\"\n)\n\nfunc main() {\n    port := os.Getenv(\"PORT\")          // set by the platform, not by code\n    if port == \"\" { port = \"8080\" }     // a sane default for local runs\n    dbURL := os.Getenv(\"ORDERS_DB_URL\") // required: fail fast if missing\n    if dbURL == \"\" { log.Fatal(\"ORDERS_DB_URL is required\") }\n    log.Printf(\"orders starting on port %s\", port)\n}"
+        },
+        {
+          "type": "h",
+          "text": "Logs that help at 3 a.m."
+        },
+        {
+          "type": "list",
+          "ordered": false,
+          "items": [
+            "Log one line per fact, with a request id (a code that ties calls together).",
+            "Log at info for normal facts, warn for recoverable faults, error for failures.",
+            "Never log passwords, card numbers, or full request bodies.",
+            "Log to standard output. The platform collects it; the service does not manage files."
+          ]
+        },
+        {
+          "type": "callout",
+          "variant": "warning",
+          "text": "A health check that calls a slow database can mark a healthy service as dead and cause a restart loop. Keep liveness cheap and local. Put dependency checks in readiness only."
+        }
+      ],
+      "diagram": {
+        "engine": "animated-svg",
+        "title": "Health, settings, and log lines",
+        "caption": "Readiness gates traffic. Settings arrive from outside. Logs carry a request id across services.",
+        "steps": [
+          {
+            "label": "Start",
+            "detail": "The process reads PORT and ORDERS_DB_URL from the environment."
+          },
+          {
+            "label": "Check",
+            "detail": "A caller asks /health/readiness. The service pings its database and answers UP."
+          },
+          {
+            "label": "Work",
+            "detail": "A request arrives with id req-9. Every log line carries req-9."
+          },
+          {
+            "label": "Fail",
+            "detail": "The database drops. Readiness answers DOWN. Traffic stops, but the process stays alive to recover."
+          }
+        ],
+        "staticFrame": "Process reads settings, health endpoint flips between UP and DOWN, log lines carry one request id."
+      },
+      "examples": [
+        {
+          "title": "Fail fast on missing settings",
+          "lang": "go",
+          "code": "dbURL := os.Getenv(\"ORDERS_DB_URL\")\nif dbURL == \"\" {\n    log.Fatal(\"ORDERS_DB_URL is required\") // crash now, loudly, with a fixable message\n}",
+          "explain": "A service that starts with an empty database address fails later in confusing ways. Crashing at boot is cheaper.",
+          "output": "With no variable set, the program exits at once and prints the message above."
+        }
+      ],
+      "useCases": {
+        "good": [
+          "A platform must know when to send traffic or restart you",
+          "The same image runs on a laptop, staging, and production"
+        ],
+        "avoid": [
+          {
+            "when": "Hard-coding the production database address in code",
+            "instead": "Environment variables per environment",
+            "why": "One image cannot serve two environments, and secrets leak into source control."
+          },
+          {
+            "when": "Deep health checks in liveness",
+            "instead": "Cheap liveness, dependency-aware readiness",
+            "why": "A database blip would restart every service at once."
+          }
+        ]
+      },
+      "alternatives": {
+        "baseline": "External config versus built-in settings",
+        "rows": [
+          {
+            "approach": "Environment variables",
+            "pros": [
+              "Works in every runtime",
+              "No extra server"
+            ],
+            "cons": [
+              "Values are fixed at start",
+              "Many variables get messy"
+            ],
+            "performance": "Instant local read",
+            "ecosystem": "Universal",
+            "bestFor": "Most services, most of the time"
+          },
+          {
+            "approach": "Config server (Spring Cloud Config, etcd)",
+            "pros": [
+              "Change without restart for some keys",
+              "One audit trail"
+            ],
+            "cons": [
+              "Another service to run and secure"
+            ],
+            "performance": "Network call at start, cached after",
+            "ecosystem": "Mature",
+            "bestFor": "Many services sharing settings"
+          },
+          {
+            "approach": "Files mounted at start",
+            "pros": [
+              "Simple, visible in Kubernetes",
+              "Versioned with the release"
+            ],
+            "cons": [
+              "Restart needed to change"
+            ],
+            "performance": "Instant local read",
+            "ecosystem": "Kubernetes native",
+            "bestFor": "Platforms that prefer Git-managed files"
+          }
+        ]
+      },
+      "references": [
+        {
+          "title": "Spring Boot Actuator health",
+          "url": "https://docs.spring.io/spring-boot/reference/actuator/health.html",
+          "kind": "official"
+        },
+        {
+          "title": "Kubernetes — Configure liveness, readiness and startup probes",
+          "url": "https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/",
+          "kind": "official"
+        },
+        {
+          "title": "The Twelve-Factor App — Config",
+          "url": "https://12factor.net/config",
+          "kind": "article"
+        }
+      ],
+      "terminal": {
+        "welcome": "Check health and settings in the simulator.",
+        "cwd": {
+          "linux": "~/shop",
+          "windows": "C:\\Users\\learner\\shop"
+        },
+        "commands": [
+          {
+            "name": "Set a port variable",
+            "description": "Set a port variable",
+            "linux": "export PORT=8080",
+            "windows": "$env:PORT='8080'",
+            "output": "(no output: the variable is set for this shell)",
+            "note": "PowerShell sets variables with $env:NAME, not export."
+          },
+          {
+            "name": "Ask for readiness",
+            "description": "Ask for readiness",
+            "linux": "curl -s localhost:8080/actuator/health/readiness",
+            "windows": "curl.exe -s http://localhost:8080/actuator/health/readiness",
+            "output": "{\"status\":\"UP\"}"
+          },
+          {
+            "name": "Read the last logs",
+            "description": "Read the last logs",
+            "linux": "podman logs --tail 5 orders",
+            "windows": "podman logs --tail 5 orders",
+            "output": "req-9 POST /orders 201 (12 ms)"
+          }
+        ]
+      }
+    }
+  ]
+}

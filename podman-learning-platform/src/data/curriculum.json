@@ -1,0 +1,3518 @@
+{
+  "meta": {
+    "topic": "Podman",
+    "slug": "podman",
+    "documentedVersion": "5.x (Podman 5.2)",
+    "generatedAt": "2026-12-11",
+    "authorNote": "Covers the daemonless architecture, rootless containers, Quadlet, builds and registries, security, OCI runtime internals, and networking, plus a Kubernetes hand-off track using kind. Cluster administration beyond a local kind cluster (upgrades, HA, cloud networking) remains out of scope."
+  },
+  "tiers": [
+    {
+      "id": "basic",
+      "title": "Basic — Foundations",
+      "level": 1,
+      "summary": "After this tier you can install Podman, run and inspect containers, persist data, expose ports, and group containers into pods.",
+      "assumes": "Comfort with a Linux shell and basic networking concepts. No container experience required.",
+      "modules": [
+        {
+          "id": "b1-what-is-podman",
+          "title": "What Podman Is and Why It Has No Daemon",
+          "estimatedMinutes": 16,
+          "tags": [
+            "architecture",
+            "core",
+            "install"
+          ],
+          "explanation": [
+            {
+              "type": "p",
+              "text": "Podman is an OCI-compliant container engine that runs containers as ordinary child processes of the user who started them. There is no long-running daemon: `podman run` talks to the kernel directly, creates namespaces and cgroups, then starts a monitor process called `conmon` that owns the container's console and exit status. When the command returns, nothing is left running except the container itself."
+            },
+            {
+              "type": "p",
+              "text": "The daemonless model changes the security story. With Docker, every client talks to a root-owned socket, so membership in the `docker` group is effectively root. Podman can run entirely as an unprivileged user: user namespaces map your UID to UID 0 inside the container, and the kernel enforces the boundary. Rootless is the default for non-root users, not an optional mode."
+            },
+            {
+              "type": "code",
+              "lang": "bash",
+              "caption": "Install and confirm the engine is usable without sudo",
+              "linux": "# Fedora / RHEL family\nsudo dnf install -y podman\n\n# Debian / Ubuntu\nsudo apt install -y podman\n\n# macOS and Windows run a small Linux VM\npodman machine init\npodman machine start\n\npodman info --format '{{.Host.Security.Rootless}}'\npodman run --rm docker.io/library/alpine:3.20 echo hello",
+              "windows": "# Windows: Podman runs inside a small WSL2 machine\nwinget install -e --id RedHat.Podman\n\npodman machine init\npodman machine start\n\npodman info --format '{{.Host.Security.Rootless}}'\npodman run --rm docker.io/library/alpine:3.20 echo hello"
+            },
+            {
+              "type": "h",
+              "text": "Images, containers, and the OCI contract"
+            },
+            {
+              "type": "p",
+              "text": "An image is a stack of read-only layers plus a JSON manifest; a container is that stack mounted with one writable layer on top. Podman stores images in `containers-storage`, a local content-addressed store, and pulls them from any registry that speaks the OCI distribution API — Docker Hub, Quay, GHCR, or a private Harbor."
+            },
+            {
+              "type": "list",
+              "ordered": false,
+              "items": [
+                "`podman` — the CLI and the libpod engine, built into one binary.",
+                "`conmon` — a tiny per-container supervisor that survives the CLI exiting and records exit codes.",
+                "`crun` (default) or `runc` — the OCI runtime that performs the clone, pivot_root, and exec.",
+                "`netavark` + `aardvark-dns` — network setup and container DNS since Podman 4.0.",
+                "`buildah` and `skopeo` — image building and registry copying, shared with Podman's own code."
+              ]
+            },
+            {
+              "type": "callout",
+              "variant": "info",
+              "text": "`podman` and `docker` commands are largely interchangeable for the common verbs. `alias docker=podman` works for most daily use, but anything that relies on a background daemon, Docker Swarm, or `docker compose` plugins needs a compatibility layer."
+            },
+            {
+              "type": "callout",
+              "variant": "warning",
+              "text": "Do not run a rootless Podman command through `sudo` out of habit. It silently switches to rootful mode, which uses a different image store, different volumes, and a different network namespace — the container you started a minute ago will appear to have vanished."
+            }
+          ],
+          "diagram": {
+            "engine": "animated-svg",
+            "title": "A Podman run with no daemon",
+            "caption": "The CLI is the engine process: it sets up namespaces, spawns conmon, then execs the OCI runtime. Nothing is left behind after exit except conmon's record.",
+            "steps": [
+              {
+                "label": "CLI invoked",
+                "detail": "`podman run` starts as your user. It resolves the image from containers-storage or pulls it via the registry API."
+              },
+              {
+                "label": "Sandbox built",
+                "detail": "libpod creates user, mount, PID, network, UTS, IPC, and cgroup namespaces, then mounts the image layers read-only."
+              },
+              {
+                "label": "conmon spawned",
+                "detail": "conmon opens the console socket and attaches to the container's stdio, so the container keeps running after the CLI exits."
+              },
+              {
+                "label": "Runtime execs",
+                "detail": "crun joins the namespaces, pivots to the merged rootfs, drops capabilities, and execs the entrypoint as PID 1."
+              },
+              {
+                "label": "Exit recorded",
+                "detail": "conmon reaps the container, writes the exit code to the state database, and exits. No supervisor daemon remains."
+              }
+            ],
+            "staticFrame": "Static five-stage pipeline: CLI, namespaces, conmon, crun exec, exit code recorded — with no daemon box anywhere."
+          },
+          "examples": [
+            {
+              "title": "A disposable web server, rootless",
+              "lang": "bash",
+              "code": "podman run --rm -d \\\n  --name demo \\\n  -p 8080:80 \\\n  docker.io/library/nginx:1.27-alpine\n\ncurl -sI http://localhost:8080 | head -n 1\npodman ps --format '{{.Names}} {{.Status}}'\npodman logs demo | tail -n 3\npodman stop demo",
+              "explain": "Port 8080 is bound by a rootless helper, not by root. The container runs until stopped; `--rm` removes it afterwards.",
+              "output": "HTTP/1.1 200 OK"
+            },
+            {
+              "title": "Prove the container is a normal process",
+              "lang": "bash",
+              "explain": "The container's PID is a real host PID owned by your UID. There is no daemon in the path between you and the kernel.",
+              "linux": "podman run -d --name sleeper docker.io/library/alpine:3.20 sleep 600\npodman inspect --format '{{.State.Pid}}' sleeper\nps -o pid,user,comm -p \"$(podman inspect --format '{{.State.Pid}}' sleeper)\"",
+              "windows": "podman run -d --name sleeper docker.io/library/alpine:3.20 sleep 600\npodman inspect --format '{{.State.Pid}}' sleeper\n# The process lives inside the Podman machine, so look there:\npodman machine ssh \"ps -o pid,user,comm -p $(podman inspect sleeper --format '{{.State.Pid}}')\""
+            }
+          ],
+          "useCases": {
+            "good": [
+              "Developer laptops and CI runners where a root daemon is unavailable or undesirable",
+              "Multi-user hosts where each user needs isolated containers without a shared root socket",
+              "Systemd-managed services via Quadlet, where containers should be ordinary units",
+              "Edge and appliance deployments that cannot afford a long-running control plane"
+            ],
+            "avoid": [
+              {
+                "when": "You need Docker Swarm orchestration",
+                "instead": "Docker Engine with Swarm mode, or Kubernetes",
+                "why": "Podman implements the container runtime and pod model, not a multi-node orchestrator."
+              },
+              {
+                "when": "Tooling hard-codes the Docker daemon API at build time",
+                "instead": "Podman's Docker-compatible socket, or keep Docker",
+                "why": "The compatibility socket covers the common API but not every daemon-specific endpoint or build feature."
+              }
+            ]
+          },
+          "alternatives": {
+            "baseline": "Podman",
+            "rows": [
+              {
+                "approach": "Docker Engine",
+                "pros": [
+                  "Largest ecosystem and documentation",
+                  "Mature Compose and BuildKit integration",
+                  "Familiar to most teams"
+                ],
+                "cons": [
+                  "Root daemon and root-equivalent socket",
+                  "Single point of failure for every container"
+                ],
+                "performance": "Comparable; daemon adds a small API hop but no runtime overhead",
+                "ecosystem": "Largest container ecosystem",
+                "bestFor": "Teams standardised on Docker tooling and willing to run a daemon"
+              },
+              {
+                "approach": "containerd + nerdctl",
+                "pros": [
+                  "Used by Kubernetes, so the runtime is battle-tested",
+                  "Fine-grained namespaces",
+                  "Small footprint"
+                ],
+                "cons": [
+                  "CLI is less complete than Podman's",
+                  "Rootless setup is more manual"
+                ],
+                "performance": "Lowest overhead; no extra supervisor beyond containerd",
+                "ecosystem": "Strong in Kubernetes, thinner in developer tooling",
+                "bestFor": "Kubernetes nodes and low-level runtime work"
+              },
+              {
+                "approach": "Kubernetes with CRI-O",
+                "pros": [
+                  "Scheduling, self-healing, and multi-node by design",
+                  "Declarative desired state"
+                ],
+                "cons": [
+                  "Control plane to operate",
+                  "Heavy for a single host"
+                ],
+                "performance": "Control plane overhead, amortised across the cluster",
+                "ecosystem": "Cloud-native standard",
+                "bestFor": "Multi-node production workloads, not a laptop"
+              }
+            ]
+          },
+          "references": [
+            {
+              "title": "Podman documentation",
+              "url": "https://podman.io/docs",
+              "kind": "official"
+            },
+            {
+              "title": "libpod repository (Podman source)",
+              "url": "https://github.com/containers/podman",
+              "kind": "source"
+            },
+            {
+              "title": "OCI Runtime Specification",
+              "url": "https://github.com/opencontainers/runtime-spec",
+              "kind": "spec"
+            },
+            {
+              "title": "Rootless Podman tutorial",
+              "url": "https://github.com/containers/podman/blob/main/docs/tutorials/rootless_tutorial.md",
+              "kind": "official"
+            }
+          ],
+          "plainSummary": "Podman runs containers as normal programs that belong to you. It has no background service to start or protect. You can use it without root, and each container is just a process you can watch and stop.",
+          "analogy": "Think of a container as a lunchbox. The image is the packed lunch, the container is the box you open and eat from, and nothing keeps running once you close it.",
+          "terminal": {
+            "welcome": "Try the Podman commands from this lesson. Type help to see what is available.",
+            "cwd": {
+              "linux": "~",
+              "windows": "C:\\Users\\learner"
+            },
+            "commands": [
+              {
+                "name": "Check the Podman version",
+                "linux": "podman --version",
+                "windows": "podman --version",
+                "output": "podman version 5.2.3"
+              },
+              {
+                "name": "Ask whether the engine is rootless",
+                "linux": "podman info --format '{{.Host.Security.Rootless}}'",
+                "windows": "podman info --format '{{.Host.Security.Rootless}}'",
+                "output": "true"
+              },
+              {
+                "name": "Run a throwaway container",
+                "linux": "podman run --rm docker.io/library/alpine:3.20 echo hello",
+                "windows": "podman run --rm docker.io/library/alpine:3.20 echo hello",
+                "output": "Resolving \"alpine\" using unqualified-search registries\nhello"
+              },
+              {
+                "name": "See how many containers are running",
+                "linux": "podman ps --format '{{.Names}}'",
+                "windows": "podman ps --format '{{.Names}}'",
+                "output": "(no output: the throwaway container already exited)"
+              }
+            ]
+          }
+        },
+        {
+          "id": "b2-images-and-containers",
+          "title": "Images, Containers, and the Lifecycle",
+          "estimatedMinutes": 18,
+          "tags": [
+            "images",
+            "lifecycle",
+            "commands"
+          ],
+          "explanation": [
+            {
+              "type": "p",
+              "text": "Every image reference has four parts: registry, repository, tag, and optionally a digest. `docker.io/library/nginx:1.27` means registry `docker.io`, repo `library/nginx`, tag `1.27`. Omitting the registry falls back to the list in `registries.conf`; short names such as `alpine` are resolved through those search registries rather than being a special Docker Hub syntax."
+            },
+            {
+              "type": "p",
+              "text": "A container moves through a small state machine: created, running, paused, stopped, and removed. `podman create` allocates the writable layer and config without starting anything; `podman start` runs it; `podman rm` deletes the layer. Stopping is not deleting — stopped containers and their writable layers remain until removed."
+            },
+            {
+              "type": "code",
+              "lang": "bash",
+              "caption": "The lifecycle verbs you will use every day",
+              "code": "podman pull docker.io/library/postgres:16-alpine\npodman create --name pg -e POSTGRES_PASSWORD=dev \\\n  -v pgdata:/var/lib/postgresql/data postgres:16-alpine\npodman start pg\npodman exec -it pg psql -U postgres -c 'select version();'\npodman stop pg\npodman rm pg\npodman volume rm pgdata"
+            },
+            {
+              "type": "h",
+              "text": "Copying data in and out"
+            },
+            {
+              "type": "p",
+              "text": "`podman cp` works on running and stopped containers and is the right tool for one-off inspection. `podman export` flattens a container to a tar stream without image metadata; `podman save` writes a full image or container archive that can be loaded elsewhere. Prefer `save`/`load` when you need the image to stay runnable."
+            },
+            {
+              "type": "callout",
+              "variant": "warning",
+              "text": "Never treat a container's writable layer as storage. Recreating the container — which happens on every image update — discards it. Anything you care about belongs in a named volume or a bind mount."
+            },
+            {
+              "type": "callout",
+              "variant": "info",
+              "text": "`podman run --pull=newer` is the honest default for long-lived services: it checks the registry for a newer tag instead of silently reusing a months-old local image. `--pull=always` forces a check even when a local copy exists."
+            }
+          ],
+          "diagram": {
+            "engine": "animated-svg",
+            "title": "Image layers become a container",
+            "caption": "The image is immutable and shared; only the thin writable layer belongs to the container and disappears with it.",
+            "steps": [
+              {
+                "label": "Manifest",
+                "detail": "The tag resolves to a manifest listing layer digests and a config blob; the config holds env, entrypoint, and user."
+              },
+              {
+                "label": "Layers",
+                "detail": "Shared read-only layers are mounted from containers-storage. Two containers from one image share every layer."
+              },
+              {
+                "label": "Writable top",
+                "detail": "An overlay upper directory is added. Writes copy a file up from a lower layer on first modification."
+              },
+              {
+                "label": "Runtime config",
+                "detail": "libpod merges CLI flags with the image config and writes an OCI bundle: rootfs path, mounts, namespaces, caps."
+              },
+              {
+                "label": "Removal",
+                "detail": "`podman rm` deletes the upper directory. The image layers remain untouched and reusable."
+              }
+            ],
+            "staticFrame": "Static stack diagram: manifest, read-only layers, writable upper layer, OCI bundle, removal of only the upper layer."
+          },
+          "examples": [
+            {
+              "title": "Inspect what an image actually says",
+              "lang": "bash",
+              "code": "podman image inspect docker.io/library/redis:7-alpine \\\n  --format '{{.Config.Entrypoint}} {{.Config.Cmd}} user={{.Config.User}}'\npodman history docker.io/library/redis:7-alpine | head\npodman image tree docker.io/library/redis:7-alpine",
+              "explain": "`image tree` shows layer sizes and which instruction produced each one, which is how you find the 400 MB surprise in a build."
+            },
+            {
+              "title": "Move an image to an offline host",
+              "lang": "bash",
+              "code": "podman save -o app.tar docker.io/library/alpine:3.20\n# copy app.tar to the target, then:\npodman load -i app.tar\npodman image exists alpine:3.20 && echo present",
+              "explain": "`save` preserves the manifest, config, and all layers. `load` restores the same image ID on the other machine."
+            }
+          ],
+          "useCases": {
+            "good": [
+              "Reproducible toolchains pinned by digest in CI",
+              "Running databases locally with a named volume for data",
+              "Inspecting an unfamiliar image's entrypoint and user before deploying it"
+            ],
+            "avoid": [
+              {
+                "when": "You need to modify files inside a running container permanently",
+                "instead": "Rebuild the image with a Containerfile",
+                "why": "Changes live in the writable layer and vanish on recreation; the fix belongs in the image."
+              },
+              {
+                "when": "You are moving a container's filesystem between hosts regularly",
+                "instead": "A registry push/pull or a shared volume",
+                "why": "Export/import is a one-off migration tool, not a delivery mechanism."
+              }
+            ]
+          },
+          "alternatives": {
+            "baseline": "Podman images and containers",
+            "rows": [
+              {
+                "approach": "Docker Engine",
+                "pros": [
+                  "Same OCI images and verbs",
+                  "Deep third-party documentation"
+                ],
+                "cons": [
+                  "Daemon required",
+                  "Image store is separate from Podman's"
+                ],
+                "performance": "Equivalent",
+                "ecosystem": "Largest",
+                "bestFor": "Teams already standardised on Docker"
+              },
+              {
+                "approach": "Buildah",
+                "pros": [
+                  "Builds images without a container runtime",
+                  "Scriptable layer-level control"
+                ],
+                "cons": [
+                  "Not a runtime",
+                  "More commands for simple cases"
+                ],
+                "performance": "Faster builds for scripted layer work",
+                "ecosystem": "Red Hat ecosystem, complementary to Podman",
+                "bestFor": "CI image builds and fine-grained layer manipulation"
+              },
+              {
+                "approach": "nerdctl",
+                "pros": [
+                  "Docker-like CLI over containerd",
+                  "Shares the Kubernetes runtime"
+                ],
+                "cons": [
+                  "Fewer Podman-specific features such as pods and Quadlet",
+                  "Smaller community"
+                ],
+                "performance": "Equivalent",
+                "ecosystem": "Growing, Kubernetes-adjacent",
+                "bestFor": "containerd shops wanting a familiar CLI"
+              }
+            ]
+          },
+          "references": [
+            {
+              "title": "podman-run(1)",
+              "url": "https://docs.podman.io/en/latest/markdown/podman-run.1.html",
+              "kind": "official"
+            },
+            {
+              "title": "podman-image(1)",
+              "url": "https://docs.podman.io/en/latest/markdown/podman-image.1.html",
+              "kind": "official"
+            },
+            {
+              "title": "OCI Image Specification",
+              "url": "https://github.com/opencontainers/image-spec",
+              "kind": "spec"
+            },
+            {
+              "title": "containers-storage",
+              "url": "https://github.com/containers/storage",
+              "kind": "source"
+            }
+          ],
+          "plainSummary": "An image is a saved, read-only copy of a program and its files. A container is a running copy of that image with a small writable layer on top. You can delete the container and the image is still there.",
+          "analogy": "An image is a cookie cutter and a container is a cookie. You can bake many cookies from one cutter, and eating one cookie does not damage the cutter.",
+          "terminal": {
+            "welcome": "Pull, inspect, and run the same image. Type help for the command list.",
+            "cwd": {
+              "linux": "~",
+              "windows": "C:\\Users\\learner"
+            },
+            "commands": [
+              {
+                "name": "Pull a small image",
+                "linux": "podman pull docker.io/library/alpine:3.20",
+                "windows": "podman pull docker.io/library/alpine:3.20",
+                "output": "Trying to pull docker.io/library/alpine:3.20...\nGetting image source signatures\nCopying blob sha256:... done\nWriting manifest to image destination"
+              },
+              {
+                "name": "List local images",
+                "linux": "podman images",
+                "windows": "podman images",
+                "output": "REPOSITORY                  TAG     IMAGE ID      CREATED       SIZE\ndocker.io/library/alpine     3.20    9c6f07244728  2 weeks ago   7.8 MB"
+              },
+              {
+                "name": "Read the first lines of the image OS file",
+                "linux": "podman run --rm docker.io/library/alpine:3.20 cat /etc/os-release | head -n 2",
+                "windows": "podman run --rm docker.io/library/alpine:3.20 cat /etc/os-release | Select-Object -First 2",
+                "output": "NAME=\"Alpine Linux\"\nID=alpine"
+              }
+            ]
+          }
+        },
+        {
+          "id": "b3-volumes-and-networking",
+          "title": "Volumes, Bind Mounts, and Container Networking",
+          "estimatedMinutes": 18,
+          "tags": [
+            "volumes",
+            "networking",
+            "rootless"
+          ],
+          "explanation": [
+            {
+              "type": "p",
+              "text": "A named volume is a directory managed by Podman under the user's storage root; a bind mount maps an existing host path into the container. Named volumes are the default for service data because Podman owns the lifecycle and can copy image content into an empty volume. Bind mounts are for source code, config files, and host paths that must exist independently."
+            },
+            {
+              "type": "p",
+              "text": "Rootless containers complicate ownership. Your UID is mapped to container root, so a bind-mounted host directory owned by you appears as `root` inside. If the process runs as a non-root UID in the image, it cannot write unless you map that UID with `--userns=keep-id` or change ownership after entering the namespace with `podman unshare chown`."
+            },
+            {
+              "type": "code",
+              "lang": "bash",
+              "caption": "Volume versus bind mount, and the permission trap",
+              "linux": "# Named volume: Podman initialises it from the image if empty.\npodman run -d --name db \\\n  -v dbdata:/var/lib/postgresql/data \\\n  docker.io/library/postgres:16-alpine\n\n# Bind mount for live code, read-only where possible.\npodman run --rm -v \"$PWD/site:/usr/share/nginx/html:ro,Z\" \\\n  -p 8080:80 docker.io/library/nginx:1.27-alpine\n\n# Fix ownership inside the rootless mapping.\npodman unshare chown -R 1000:1000 \"$PWD/site\"",
+              "windows": "# Named volume: Podman initialises it from the image if empty.\npodman run -d --name db `\n  -v dbdata:/var/lib/postgresql/data `\n  docker.io/library/postgres:16-alpine\n\n# Bind mount for live code, read-only where possible.\npodman run --rm -v \"${PWD}/site:/usr/share/nginx/html:ro,Z\" `\n  -p 8080:80 docker.io/library/nginx:1.27-alpine\n\n# Fix ownership inside the Podman machine.\npodman machine ssh \"podman unshare chown -R 1000:1000 /home/user/site\""
+            },
+            {
+              "type": "h",
+              "text": "Networks and names"
+            },
+            {
+              "type": "p",
+              "text": "Default networking puts every container on a private network with outbound NAT, but containers cannot resolve each other by name. Creating a user-defined network changes that: `podman network create backend` gives every attached container an entry in aardvark-dns, so `postgres` resolves to the right address. Only publish ports for things that must be reachable from outside the host."
+            },
+            {
+              "type": "list",
+              "ordered": false,
+              "items": [
+                "`-p 8080:80` — publish container port 80 on host port 8080 over all interfaces.",
+                "`-p 127.0.0.1:8080:80` — bind only to loopback; the correct default for local services.",
+                "`--network backend` — attach to a named network with DNS-based service discovery.",
+                "`--network host` — share the host network stack; no port mapping and no isolation.",
+                "`--dns 1.1.1.1` — override resolver addresses for the container."
+              ]
+            },
+            {
+              "type": "callout",
+              "variant": "warning",
+              "text": "Rootless port numbers below 1024 need `net.ipv4.ip_unprivileged_port_start=0`, and the published port is bound by a helper process (`rootlessport`) rather than by the container. If `podman ps` says the port is published but nothing answers, check the helper's logs before blaming the app."
+            },
+            {
+              "type": "callout",
+              "variant": "info",
+              "text": "On SELinux hosts, `:z` relabels a shared bind mount for container access and `:Z` gives it a private label. Without either, the container sees `Permission denied` on files that are perfectly readable on the host."
+            }
+          ],
+          "diagram": {
+            "engine": "animated-svg",
+            "title": "How a published port reaches a rootless container",
+            "caption": "The packet never touches root: rootlessport listens on the host and forwards into the container's network namespace.",
+            "steps": [
+              {
+                "label": "Client connects",
+                "detail": "A request arrives at host port 8080, bound by the unprivileged rootlessport helper owned by your UID."
+              },
+              {
+                "label": "Namespace lookup",
+                "detail": "The helper finds the container's network namespace through its PID and enters it via setns."
+              },
+              {
+                "label": "Forward",
+                "detail": "Traffic is proxied to the container's veth address on port 80 inside the private network."
+              },
+              {
+                "label": "Reply",
+                "detail": "The response returns through the same proxy. The source address is rewritten, so the app sees the gateway, not the client."
+              }
+            ],
+            "staticFrame": "Static path: client to host:8080, rootlessport, veth, container:80, and the return path."
+          },
+          "examples": [
+            {
+              "title": "Two services that find each other by name",
+              "lang": "bash",
+              "code": "podman network create --subnet 10.89.0.0/24 backend\n\npodman run -d --name cache --network backend \\\n  docker.io/library/redis:7-alpine\n\npodman run --rm --network backend docker.io/library/alpine:3.20 \\\n  sh -c 'getent hosts cache && nc -z cache 6379 && echo reachable'",
+              "explain": "Both containers join `backend`; aardvark-dns answers `cache` with its address on that network. No ports are published to the host.",
+              "output": "10.89.0.2      cache\nreachable"
+            },
+            {
+              "title": "Give a container a fixed UID that matches the host",
+              "lang": "bash",
+              "explain": "`keep-id` maps your host UID to the same UID inside, so files written to the bind mount stay owned by you on the host.",
+              "linux": "mkdir -p data\npodman run --rm -it --userns=keep-id \\\n  -v \"$PWD/data:/work:Z\" \\\n  docker.io/library/alpine:3.20 \\\n  sh -c 'id -u && touch /work/ok && echo written'\nls -ln data/ok",
+              "windows": "New-Item -ItemType Directory -Force data | Out-Null\npodman run --rm -it --userns=keep-id `\n  -v \"${PWD}/data:/work:Z\" `\n  docker.io/library/alpine:3.20 `\n  sh -c 'id -u && touch /work/ok && echo written'\nGet-ChildItem data\\ok | Select-Object Name,Length"
+            }
+          ],
+          "useCases": {
+            "good": [
+              "Databases and caches that need data to outlive the container",
+              "Local development with source code bind-mounted read-only into a server container",
+              "Multi-container apps on a user-defined network using DNS names",
+              "Host services exposed only on loopback for security"
+            ],
+            "avoid": [
+              {
+                "when": "Two containers need to share files at high throughput",
+                "instead": "A single container, or a host directory with careful permissions",
+                "why": "Bind mounts and volumes cross the storage driver and add overhead; not every app tolerates it."
+              },
+              {
+                "when": "You need cross-host networking",
+                "instead": "Kubernetes CNI or a service mesh",
+                "why": "Podman networks are scoped to one host and do not span machines."
+              }
+            ]
+          },
+          "alternatives": {
+            "baseline": "Podman volumes and netavark",
+            "rows": [
+              {
+                "approach": "Docker volumes and bridge networks",
+                "pros": [
+                  "Same concepts",
+                  "Extensive tooling"
+                ],
+                "cons": [
+                  "Daemon-owned storage",
+                  "Root socket"
+                ],
+                "performance": "Equivalent",
+                "ecosystem": "Largest",
+                "bestFor": "Docker-centric teams"
+              },
+              {
+                "approach": "CNI plugins",
+                "pros": [
+                  "Wide plugin ecosystem",
+                  "Kubernetes-compatible"
+                ],
+                "cons": [
+                  "Removed as Podman's default in 4.0",
+                  "More moving parts for one host"
+                ],
+                "performance": "Comparable",
+                "ecosystem": "Legacy Podman and Kubernetes",
+                "bestFor": "Existing CNI-based deployments that have not migrated to netavark"
+              },
+              {
+                "approach": "Kubernetes Services and PVCs",
+                "pros": [
+                  "Cross-node discovery",
+                  "Declarative storage classes"
+                ],
+                "cons": [
+                  "Control plane required",
+                  "Overkill for one host"
+                ],
+                "performance": "Cluster overhead",
+                "ecosystem": "Cloud-native standard",
+                "bestFor": "Multi-node workloads"
+              }
+            ]
+          },
+          "references": [
+            {
+              "title": "podman-volume(1)",
+              "url": "https://docs.podman.io/en/latest/markdown/podman-volume.1.html",
+              "kind": "official"
+            },
+            {
+              "title": "podman-network(1)",
+              "url": "https://docs.podman.io/en/latest/markdown/podman-network.1.html",
+              "kind": "official"
+            },
+            {
+              "title": "netavark",
+              "url": "https://github.com/containers/netavark",
+              "kind": "source"
+            },
+            {
+              "title": "podman-unshare(1)",
+              "url": "https://docs.podman.io/en/latest/markdown/podman-unshare.1.html",
+              "kind": "official"
+            }
+          ],
+          "plainSummary": "A container loses its own files when it stops, so Podman gives you volumes to keep data safe. A volume lives outside the container, and a bind mount points at a folder on your machine. A published port lets other programs reach a service inside the container.",
+          "analogy": "A container's own files are like a hotel room: they are cleaned when you leave. A volume is your storage locker in the lobby, and a port is the room number you give visitors.",
+          "terminal": {
+            "welcome": "Volumes and ports are the two ways data crosses the container boundary.",
+            "cwd": {
+              "linux": "~/notesd",
+              "windows": "C:\\Users\\learner\\notesd"
+            },
+            "commands": [
+              {
+                "name": "Create a named volume",
+                "linux": "podman volume create dbdata",
+                "windows": "podman volume create dbdata",
+                "output": "dbdata"
+              },
+              {
+                "name": "List volumes",
+                "linux": "podman volume ls",
+                "windows": "podman volume ls",
+                "output": "DRIVER      VOLUME NAME\nlocal       dbdata"
+              },
+              {
+                "name": "Mount the current folder read-only",
+                "linux": "podman run --rm -v \"$PWD/site:/usr/share/nginx/html:ro,Z\" docker.io/library/nginx:1.27-alpine ls /usr/share/nginx/html",
+                "windows": "podman run --rm -v \"${PWD}/site:/usr/share/nginx/html:ro,Z\" docker.io/library/nginx:1.27-alpine ls /usr/share/nginx/html",
+                "output": "index.html"
+              },
+              {
+                "name": "Publish port 8080 on localhost",
+                "linux": "podman run -d --name web -p 127.0.0.1:8080:80 docker.io/library/nginx:1.27-alpine",
+                "windows": "podman run -d --name web -p 127.0.0.1:8080:80 docker.io/library/nginx:1.27-alpine",
+                "output": "3f1b9a2c7d4e8f0a1b2c3d4e5f60718293a4b5c6d7e8f90123456789abcdef0"
+              }
+            ]
+          }
+        },
+        {
+          "id": "b4-pods-and-compose",
+          "title": "Pods, Kubernetes YAML, and Compose Compatibility",
+          "estimatedMinutes": 17,
+          "tags": [
+            "pods",
+            "kubernetes",
+            "compose"
+          ],
+          "explanation": [
+            {
+              "type": "p",
+              "text": "A pod is a group of containers that share a network namespace, UTS namespace, and IPC namespace. They all see the same `localhost`, so a sidecar can reach the main service on `127.0.0.1` with no service discovery. Podman implements pods with a hidden `infra` container that holds the namespaces open even when application containers restart."
+            },
+            {
+              "type": "p",
+              "text": "`podman generate kube` exports a pod and its containers as a Kubernetes Pod manifest; `podman play kube` does the reverse. This is the honest migration path: develop with Podman, hand the YAML to a cluster later. The output is deliberately plain — it does not invent Deployments, Services, or ConfigMaps unless you add them."
+            },
+            {
+              "type": "code",
+              "lang": "bash",
+              "caption": "Create a pod, add containers, export it, replay it",
+              "code": "podman pod create --name web --publish 8080:80\npodman run -d --pod web --name app docker.io/library/nginx:1.27-alpine\npodman run -d --pod web --name sidecar docker.io/library/busybox:1.36 sleep 3600\n\npodman generate kube web > web.yaml\npodman pod rm -f web\npodman play kube web.yaml\npodman pod ps"
+            },
+            {
+              "type": "h",
+              "text": "Compose files"
+            },
+            {
+              "type": "p",
+              "text": "Podman does not bundle a Compose implementation. There are two supported paths: `podman-compose`, a Python reimplementation that translates a compose file into Podman commands, or `podman compose`, a thin wrapper that delegates to an installed provider such as `podman-compose` or `docker-compose`. Both cover the common subset — services, build, volumes, networks, depends_on, env files — and neither covers every Compose specification feature."
+            },
+            {
+              "type": "callout",
+              "variant": "warning",
+              "text": "`docker-compose` the Python package expects a Docker daemon. If you point it at Podman's compatibility socket, it works, but health checks, build secrets, and profiles vary by version. Pin the provider in CI and smoke-test the compose file rather than assuming parity."
+            },
+            {
+              "type": "callout",
+              "variant": "info",
+              "text": "Containers in one pod share a network namespace, so two containers cannot both bind the same port. That is a feature for sidecars and a surprise when you copy a Compose file where each service maps its own 8080."
+            }
+          ],
+          "diagram": {
+            "engine": "animated-svg",
+            "title": "Inside a pod",
+            "caption": "The infra container owns the shared namespaces; app containers join them and see each other on localhost.",
+            "steps": [
+              {
+                "label": "Pod create",
+                "detail": "The infra container starts and holds the network, UTS, and IPC namespaces plus the published ports."
+              },
+              {
+                "label": "Join app",
+                "detail": "`--pod web` makes the app container join those namespaces instead of creating its own."
+              },
+              {
+                "label": "Join sidecar",
+                "detail": "The sidecar joins the same namespaces; `localhost:80` reaches nginx directly."
+              },
+              {
+                "label": "Export",
+                "detail": "`generate kube` reads the pod spec and emits one Pod manifest with both containers and their shared volumes."
+              }
+            ],
+            "staticFrame": "Static pod diagram: infra container holding shared namespaces, two app containers attached, one exported YAML."
+          },
+          "examples": [
+            {
+              "title": "Compose file for a small stack",
+              "lang": "yaml",
+              "code": "services:\n  web:\n    image: docker.io/library/nginx:1.27-alpine\n    ports:\n      - \"127.0.0.1:8080:80\"\n    volumes:\n      - ./site:/usr/share/nginx/html:ro,Z\n    depends_on:\n      - api\n  api:\n    image: docker.io/library/python:3.12-slim\n    command: python -m http.server 9000\n    expose:\n      - \"9000\"\n",
+              "explain": "Run it with `podman compose up -d`, or `podman-compose up -d`. Services resolve each other by name on the project network."
+            },
+            {
+              "title": "Round-trip a pod through Kubernetes YAML",
+              "lang": "bash",
+              "code": "podman play kube web.yaml\npodman pod ps --format '{{.Name}} {{.Status}}'\npodman generate kube web > web-again.yaml\ngrep -E 'kind:|name:|image:' web-again.yaml | head -n 8",
+              "explain": "The replay recreates the pod, containers, ports, and named volumes declared in the manifest. Compare the two YAML files to see what Podman persists.",
+              "output": "kind: Pod\nmetadata:\n  name: web\nspec:\n  containers:\n  - image: docker.io/library/nginx:1.27-alpine"
+            }
+          ],
+          "useCases": {
+            "good": [
+              "Sidecar patterns where two processes must share localhost",
+              "Prototyping a Kubernetes pod locally before applying the YAML to a cluster",
+              "Reusing an existing compose file for local development without Docker",
+              "Bundling a service and its log shipper as one unit"
+            ],
+            "avoid": [
+              {
+                "when": "You need independent scaling and scheduling of containers",
+                "instead": "Kubernetes Deployments",
+                "why": "A pod is a single scheduling unit; every container in it lives and dies together."
+              },
+              {
+                "when": "Compose file relies on Swarm-only keys or BuildKit-only features",
+                "instead": "Docker Compose with a real Docker daemon, or rewrite for Podman",
+                "why": "Podman's Compose providers implement the portable subset, not every extension."
+              }
+            ]
+          },
+          "alternatives": {
+            "baseline": "Podman pods and kube YAML",
+            "rows": [
+              {
+                "approach": "Docker Compose",
+                "pros": [
+                  "Most mature local orchestration",
+                  "Rich specification coverage"
+                ],
+                "cons": [
+                  "Daemon dependency",
+                  "Not a path to Kubernetes YAML"
+                ],
+                "performance": "Equivalent runtime, daemon overhead",
+                "ecosystem": "Huge",
+                "bestFor": "Docker-native development workflows"
+              },
+              {
+                "approach": "Kubernetes",
+                "pros": [
+                  "Real scheduling and self-healing",
+                  "Ecosystem of controllers"
+                ],
+                "cons": [
+                  "Cluster to operate",
+                  "Slow inner loop"
+                ],
+                "performance": "Control-plane overhead",
+                "ecosystem": "Cloud-native standard",
+                "bestFor": "Production multi-node workloads"
+              },
+              {
+                "approach": "podman-compose",
+                "pros": [
+                  "No daemon",
+                  "Translates to plain Podman commands",
+                  "Easy to debug"
+                ],
+                "cons": [
+                  "Not a complete Compose implementation",
+                  "Smaller maintenance team"
+                ],
+                "performance": "Equivalent",
+                "ecosystem": "Community project in the Podman org",
+                "bestFor": "Local stacks that already have a compose file"
+              }
+            ]
+          },
+          "references": [
+            {
+              "title": "podman-pod(1)",
+              "url": "https://docs.podman.io/en/latest/markdown/podman-pod.1.html",
+              "kind": "official"
+            },
+            {
+              "title": "podman-generate-kube(1)",
+              "url": "https://docs.podman.io/en/latest/markdown/podman-generate-kube.1.html",
+              "kind": "official"
+            },
+            {
+              "title": "podman-play-kube(1)",
+              "url": "https://docs.podman.io/en/latest/markdown/podman-play-kube.1.html",
+              "kind": "official"
+            },
+            {
+              "title": "podman-compose",
+              "url": "https://github.com/containers/podman-compose",
+              "kind": "source"
+            }
+          ],
+          "plainSummary": "A pod is a group of containers that share one network and start together. A Compose file describes a whole stack in one YAML file. Podman can run that description and can also translate it into Kubernetes YAML.",
+          "analogy": "A pod is a band on one stage: every player shares the same space and set list. Compose is the sheet music that tells each player what to play.",
+          "terminal": {
+            "welcome": "Group containers into a pod, then inspect what the group shares.",
+            "cwd": {
+              "linux": "~/notesd",
+              "windows": "C:\\Users\\learner\\notesd"
+            },
+            "commands": [
+              {
+                "name": "Create an empty pod with a published port",
+                "linux": "podman pod create --name notespod -p 127.0.0.1:8080:8080",
+                "windows": "podman pod create --name notespod -p 127.0.0.1:8080:8080",
+                "output": "4a7c1d2e9b3f5a6c8d0e1f2a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e"
+              },
+              {
+                "name": "Run a container inside the pod",
+                "linux": "podman run -d --pod notespod --name web docker.io/library/nginx:1.27-alpine",
+                "windows": "podman run -d --pod notespod --name web docker.io/library/nginx:1.27-alpine",
+                "output": "9e8d7c6b5a4938271605f4e3d2c1b0a99887766554433221100ffeeddccbbaa"
+              },
+              {
+                "name": "Check the pod status",
+                "linux": "podman pod ps",
+                "windows": "podman pod ps",
+                "output": "POD ID        NAME       STATUS    CREATED        INFRA ID\n4a7c1d2e9b3f  notespod   Running   6 seconds ago  c1d2e3f4a5b6"
+              },
+              {
+                "name": "Turn the pod into Kubernetes YAML",
+                "linux": "podman kube generate notespod -f notespod.yaml",
+                "windows": "podman kube generate notespod -f notespod.yaml",
+                "output": "Wrote pod \"notespod\" to notespod.yaml"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "advanced",
+      "title": "Advanced — Production & Architecture",
+      "level": 2,
+      "summary": "After this tier you can run rootless services under systemd with Quadlet, build and ship images, and harden a container for production.",
+      "assumes": "Tier 1: containers, volumes, networks, and pods.",
+      "modules": [
+        {
+          "id": "a1-rootless-and-user-namespaces",
+          "title": "Rootless Containers and User Namespaces",
+          "estimatedMinutes": 20,
+          "tags": [
+            "rootless",
+            "userns",
+            "security"
+          ],
+          "explanation": [
+            {
+              "type": "p",
+              "text": "A rootless container is a user namespace where your host UID is mapped to UID 0 inside. The process believes it is root and can bind port 80, install packages, and chown files — but the kernel translates every operation back to your unprivileged UID. A breakout must then compromise a UID that has no host privileges."
+            },
+            {
+              "type": "p",
+              "text": "The mapping comes from `/etc/subuid` and `/etc/subgid`. A line like `alice:100000:65536` grants alice a range of 65,536 subordinate IDs. `newuidmap` and `newgidmap` are setuid helpers that write the mapping; without them a user gets only a single-ID mapping, which is enough to run but breaks images that expect several UIDs."
+            },
+            {
+              "type": "code",
+              "lang": "bash",
+              "caption": "Verify the prerequisites before debugging anything else",
+              "linux": "grep \"^$(id -un):\" /etc/subuid /etc/subgid\n# alice:100000:65536 in both files is what you want.\n\nls -l /usr/bin/newuidmap /usr/bin/newgidmap\n# Must be setuid root; the shadow-utils package provides them.\n\npodman info --format '{{.Host.IDMappings.UIDMap}}'\npodman unshare cat /proc/self/uid_map",
+              "windows": "# On Windows these files live inside the Podman machine.\npodman machine ssh 'grep \"^$(id -un):\" /etc/subuid /etc/subgid'\n# alice:100000:65536 in both files is what you want.\n\npodman machine ssh 'ls -l /usr/bin/newuidmap /usr/bin/newgidmap'\n# Must be setuid root; the shadow-utils package provides them.\n\npodman info --format '{{.Host.IDMappings.UIDMap}}'\npodman unshare cat /proc/self/uid_map"
+            },
+            {
+              "type": "h",
+              "text": "Mapping strategies"
+            },
+            {
+              "type": "list",
+              "ordered": false,
+              "items": [
+                "`--userns=keep-id` — maps your UID to the same UID inside, so bind-mounted files stay owned by you. The right default for development.",
+                "`--userns=auto` — allocates a unique range per container from the subuid pool, giving stronger isolation between containers.",
+                "`--uidmap` / `--gidmap` — explicit mappings when an image has a fixed UID contract.",
+                "`--userns=host` — no user namespace; the container runs with your real UID. Requires root or a privileged setup."
+              ]
+            },
+            {
+              "type": "callout",
+              "variant": "warning",
+              "text": "Rootless containers cannot use the `overlay` storage driver on every filesystem. Podman falls back to `fuse-overlayfs`, which is slower. Check `podman info --format '{{.Store.GraphDriverName}}'`; on newer kernels and filesystems native rootless overlay may be available."
+            },
+            {
+              "type": "callout",
+              "variant": "danger",
+              "text": "Do not grant a user a subuid range and then run their containers with `--privileged`. That combination hands the container capabilities over a real subordinate ID range, which is a much larger attack surface than the rootless default."
+            }
+          ],
+          "diagram": {
+            "engine": "animated-svg",
+            "title": "UID translation across a user namespace",
+            "caption": "The container sees UID 0 and 1000; the host sees the subordinate range. The mapping is enforced on every syscall.",
+            "steps": [
+              {
+                "label": "Host identity",
+                "detail": "The process starts as UID 1000 on the host, with subuid range 100000–165535 reserved."
+              },
+              {
+                "label": "Namespace created",
+                "detail": "clone(CLONE_NEWUSER) creates a new user namespace; newuidmap writes the map before the process runs."
+              },
+              {
+                "label": "Inside view",
+                "detail": "Container UID 0 translates to host 100000, container UID 1000 to host 101000, and so on."
+              },
+              {
+                "label": "File write",
+                "detail": "A file created as container root is stored on the host owned by 100000; the host user cannot read it without the mapping."
+              }
+            ],
+            "staticFrame": "Static mapping table: container UID 0→100000, 1000→101000, host UID 1000→container 1000 under keep-id."
+          },
+          "examples": [
+            {
+              "title": "Keep host ownership on a bind mount",
+              "lang": "bash",
+              "explain": "The file is owned by your host UID, not by a subordinate ID, so your editor can still edit it.",
+              "output": "1000\n-rw-r--r-- 1 1000 1000 ... index.js",
+              "linux": "mkdir -p project && cd project\npodman run --rm -it --userns=keep-id \\\n  -v \"$PWD:/src:Z\" -w /src \\\n  docker.io/library/node:22-alpine \\\n  sh -c 'id -u; echo console.log(1) > index.js'\nls -ln index.js",
+              "windows": "New-Item -ItemType Directory -Force project | Out-Null\nSet-Location project\npodman run --rm -it --userns=keep-id `\n  -v \"${PWD}:/src:Z\" -w /src `\n  docker.io/library/node:22-alpine `\n  sh -c 'id -u; echo console.log(1) > index.js'\nGet-ChildItem index.js | Select-Object Name,Length"
+            },
+            {
+              "title": "Isolate two containers from each other with auto mapping",
+              "lang": "bash",
+              "code": "podman run -d --userns=auto --name one docker.io/library/alpine:3.20 sleep 600\npodman run -d --userns=auto --name two docker.io/library/alpine:3.20 sleep 600\npodman inspect one --format '{{.HostConfig.IDMappings.UIDMap}}'\npodman inspect two --format '{{.HostConfig.IDMappings.UIDMap}}'",
+              "explain": "Each container receives a different range from the subuid pool, so a process in one cannot signal or read files owned by the other even at the same numeric UID."
+            }
+          ],
+          "useCases": {
+            "good": [
+              "Shared development servers where users must not gain root",
+              "CI runners that execute untrusted pull requests",
+              "Desktop and laptop development with no daemon and no sudo",
+              "Services that bind low ports without granting CAP_NET_BIND_SERVICE"
+            ],
+            "avoid": [
+              {
+                "when": "The workload must load kernel modules or change sysctls",
+                "instead": "A rootful container with narrowly scoped privileges, or a VM",
+                "why": "User namespaces isolate the container from the host kernel's privileged operations."
+              },
+              {
+                "when": "Storage performance is the bottleneck on a filesystem without native overlay",
+                "instead": "Rootful Podman with overlay2, or a dedicated volume",
+                "why": "fuse-overlayfs adds a userspace hop per filesystem operation."
+              }
+            ]
+          },
+          "alternatives": {
+            "baseline": "Podman rootless",
+            "rows": [
+              {
+                "approach": "Rootful Docker",
+                "pros": [
+                  "Simplest compatibility",
+                  "Full storage driver support"
+                ],
+                "cons": [
+                  "Root daemon",
+                  "docker group equals root"
+                ],
+                "performance": "Fastest storage path",
+                "ecosystem": "Largest",
+                "bestFor": "Single-tenant hosts where the daemon is acceptable"
+              },
+              {
+                "approach": "Rootless Docker",
+                "pros": [
+                  "No root daemon",
+                  "Familiar CLI"
+                ],
+                "cons": [
+                  "Still a daemon",
+                  "More setup than Podman's default"
+                ],
+                "performance": "Similar to rootless Podman",
+                "ecosystem": "Docker tooling",
+                "bestFor": "Teams that need Docker specifically but not root"
+              },
+              {
+                "approach": "gVisor or Kata Containers",
+                "pros": [
+                  "Stronger isolation than namespaces",
+                  "Kernel-level sandbox"
+                ],
+                "cons": [
+                  "Compatibility gaps",
+                  "Higher overhead",
+                  "More operational complexity"
+                ],
+                "performance": "Slower syscalls, especially gVisor",
+                "ecosystem": "Security-sensitive platforms",
+                "bestFor": "Running untrusted code with a hard isolation boundary"
+              }
+            ]
+          },
+          "references": [
+            {
+              "title": "Rootless Podman tutorial",
+              "url": "https://github.com/containers/podman/blob/main/docs/tutorials/rootless_tutorial.md",
+              "kind": "official"
+            },
+            {
+              "title": "podman-run(1)",
+              "url": "https://docs.podman.io/en/latest/markdown/podman-run.1.html",
+              "kind": "official"
+            },
+            {
+              "title": "user_namespaces(7)",
+              "url": "https://man7.org/linux/man-pages/man7/user_namespaces.7.html",
+              "kind": "spec"
+            },
+            {
+              "title": "subuid(5)",
+              "url": "https://man7.org/linux/man-pages/man5/subuid.5.html",
+              "kind": "spec"
+            }
+          ],
+          "plainSummary": "Rootless Podman runs containers under your own user account instead of root. The kernel maps your user ID to root only inside the container, so a container escape still lands on an ordinary user. The subuid and subgid files give that mapping its range of IDs.",
+          "analogy": "It is like a hotel key card that only opens your floor. Inside the room the card says manager, but the building still treats you as a guest.",
+          "terminal": {
+            "welcome": "These commands show the ID mapping that makes rootless mode work.",
+            "cwd": {
+              "linux": "~",
+              "windows": "C:\\Users\\learner"
+            },
+            "commands": [
+              {
+                "name": "Show the ID map of a rootless namespace",
+                "linux": "podman unshare cat /proc/self/uid_map",
+                "windows": "podman unshare cat /proc/self/uid_map",
+                "output": "         0       1000          1\n         1     100000      65536"
+              },
+              {
+                "name": "Check the subuid range",
+                "linux": "grep \"^$(id -un):\" /etc/subuid",
+                "windows": "podman machine ssh 'grep \"^$(id -un):\" /etc/subuid'",
+                "output": "alice:100000:65536"
+              },
+              {
+                "name": "Keep host ownership on a bind mount",
+                "linux": "podman run --rm --userns=keep-id -v \"$PWD:/src:Z\" -w /src docker.io/library/alpine:3.20 id -u",
+                "windows": "podman run --rm --userns=keep-id -v \"${PWD}:/src:Z\" -w /src docker.io/library/alpine:3.20 id -u",
+                "output": "1000"
+              }
+            ]
+          }
+        },
+        {
+          "id": "a2-systemd-and-quadlet",
+          "title": "Systemd, Quadlet, and Auto-Update",
+          "estimatedMinutes": 20,
+          "tags": [
+            "systemd",
+            "quadlet",
+            "operations"
+          ],
+          "explanation": [
+            {
+              "type": "p",
+              "text": "Containers that must survive a reboot belong in systemd. `podman generate systemd` produced unit files by shelling out to Podman, and it is deprecated. Quadlet is the replacement: you write a declarative `.container`, `.pod`, `.volume`, or `.network` file, and a systemd generator turns it into a unit at boot without invoking Podman as part of unit generation."
+            },
+            {
+              "type": "p",
+              "text": "Rootless Quadlet files live in `~/.config/containers/systemd/`; rootful ones live in `/etc/containers/systemd/`. The generated unit is named after the file: `notes.container` becomes `notes.service`. You never enable it with `systemctl enable`; the generator creates it, so `systemctl --user daemon-reload` followed by `start` is the workflow."
+            },
+            {
+              "type": "code",
+              "lang": "ini",
+              "caption": "~/.config/containers/systemd/notes.container",
+              "code": "[Unit]\nDescription=Notes service\nAfter=network-online.target\nWants=network-online.target\n\n[Container]\nImage=docker.io/library/nginx:1.27-alpine\nPublishPort=127.0.0.1:8080:80\nVolume=notes-data:/usr/share/nginx/html:Z\nAutoUpdate=registry\nHealthCmd=curl -fsS http://localhost/ || exit 1\nHealthInterval=30s\nHealthRetries=3\n\n[Service]\nRestart=on-failure\nTimeoutStartSec=120\n\n[Install]\nWantedBy=default.target\n"
+            },
+            {
+              "type": "h",
+              "text": "Making user services start at boot"
+            },
+            {
+              "type": "p",
+              "text": "A rootless user manager is stopped when the user has no session unless lingering is enabled. `loginctl enable-linger $USER` keeps the user manager — and therefore every Quadlet service — running after logout and at boot. This is the single most common reason a rootless service \"works until I log out\"."
+            },
+            {
+              "type": "list",
+              "ordered": false,
+              "items": [
+                "`systemctl --user daemon-reload` — re-run the generator after editing a unit file.",
+                "`systemctl --user start notes.service` — start the generated unit.",
+                "`systemctl --user status notes.service` — shows the generated unit and recent logs.",
+                "`journalctl --user -u notes.service -f` — follow the service log.",
+                "`podman auto-update` — pull newer images for units labelled for auto-update and restart them."
+              ]
+            },
+            {
+              "type": "callout",
+              "variant": "warning",
+              "text": "A Quadlet unit is generated, so hand-editing the `.service` file does nothing — it is regenerated. Change the `.container` file and run `daemon-reload`."
+            },
+            {
+              "type": "callout",
+              "variant": "info",
+              "text": "`AutoUpdate=registry` requires a fully qualified image reference and writes the `io.containers.autoupdate=registry` label. Pair it with a systemd timer that runs `podman auto-update`, or use `podman-auto-update.timer`, rather than assuming updates happen on their own."
+            }
+          ],
+          "diagram": {
+            "engine": "animated-svg",
+            "title": "From Quadlet file to running container",
+            "caption": "The generator runs before the service starts, producing a unit that calls Podman. No imperative enable step is involved.",
+            "steps": [
+              {
+                "label": "File dropped",
+                "detail": "You write notes.container into ~/.config/containers/systemd/."
+              },
+              {
+                "label": "daemon-reload",
+                "detail": "systemd runs the Quadlet generator, which parses the file and writes notes.service into the runtime unit directory."
+              },
+              {
+                "label": "start",
+                "detail": "systemd executes the generated ExecStart, which is a podman run with the translated flags."
+              },
+              {
+                "label": "restart policy",
+                "detail": "On failure, systemd restarts the unit according to Restart=; the container is recreated with the same volume and network."
+              },
+              {
+                "label": "auto-update",
+                "detail": "podman auto-update pulls a newer image for labelled units and restarts only those that changed."
+              }
+            ],
+            "staticFrame": "Static flow: .container file, generator, .service unit, podman run, systemd restart, auto-update timer."
+          },
+          "examples": [
+            {
+              "title": "A complete rootless deployment",
+              "lang": "bash",
+              "explain": "daemon-reload generates the unit, start runs it, and lingering keeps it alive across logout and reboot.",
+              "linux": "mkdir -p ~/.config/containers/systemd\n# write notes.container as shown above\nsystemctl --user daemon-reload\nsystemctl --user start notes.service\nsystemctl --user status notes.service --no-pager\nloginctl enable-linger \"$USER\"\ncurl -fsS http://127.0.0.1:8080/ | head -n 2",
+              "windows": "podman machine ssh \"mkdir -p ~/.config/containers/systemd\"\n# write notes.container inside the machine with: podman machine ssh\npodman machine ssh \"systemctl --user daemon-reload\"\npodman machine ssh \"systemctl --user start notes.service\"\npodman machine ssh \"systemctl --user status notes.service --no-pager\"\npodman machine ssh 'loginctl enable-linger $(id -un)'\ncurl.exe -fsS http://127.0.0.1:8080/ | Select-Object -First 2"
+            },
+            {
+              "title": "Validate and update without downtime surprises",
+              "lang": "bash",
+              "explain": "The dry run parses the Quadlet files without starting anything; auto-update reports which units changed image. Run the dry run in CI before deploying.",
+              "linux": "/usr/libexec/podman/quadlet -dryrun -user\npodman auto-update --dry-run\npodman auto-update --format '{{.Unit}} {{.Updated}}'",
+              "windows": "podman machine ssh \"/usr/libexec/podman/quadlet -dryrun -user\"\npodman auto-update --dry-run\npodman auto-update --format '{{.Unit}} {{.Updated}}'"
+            }
+          ],
+          "useCases": {
+            "good": [
+              "Single-host production services that should start at boot",
+              "Replacing hand-written systemd unit files for containers",
+              "Homelab and edge deployments where Kubernetes is too heavy",
+              "Scheduled image updates with automatic restart"
+            ],
+            "avoid": [
+              {
+                "when": "You need multi-node scheduling or rolling deploys",
+                "instead": "Kubernetes or Nomad",
+                "why": "Quadlet manages units on one host; it is not an orchestrator."
+              },
+              {
+                "when": "The service must run during early boot before the network is up",
+                "instead": "A rootful unit with explicit ordering, or a system service that retries",
+                "why": "Rootless user managers start late, and container networking needs a functioning network stack."
+              }
+            ]
+          },
+          "alternatives": {
+            "baseline": "Quadlet",
+            "rows": [
+              {
+                "approach": "podman generate systemd",
+                "pros": [
+                  "Historical familiarity",
+                  "Works with older Podman"
+                ],
+                "cons": [
+                  "Deprecated",
+                  "Imperative and noisy units"
+                ],
+                "performance": "Equivalent at runtime",
+                "ecosystem": "Legacy Podman installations",
+                "bestFor": "Maintaining existing units until migration"
+              },
+              {
+                "approach": "Docker Compose with restart: always",
+                "pros": [
+                  "Single file for a stack",
+                  "Familiar to developers"
+                ],
+                "cons": [
+                  "Needs a daemon",
+                  "No systemd integration or boot ordering"
+                ],
+                "performance": "Daemon overhead",
+                "ecosystem": "Large",
+                "bestFor": "Development stacks, not boot-time services"
+              },
+              {
+                "approach": "Kubernetes",
+                "pros": [
+                  "Scheduling, probes, rolling updates",
+                  "Multi-node"
+                ],
+                "cons": [
+                  "Control plane",
+                  "Heavy for one host"
+                ],
+                "performance": "Cluster overhead",
+                "ecosystem": "Cloud-native standard",
+                "bestFor": "Production fleets"
+              }
+            ]
+          },
+          "references": [
+            {
+              "title": "podman-systemd.unit(5) — Quadlet",
+              "url": "https://docs.podman.io/en/latest/markdown/podman-systemd.unit.5.html",
+              "kind": "official"
+            },
+            {
+              "title": "podman-auto-update(1)",
+              "url": "https://docs.podman.io/en/latest/markdown/podman-auto-update.1.html",
+              "kind": "official"
+            },
+            {
+              "title": "Podman documentation",
+              "url": "https://podman.io/docs",
+              "kind": "official"
+            },
+            {
+              "title": "loginctl(1) — enable-linger",
+              "url": "https://man7.org/linux/man-pages/man1/loginctl.1.html",
+              "kind": "spec"
+            }
+          ],
+          "plainSummary": "A Quadlet file tells systemd how to run a container. systemd starts it at boot, restarts it after a crash, and reports its state. You write a short unit file once instead of a long run command every time.",
+          "analogy": "A Quadlet file is a recipe card for the kitchen manager. You hand it over once, and systemd cooks the dish again whenever it is needed.",
+          "terminal": {
+            "welcome": "Quadlet turns a container into a service that survives reboots.",
+            "cwd": {
+              "linux": "~",
+              "windows": "C:\\Users\\learner"
+            },
+            "commands": [
+              {
+                "name": "Create the user unit folder",
+                "linux": "mkdir -p ~/.config/containers/systemd",
+                "windows": "podman machine ssh \"mkdir -p ~/.config/containers/systemd\"",
+                "output": "(no output: the folder exists)"
+              },
+              {
+                "name": "Reload the user manager",
+                "linux": "systemctl --user daemon-reload",
+                "windows": "podman machine ssh \"systemctl --user daemon-reload\"",
+                "output": "(no output: units reloaded)"
+              },
+              {
+                "name": "Check the service state",
+                "linux": "systemctl --user status notes.service --no-pager",
+                "windows": "podman machine ssh \"systemctl --user status notes.service --no-pager\"",
+                "output": "● notes.service - Notes service\n     Loaded: loaded (/home/alice/.config/containers/systemd/notes.container)\n     Active: active (running) since Thu 2026-12-10 09:14:02 UTC"
+              }
+            ]
+          }
+        },
+        {
+          "id": "a3-builds-and-registries",
+          "title": "Containerfiles, Builds, and Registry Workflows",
+          "estimatedMinutes": 20,
+          "tags": [
+            "build",
+            "buildah",
+            "registry",
+            "skopeo"
+          ],
+          "explanation": [
+            {
+              "type": "p",
+              "text": "`podman build` is Buildah underneath. It accepts Dockerfiles and Containerfiles, supports multi-stage builds, and can build rootless without a daemon. The same engine can commit a modified container, but an explicit Containerfile is the only reproducible option — commit-based builds record whatever happened to be in the container at that moment."
+            },
+            {
+              "type": "p",
+              "text": "Layer order is the performance model. Put dependency installation before copying source so a source edit invalidates only the last layers. `podman build --layers` enables layer caching (the default in recent versions when using a Containerfile); `--no-cache` is for proving a clean build, not for daily use."
+            },
+            {
+              "type": "code",
+              "lang": "dockerfile",
+              "caption": "Multi-stage Containerfile with a non-root runtime",
+              "code": "FROM docker.io/library/node:22-alpine AS build\nWORKDIR /app\nCOPY package*.json ./\nRUN npm ci\nCOPY . .\nRUN npm run build\n\nFROM docker.io/library/nginx:1.27-alpine\nCOPY --from=build /app/dist /usr/share/nginx/html\nRUN chown -R 101:101 /usr/share/nginx/html && \\\n    sed -i 's/listen       80;/listen       8080;/' /etc/nginx/conf.d/default.conf\nUSER 101\nEXPOSE 8080\n"
+            },
+            {
+              "type": "h",
+              "text": "Moving images between registries"
+            },
+            {
+              "type": "p",
+              "text": "`skopeo` copies images registry-to-registry without a container runtime or a local image store, which makes it the right tool for mirroring and for CI promotion. `podman push` is the everyday path for the image you just built. Authentication lives in `${XDG_RUNTIME_DIR}/containers/auth.json` or `~/.config/containers/auth.json`; `podman login` writes it for you."
+            },
+            {
+              "type": "list",
+              "ordered": false,
+              "items": [
+                "`podman build -t quay.io/me/app:1.4.0 .` — build and tag in one step.",
+                "`podman push quay.io/me/app:1.4.0` — push the tag; add a digest form for immutable deploys.",
+                "`skopeo copy docker://src:1.4 oci-archive:app.tar` — export without a runtime.",
+                "`podman manifest create` / `add` / `push --all` — publish a multi-arch manifest.",
+                "`podman build --platform linux/amd64,linux/arm64` — cross-build layers for several architectures."
+              ]
+            },
+            {
+              "type": "callout",
+              "variant": "warning",
+              "text": "A tag is mutable. Deploy by digest (`quay.io/me/app@sha256:...`) when reproducibility matters, and let the tag point at the digest for humans. This is also what makes `AutoUpdate=registry` predictable: it compares digests, not tag names."
+            },
+            {
+              "type": "callout",
+              "variant": "info",
+              "text": "Use `.containerignore` (or `.dockerignore`) to keep `.git`, `node_modules`, and secrets out of the build context. A large context is sent to the build engine even when every line is cached, which is a common cause of slow CI."
+            }
+          ],
+          "diagram": {
+            "engine": "animated-svg",
+            "title": "Build stages and cache reuse",
+            "caption": "Each instruction produces a layer keyed by its parent and content; changing source only invalidates the layers after the dependency install.",
+            "steps": [
+              {
+                "label": "Context",
+                "detail": "The build context is filtered by .containerignore and sent to the build engine."
+              },
+              {
+                "label": "Base layers",
+                "detail": "FROM pulls the base manifest and reuses cached layers if the digest has not changed."
+              },
+              {
+                "label": "Dependency layer",
+                "detail": "COPY package files then RUN npm ci; this layer is reused until the lockfile changes."
+              },
+              {
+                "label": "Source layer",
+                "detail": "COPY . . invalidates on any source edit, but the expensive dependency layer above it is reused."
+              },
+              {
+                "label": "Final stage",
+                "detail": "Only the built assets are copied into the runtime image; the toolchain and node_modules never ship."
+              }
+            ],
+            "staticFrame": "Static layered build graph: context, base, dependencies, source, final stage, with cache hits marked."
+          },
+          "examples": [
+            {
+              "title": "Build, tag, and verify an image",
+              "lang": "bash",
+              "explain": "Building with an explicit tag makes the next commands unambiguous. Inspecting the user confirms the runtime is non-root.",
+              "linux": "podman build --layers -t app:dev .\npodman run --rm app:dev sh -c 'id -u; ls -ld /usr/share/nginx/html'\npodman image inspect app:dev --format '{{.Size}} bytes, user={{.Config.User}}'\npodman push app:dev quay.io/example/app:dev",
+              "windows": "podman build --layers -t app:dev .\npodman run --rm app:dev sh -c 'id -u; ls -ld /usr/share/nginx/html'\npodman image inspect app:dev --format '{{.Size}} bytes, user={{.Config.User}}'\npodman push app:dev quay.io/example/app:dev"
+            },
+            {
+              "title": "Mirror an image without pulling it locally",
+              "lang": "bash",
+              "code": "skopeo copy --all \\\n  docker://docker.io/library/redis:7.4-alpine \\\n  docker://quay.io/example/redis:7.4-alpine\nskopeo inspect docker://quay.io/example/redis:7.4-alpine \\\n  --format '{{.Digest}} {{.Architecture}}'",
+              "explain": "`--all` copies every architecture in the manifest list. Nothing touches containers-storage, so this works on a CI host with no runtime configured."
+            }
+          ],
+          "useCases": {
+            "good": [
+              "CI pipelines that build rootless without a Docker daemon",
+              "Multi-stage builds that keep compilers out of the runtime image",
+              "Mirroring upstream images into a private registry for supply-chain control",
+              "Multi-arch manifests for amd64 servers and arm64 laptops"
+            ],
+            "avoid": [
+              {
+                "when": "You need BuildKit-only features such as heredocs, cache mounts, or build secrets",
+                "instead": "Buildah with its own syntax, or Docker BuildKit",
+                "why": "Podman's builder supports much of the Dockerfile spec but not every BuildKit extension."
+              },
+              {
+                "when": "The build needs to run on Windows containers",
+                "instead": "Docker with Windows containers",
+                "why": "Podman builds Linux containers; Windows container images are a different runtime model."
+              }
+            ]
+          },
+          "alternatives": {
+            "baseline": "Podman build (Buildah)",
+            "rows": [
+              {
+                "approach": "Docker BuildKit",
+                "pros": [
+                  "Richest Dockerfile features",
+                  "Excellent cache mounts and secrets"
+                ],
+                "cons": [
+                  "Daemon and root",
+                  "BuildKit-specific syntax locks you in"
+                ],
+                "performance": "Very fast with cache mounts",
+                "ecosystem": "Largest builder ecosystem",
+                "bestFor": "Complex builds already using BuildKit features"
+              },
+              {
+                "approach": "Buildah directly",
+                "pros": [
+                  "Fine-grained layer scripting",
+                  "No runtime needed",
+                  "Same storage as Podman"
+                ],
+                "cons": [
+                  "More commands",
+                  "Less familiar to Docker users"
+                ],
+                "performance": "Equivalent to podman build",
+                "ecosystem": "Red Hat and CI tooling",
+                "bestFor": "Scripted, auditable image assembly"
+              },
+              {
+                "approach": "Kaniko",
+                "pros": [
+                  "Builds in Kubernetes without a privileged runtime",
+                  "No daemon"
+                ],
+                "cons": [
+                  "Slower",
+                  "Limited caching outside a registry"
+                ],
+                "performance": "Slower cold builds",
+                "ecosystem": "Kubernetes CI",
+                "bestFor": "In-cluster builds where mounting a runtime socket is forbidden"
+              }
+            ]
+          },
+          "references": [
+            {
+              "title": "podman-build(1)",
+              "url": "https://docs.podman.io/en/latest/markdown/podman-build.1.html",
+              "kind": "official"
+            },
+            {
+              "title": "Buildah tutorials",
+              "url": "https://github.com/containers/buildah/tree/main/docs/tutorials",
+              "kind": "official"
+            },
+            {
+              "title": "skopeo",
+              "url": "https://github.com/containers/skopeo",
+              "kind": "source"
+            },
+            {
+              "title": "OCI Distribution Specification",
+              "url": "https://github.com/opencontainers/distribution-spec",
+              "kind": "spec"
+            }
+          ],
+          "plainSummary": "A Containerfile describes how to build an image one step at a time. A multi-stage build compiles in one stage and copies only the result into a small final image. A registry is a place where you push an image so other machines can pull it.",
+          "analogy": "Building an image is like packing a suitcase: each instruction adds one item. A multi-stage build first packs a big workshop, then moves only the finished product into a carry-on.",
+          "terminal": {
+            "welcome": "Build an image, check what it contains, and push it to a registry.",
+            "cwd": {
+              "linux": "~/app",
+              "windows": "C:\\Users\\learner\\app"
+            },
+            "commands": [
+              {
+                "name": "Build with cached layers",
+                "linux": "podman build --layers -t app:dev .",
+                "windows": "podman build --layers -t app:dev .",
+                "output": "STEP 1/7: FROM docker.io/library/node:22-alpine AS build\nSTEP 7/7: COMMIT app:dev\n--> 5f3e2d1c0b9a"
+              },
+              {
+                "name": "Check the size and user",
+                "linux": "podman image inspect app:dev --format '{{.Size}} bytes, user={{.Config.User}}'",
+                "windows": "podman image inspect app:dev --format '{{.Size}} bytes, user={{.Config.User}}'",
+                "output": "42819312 bytes, user=101"
+              },
+              {
+                "name": "Push it to a registry",
+                "linux": "podman push app:dev quay.io/example/app:dev",
+                "windows": "podman push app:dev quay.io/example/app:dev",
+                "output": "Getting image source signatures\nCopying blob sha256:... done\nWriting manifest to image destination"
+              }
+            ]
+          }
+        },
+        {
+          "id": "a4-security-and-observability",
+          "title": "Hardening, Secrets, and Observability",
+          "estimatedMinutes": 20,
+          "tags": [
+            "security",
+            "secrets",
+            "logging",
+            "health"
+          ],
+          "explanation": [
+            {
+              "type": "p",
+              "text": "The default Podman container is already less privileged than a rootful Docker container, but defaults are not a security policy. The practical baseline is: run as a non-root user, drop all capabilities and add back only what is needed, mount the root filesystem read-only, set `no-new-privileges`, and apply a seccomp profile. Each of those is one flag, and together they remove most container-escape primitives."
+            },
+            {
+              "type": "code",
+              "lang": "bash",
+              "caption": "A hardened run command",
+              "linux": "podman run -d --name api \\\n  --user 10001:10001 \\\n  --cap-drop=ALL --cap-add=NET_BIND_SERVICE \\\n  --security-opt no-new-privileges \\\n  --security-opt seccomp=/etc/containers/seccomp.json \\\n  --read-only --tmpfs /tmp:rw,size=64m \\\n  --memory 512m --cpus 1.5 --pids-limit 200 \\\n  -p 127.0.0.1:8080:8080 \\\n  -v api-data:/data:Z \\\n  quay.io/example/api@sha256:0000000000000000000000000000000000000000000000000000000000000000",
+              "windows": "podman run -d --name api `\n  --user 10001:10001 `\n  --cap-drop=ALL --cap-add=NET_BIND_SERVICE `\n  --security-opt no-new-privileges `\n  --security-opt seccomp=/etc/containers/seccomp.json `\n  --read-only --tmpfs /tmp:rw,size=64m `\n  --memory 512m --cpus 1.5 --pids-limit 200 `\n  -p 127.0.0.1:8080:8080 `\n  -v api-data:/data:Z `\n  quay.io/example/api@sha256:0000000000000000000000000000000000000000000000000000000000000000"
+            },
+            {
+              "type": "p",
+              "text": "Secrets are not environment variables. `podman secret create db_password ./pw.txt` stores the value in the engine's secret store, and `--secret db_password` mounts it as a file under `/run/secrets/` inside the container. Environment variables leak through `podman inspect`, `/proc`, crash dumps, and child processes; a file is at least scoped to the container."
+            },
+            {
+              "type": "h",
+              "text": "Knowing whether it is healthy"
+            },
+            {
+              "type": "list",
+              "ordered": false,
+              "items": [
+                "`--health-cmd`, `--health-interval`, `--health-retries` — Podman runs the probe and records `healthy` or `unhealthy` in `podman ps`.",
+                "`podman logs --since 10m --tail 100` — container stdout/stderr as captured by conmon.",
+                "`podman events --filter type=container --format json` — lifecycle events for alerting or audit.",
+                "`podman stats --no-stream` — CPU, memory, network, and block I/O per container.",
+                "`--log-driver journald` — ship logs to the journal so `journalctl` and rate limiting apply."
+              ]
+            },
+            {
+              "type": "callout",
+              "variant": "warning",
+              "text": "A health check is not a restart policy. Podman marks the container unhealthy; it does not restart it. Quadlet/systemd must combine `HealthCmd` with a restart policy or a watchdog to act on the result."
+            },
+            {
+              "type": "callout",
+              "variant": "danger",
+              "text": "`--privileged` disables essentially every control discussed here: all capabilities, no seccomp, no SELinux confinement, all devices. If a workload needs one device or one capability, grant that one. Privileged is a debugging tool, not a deployment flag."
+            }
+          ],
+          "diagram": {
+            "engine": "animated-svg",
+            "title": "Defence layers around one process",
+            "caption": "Each control is independent; removing one does not disable the others, which is why the flags compose.",
+            "steps": [
+              {
+                "label": "User namespace",
+                "detail": "Container UID 0 maps to an unprivileged host UID, so root inside is not root outside."
+              },
+              {
+                "label": "Capabilities",
+                "detail": "With all capabilities dropped, mount, ptrace, and module loading are unavailable even to UID 0."
+              },
+              {
+                "label": "Seccomp and no-new-privileges",
+                "detail": "The syscall filter blocks dangerous calls, and setuid binaries cannot regain privileges."
+              },
+              {
+                "label": "SELinux and read-only root",
+                "detail": "The container's files carry a private label, and the root filesystem cannot be modified."
+              },
+              {
+                "label": "Resource limits",
+                "detail": "cgroup v2 caps memory, CPU, and PID count, containing a fork bomb or memory leak."
+              }
+            ],
+            "staticFrame": "Static concentric defence diagram: userns, capabilities, seccomp, SELinux, cgroups, and the process at the centre."
+          },
+          "examples": [
+            {
+              "title": "A secret that never appears in inspect",
+              "lang": "bash",
+              "explain": "The value is mounted as a file. `podman inspect` on the container shows no environment variable containing the password.",
+              "linux": "printf 'correct-horse-battery-staple' | podman secret create db_password -\npodman run --rm --secret db_password \\\n  docker.io/library/alpine:3.20 \\\n  sh -c 'cat /run/secrets/db_password; echo'\npodman inspect --format '{{json .Config.Env}}' $(podman ps -lq) 2>/dev/null || true\npodman secret ls",
+              "windows": "'correct-horse-battery-staple' | podman secret create db_password -\npodman run --rm --secret db_password `\n  docker.io/library/alpine:3.20 `\n  sh -c 'cat /run/secrets/db_password; echo'\npodman inspect --format '{{json .Config.Env}}' (podman ps -lq)\npodman secret ls"
+            },
+            {
+              "title": "Watch health and events",
+              "lang": "bash",
+              "code": "podman run -d --name web \\\n  --health-cmd 'wget -qO- http://127.0.0.1/ || exit 1' \\\n  --health-interval 10s --health-retries 3 \\\n  docker.io/library/nginx:1.27-alpine\nsleep 12\npodman ps --format '{{.Names}} {{.Status}}'\npodman events --filter container=web --since 1m --format '{{.Status}}'",
+              "explain": "After the interval, the status column includes `(healthy)`. Events show start, health_status, and exec events in order.",
+              "output": "web Up 12 seconds (healthy)"
+            }
+          ],
+          "useCases": {
+            "good": [
+              "Internet-facing services on a single host",
+              "CI runners executing untrusted code with dropped capabilities",
+              "Regulated environments that need audit trails and secret hygiene",
+              "Any deployment where an image may be compromised and must be contained"
+            ],
+            "avoid": [
+              {
+                "when": "The workload needs to manage network interfaces or mount filesystems",
+                "instead": "A privileged helper outside the container, or a VM",
+                "why": "Granting CAP_NET_ADMIN or CAP_SYS_ADMIN reopens most of the escape surface you just closed."
+              },
+              {
+                "when": "You are debugging why an app cannot start",
+                "instead": "Temporarily add one capability or use a shell, then remove it",
+                "why": "Turning off every control at once hides which one was blocking the app."
+              }
+            ]
+          },
+          "alternatives": {
+            "baseline": "Podman hardening controls",
+            "rows": [
+              {
+                "approach": "Docker with AppArmor/seccomp",
+                "pros": [
+                  "Mature defaults",
+                  "Wide tooling support"
+                ],
+                "cons": [
+                  "Root daemon",
+                  "Defaults vary by distribution"
+                ],
+                "performance": "Equivalent",
+                "ecosystem": "Largest",
+                "bestFor": "Docker-standardised environments"
+              },
+              {
+                "approach": "Kubernetes Pod Security Standards",
+                "pros": [
+                  "Policy enforced cluster-wide",
+                  "Admission control"
+                ],
+                "cons": [
+                  "Needs a cluster",
+                  "Policy bypassed by privileged DaemonSets"
+                ],
+                "performance": "Control-plane overhead",
+                "ecosystem": "Cloud-native standard",
+                "bestFor": "Fleets with many teams and namespaces"
+              },
+              {
+                "approach": "gVisor / Kata",
+                "pros": [
+                  "Kernel-level isolation",
+                  "Contains kernel exploits"
+                ],
+                "cons": [
+                  "Compatibility gaps",
+                  "Overhead",
+                  "Extra runtime to operate"
+                ],
+                "performance": "Lower syscall throughput",
+                "ecosystem": "Security-focused platforms",
+                "bestFor": "Untrusted multi-tenant workloads"
+              }
+            ]
+          },
+          "references": [
+            {
+              "title": "podman-run(1)",
+              "url": "https://docs.podman.io/en/latest/markdown/podman-run.1.html",
+              "kind": "official"
+            },
+            {
+              "title": "podman-secret(1)",
+              "url": "https://docs.podman.io/en/latest/markdown/podman-secret.1.html",
+              "kind": "official"
+            },
+            {
+              "title": "podman-healthcheck-run(1)",
+              "url": "https://docs.podman.io/en/latest/markdown/podman-healthcheck-run.1.html",
+              "kind": "official"
+            },
+            {
+              "title": "containers.conf(5)",
+              "url": "https://man7.org/linux/man-pages/man5/containers.conf.5.html",
+              "kind": "spec"
+            }
+          ],
+          "plainSummary": "Container security is a set of limits: which user runs, which kernel calls are allowed, and what the container can see. Podman can also keep secrets out of inspect output and stream logs and events so you can watch a running container.",
+          "analogy": "Locking down a container is like preparing a safe hotel room. You empty the minibar, restrict the keys, and keep the valuables in a sealed envelope at the front desk.",
+          "terminal": {
+            "welcome": "Start with a hardened run, then check that the limits are real.",
+            "cwd": {
+              "linux": "~",
+              "windows": "C:\\Users\\learner"
+            },
+            "commands": [
+              {
+                "name": "Create a secret from standard input",
+                "linux": "printf 'local-token' | podman secret create admin_token -",
+                "windows": "'local-token' | podman secret create admin_token -",
+                "output": "admin_token"
+              },
+              {
+                "name": "List secrets",
+                "linux": "podman secret ls",
+                "windows": "podman secret ls",
+                "output": "ID                         NAME          DRIVER    CREATED        UPDATED\ne3b0c44298fc1c149afbf4c8  admin_token   file      5 seconds ago  5 seconds ago"
+              },
+              {
+                "name": "Confirm the secret is not in the environment",
+                "linux": "podman inspect --format '{{json .Config.Env}}' $(podman ps -lq)",
+                "windows": "podman inspect --format '{{json .Config.Env}}' (podman ps -lq)",
+                "output": "[\"PATH=/usr/local/bin:/usr/bin:/bin\"]"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "deep",
+      "title": "Deep — Internals & Mastery",
+      "level": 3,
+      "summary": "After this tier you can explain the OCI runtime path, debug namespace and network failures, and drive Podman through its API.",
+      "assumes": "Tier 2: rootless operation, Quadlet, builds, and hardening.",
+      "modules": [
+        {
+          "id": "d1-oci-runtime-and-conmon",
+          "title": "OCI Runtimes, conmon, and the Container Process Tree",
+          "estimatedMinutes": 22,
+          "tags": [
+            "internals",
+            "oci",
+            "conmon",
+            "crun"
+          ],
+          "explanation": [
+            {
+              "type": "p",
+              "text": "Podman is a client of the OCI runtime, not a runtime itself. For each container it writes an OCI bundle — `config.json` plus a root filesystem — and executes `crun` (the default since Podman 3.0) or `runc` with `create` and `start`. The runtime performs the namespace clone, mounts, pivot_root, capability drop, and final `execve`; once the container's init process is running, the runtime exits."
+            },
+            {
+              "type": "p",
+              "text": "If the runtime exits, who reaps the container and keeps its stdio alive? `conmon`. Podman spawns conmon first; conmon creates a console socket and a pipe pair, then forks the runtime. It stays as the container's parent, forwards signals, copies the exit code into the state database, and writes the container's log. This is why a container survives the `podman run` command that started it."
+            },
+            {
+              "type": "code",
+              "lang": "bash",
+              "caption": "Read the actual process tree",
+              "linux": "podman run -d --name demo docker.io/library/alpine:3.20 sleep 600\n\npodman inspect demo --format '{{.State.Pid}} {{.State.ConmonPid}}'\nps -eo pid,ppid,user,comm,args | grep -E 'conmon|crun|sleep 600' | grep -v grep\n\n# The OCI bundle lives under the runtime root:\npodman info --format '{{.Store.RunRoot}}'\nfind \"$(podman info --format '{{.Store.RunRoot}}')\" -name config.json | head -n 3",
+              "windows": "podman run -d --name demo docker.io/library/alpine:3.20 sleep 600\n\npodman inspect demo --format '{{.State.Pid}} {{.State.ConmonPid}}'\npodman machine ssh \"ps -eo pid,ppid,user,comm,args | grep -E 'conmon|crun|sleep 600' | grep -v grep\"\n\n# The OCI bundle lives under the runtime root inside the machine:\npodman machine ssh \"podman info --format '{{.Store.RunRoot}}'\"\npodman machine ssh \"find /run/user/1000/containers -name config.json | head -n 3\""
+            },
+            {
+              "type": "h",
+              "text": "What the runtime actually sets up"
+            },
+            {
+              "type": "list",
+              "ordered": false,
+              "items": [
+                "Namespaces — user, mount, PID, network, UTS, IPC, cgroup, and time where requested.",
+                "Mounts — overlay-merged rootfs, `/proc`, `/sys`, `/dev`, tmpfs mounts, and bind mounts from the CLI.",
+                "Cgroups — v2 unified hierarchy with memory, CPU, pids, and IO limits; rootless delegation comes from systemd.",
+                "Capabilities — the bounding, effective, permitted, and inheritable sets after `--cap-drop` and `--cap-add`.",
+                "LSM — SELinux labels from `:z`/`:Z`, AppArmor profile if configured, seccomp filter from the profile.",
+                "Rootfs — `pivot_root` into the merged mount, which makes the old root unreachable."
+              ]
+            },
+            {
+              "type": "callout",
+              "variant": "info",
+              "text": "`crun` is written in C and starts measurably faster than `runc` (Go) because it avoids a large runtime and extra threads. The behavioural contract is the same OCI spec, so switching is `--runtime=runc` or a `containers.conf` change, not an application change."
+            },
+            {
+              "type": "callout",
+              "variant": "warning",
+              "text": "A container's PID 1 is your entrypoint, not an init system. It must reap orphans and forward signals, or you get zombies and `podman stop` timing out. Use `--init` (tini) when the entrypoint is a shell script or a process that ignores SIGTERM."
+            }
+          ],
+          "diagram": {
+            "engine": "animated-svg",
+            "title": "Who parents whom during a container start",
+            "caption": "conmon is the stable parent; crun is short-lived; the container process is reparented to conmon after the runtime exits.",
+            "steps": [
+              {
+                "label": "podman run",
+                "detail": "The CLI resolves the image and asks libpod to create a container, allocating the bundle and state record."
+              },
+              {
+                "label": "conmon fork",
+                "detail": "conmon starts first, opens the console socket, and sets up log pipes before any runtime exists."
+              },
+              {
+                "label": "crun create",
+                "detail": "The runtime clones namespaces, mounts the rootfs, applies cgroups and LSMs, then waits for start."
+              },
+              {
+                "label": "execve",
+                "detail": "crun execs the entrypoint as PID 1 inside the namespace and exits; the container process is reparented to conmon."
+              },
+              {
+                "label": "reap",
+                "detail": "On exit, conmon collects the status, writes it to the database, and removes the bundle. The CLI may already be gone."
+              }
+            ],
+            "staticFrame": "Static process tree: podman CLI → conmon → crun → container PID 1, with conmon surviving as parent after crun exits."
+          },
+          "examples": [
+            {
+              "title": "Inspect the OCI config the runtime received",
+              "lang": "bash",
+              "explain": "The runtime sees exactly the flags you passed. CapEff should be zero after dropping all capabilities, and Uid reflects the user-namespace mapping.",
+              "linux": "podman run -d --name probe --cap-drop=ALL --memory 256m \\\n  docker.io/library/alpine:3.20 sleep 300\nbundle=$(podman inspect probe --format '{{.OCIRuntime}}')\necho \"runtime: $bundle\"\npodman inspect probe --format '{{json .HostConfig.CapDrop}} {{.HostConfig.Memory}}'\npodman inspect probe --format '{{.State.Pid}}' | xargs -I{} sh -c 'cat /proc/{}/status | grep -E \"^(Uid|CapEff|NSpid)\"'",
+              "windows": "podman run -d --name probe --cap-drop=ALL --memory 256m `\n  docker.io/library/alpine:3.20 sleep 300\npodman inspect probe --format '{{.OCIRuntime}}'\npodman inspect probe --format '{{json .HostConfig.CapDrop}} {{.HostConfig.Memory}}'\npodman machine ssh \"cat /proc/$(podman inspect probe --format '{{.State.Pid}}')/status\" | Select-String '^(Uid|CapEff|NSpid)'"
+            },
+            {
+              "title": "See the reparenting for yourself",
+              "lang": "bash",
+              "explain": "This is the mechanism behind `podman run -d` returning while the container keeps running: the parent is conmon, which is not tied to your terminal.",
+              "linux": "podman run -d --name tree docker.io/library/alpine:3.20 sleep 300\ncpid=$(podman inspect tree --format '{{.State.ConmonPid}}')\nspid=$(podman inspect tree --format '{{.State.Pid}}')\nps -o pid,ppid,comm -p \"$cpid,$spid\"\n# Container PID's parent should be conmon, not your shell.",
+              "windows": "podman run -d --name tree docker.io/library/alpine:3.20 sleep 300\npodman inspect tree --format '{{.State.ConmonPid}} {{.State.Pid}}'\npodman machine ssh \"ps -o pid,ppid,comm -p $(podman inspect tree --format '{{.State.ConmonPid}}'),$(podman inspect tree --format '{{.State.Pid}}')\"\n# Container PID's parent should be conmon, not your shell."
+            }
+          ],
+          "useCases": {
+            "good": [
+              "Diagnosing why a container dies before the entrypoint logs anything",
+              "Deciding whether crun or runc is the right runtime for your host",
+              "Understanding signal handling and zombie processes in containers",
+              "Auditing what privileges the runtime actually applied"
+            ],
+            "avoid": [
+              {
+                "when": "You just need to run a service",
+                "instead": "The normal Podman CLI",
+                "why": "The runtime path is an implementation detail; interacting with it directly is for debugging and platform work."
+              },
+              {
+                "when": "You need kernel-level isolation beyond namespaces",
+                "instead": "Kata Containers or gVisor",
+                "why": "crun and runc both share the host kernel; the OCI runtime is not a security boundary beyond namespaces and LSMs."
+              }
+            ]
+          },
+          "alternatives": {
+            "baseline": "crun + conmon",
+            "rows": [
+              {
+                "approach": "runc",
+                "pros": [
+                  "Reference OCI implementation",
+                  "Widely deployed"
+                ],
+                "cons": [
+                  "Slower startup than crun",
+                  "Go runtime footprint"
+                ],
+                "performance": "Slightly higher startup latency and memory",
+                "ecosystem": "Docker and Kubernetes default in many distros",
+                "bestFor": "Maximum compatibility with existing runtime assumptions"
+              },
+              {
+                "approach": "Kata Containers",
+                "pros": [
+                  "VM-level isolation",
+                  "Separate guest kernel"
+                ],
+                "cons": [
+                  "Higher memory per pod",
+                  "Slower start",
+                  "Hardware virtualisation required"
+                ],
+                "performance": "Overhead from a lightweight VM",
+                "ecosystem": "Confidential computing and multi-tenant platforms",
+                "bestFor": "Untrusted workloads needing a kernel boundary"
+              },
+              {
+                "approach": "Youki",
+                "pros": [
+                  "Rust implementation",
+                  "Active development"
+                ],
+                "cons": [
+                  "Smaller deployment base",
+                  "Fewer integrations"
+                ],
+                "performance": "Comparable to crun",
+                "ecosystem": "Emerging",
+                "bestFor": "Experimentation and Rust-centric platforms"
+              }
+            ]
+          },
+          "references": [
+            {
+              "title": "OCI Runtime Specification",
+              "url": "https://github.com/opencontainers/runtime-spec",
+              "kind": "spec"
+            },
+            {
+              "title": "crun repository",
+              "url": "https://github.com/containers/crun",
+              "kind": "source"
+            },
+            {
+              "title": "conmon repository",
+              "url": "https://github.com/containers/conmon",
+              "kind": "source"
+            },
+            {
+              "title": "podman-inspect(1)",
+              "url": "https://docs.podman.io/en/latest/markdown/podman-inspect.1.html",
+              "kind": "official"
+            }
+          ],
+          "plainSummary": "Podman does not create the container itself. It asks an OCI runtime such as crun to build it, and a small helper called conmon watches it. conmon keeps the console and the exit code alive after the Podman command returns.",
+          "analogy": "Podman is the architect, crun is the builder, and conmon is the caretaker who stays after the build to lock up and write down what happened.",
+          "terminal": {
+            "welcome": "Follow one container from Podman down to conmon and crun.",
+            "cwd": {
+              "linux": "~",
+              "windows": "C:\\Users\\learner"
+            },
+            "commands": [
+              {
+                "name": "Start a container that sleeps",
+                "linux": "podman run -d --name demo docker.io/library/alpine:3.20 sleep 600",
+                "windows": "podman run -d --name demo docker.io/library/alpine:3.20 sleep 600",
+                "output": "6f5d4c3b2a190817263544536271809aa1b2c3d4e5f60718293a4b5c6d7e8f90"
+              },
+              {
+                "name": "Read the container and conmon PIDs",
+                "linux": "podman inspect demo --format '{{.State.Pid}} {{.State.ConmonPid}}'",
+                "windows": "podman inspect demo --format '{{.State.Pid}} {{.State.ConmonPid}}'",
+                "output": "2471 2456"
+              },
+              {
+                "name": "See conmon in the process list",
+                "linux": "ps -o pid,ppid,comm -p $(podman inspect demo --format '{{.State.ConmonPid}}')",
+                "windows": "podman machine ssh \"ps -o pid,ppid,comm -p $(podman inspect demo --format '{{.State.ConmonPid}}')\"",
+                "output": "  PID  PPID COMMAND\n 2456     1 conmon"
+              }
+            ]
+          }
+        },
+        {
+          "id": "d2-rootless-networking-internals",
+          "title": "Rootless Networking: pasta, slirp4netns, and netavark",
+          "estimatedMinutes": 22,
+          "tags": [
+            "networking",
+            "rootless",
+            "netavark",
+            "pasta"
+          ],
+          "explanation": [
+            {
+              "type": "p",
+              "text": "A rootless process cannot create a veth pair or configure the host bridge without CAP_NET_ADMIN. Podman splits the problem: a privileged-free userspace forwarder gives the container outbound connectivity and published ports, while an unprivileged network namespace provides isolation. Since Podman 5.0 the default forwarder is `pasta` (from passt); older installations use `slirp4netns`."
+            },
+            {
+              "type": "p",
+              "text": "`pasta` copies the host's IP addresses and routes into the container namespace and uses a tap device plus a userspace TCP/IP stack. Because the container sees the host's address, it can bind the same port and reach services on the host's LAN without special-casing. `slirp4netns` emulates a NAT with a fixed 10.0.2.0/24 subnet and requires explicit host-loopback access (`--network slirp4netns:allow_host_loopback=true`)."
+            },
+            {
+              "type": "code",
+              "lang": "bash",
+              "caption": "Inspect the actual network plumbing",
+              "linux": "podman run -d --name netcheck -p 127.0.0.1:8080:80 \\\n  docker.io/library/nginx:1.27-alpine\n\npodman inspect netcheck --format '{{json .NetworkSettings.Networks}}'\nnsenter -t \"$(podman inspect netcheck --format '{{.State.Pid}}')\" -n ip addr\nss -ltnp | grep 8080   # rootlessport owns the host socket",
+              "windows": "podman run -d --name netcheck -p 127.0.0.1:8080:80 `\n  docker.io/library/nginx:1.27-alpine\n\npodman inspect netcheck --format '{{json .NetworkSettings.Networks}}'\npodman machine ssh \"ip addr\"\npodman machine ssh \"ss -ltnp | grep 8080\"   # rootlessport owns the host socket"
+            },
+            {
+              "type": "h",
+              "text": "netavark and aardvark-dns"
+            },
+            {
+              "type": "p",
+              "text": "`netavark` replaced CNI as the default network backend in Podman 4.0. It is a Rust binary invoked by Podman to set up bridges, veth pairs, firewall rules, and per-network DNS. `aardvark-dns` is a small authoritative DNS server started per network; it reads container names and aliases from the network database and answers A/AAAA and PTR queries for attached containers. That is why service-name resolution works only on user-defined networks."
+            },
+            {
+              "type": "list",
+              "ordered": false,
+              "items": [
+                "`bridge` — default network; created automatically, no DNS between containers unless you define your own network.",
+                "`macvlan` — container gets a MAC and an address on the physical LAN; no host-to-container routing without a shim.",
+                "`ipvlan` — like macvlan with a shared MAC, useful where the switch limits MACs.",
+                "`pasta` — rootless default; shares host addressing, best for local development and single-host services.",
+                "`none` / `host` — no networking, or full host stack sharing."
+              ]
+            },
+            {
+              "type": "callout",
+              "variant": "warning",
+              "text": "`--network host` under rootless Podman still uses a network namespace, but it is the host's namespace. It bypasses port publishing entirely, so two containers cannot both bind the same port. It also removes network isolation — do not use it for untrusted images."
+            },
+            {
+              "type": "callout",
+              "variant": "info",
+              "text": "If DNS resolution between containers fails, check whether aardvark-dns is running for that network: `podman network inspect <name> --format '{{.Subnets}}'` and `ps aux | grep aardvark`. A network created by an older Podman may have stale database entries after an upgrade."
+            }
+          ],
+          "diagram": {
+            "engine": "animated-svg",
+            "title": "Packet path under pasta and netavark",
+            "caption": "Outbound traffic traverses a userspace stack; published ports are proxied by rootlessport. No host root is involved.",
+            "steps": [
+              {
+                "label": "App send",
+                "detail": "The container connects to an external address from its network namespace."
+              },
+              {
+                "label": "pasta tap",
+                "detail": "pasta's userspace TCP/IP stack receives the packet on the tap device, using the host's routes and source address."
+              },
+              {
+                "label": "Host socket",
+                "detail": "pasta opens a normal socket as your UID and forwards the payload; NAT is implicit in the address mapping."
+              },
+              {
+                "label": "Inbound publish",
+                "detail": "For a published port, rootlessport listens on the host and proxies into the namespace via setns."
+              },
+              {
+                "label": "DNS",
+                "detail": "Container-to-container names are answered by aardvark-dns on the user-defined network, not by the host resolver."
+              }
+            ],
+            "staticFrame": "Static packet path: container, pasta tap, host socket, internet; separate inbound path through rootlessport; DNS through aardvark."
+          },
+          "examples": [
+            {
+              "title": "Compare default, pasta, and host networking",
+              "lang": "bash",
+              "code": "podman run --rm docker.io/library/alpine:3.20 ip -brief addr\npodman run --rm --network pasta docker.io/library/alpine:3.20 ip -brief addr\npodman run --rm --network host docker.io/library/alpine:3.20 ip -brief addr",
+              "explain": "The default rootless network shows the internal address; pasta shows the host's address; host shows the full host interface list.",
+              "output": "eth0@if12  UP  10.88.0.2/16\neth0       UP  192.168.1.24/24\nlo         UNKNOWN 127.0.0.1/8"
+            },
+            {
+              "title": "Prove container DNS is local to the network",
+              "lang": "bash",
+              "code": "podman network create dnsdemo\npodman run -d --name api --network dnsdemo --network-alias api \\\n  docker.io/library/nginx:1.27-alpine\npodman run --rm --network dnsdemo docker.io/library/alpine:3.20 \\\n  sh -c 'nslookup api | tail -n +4'\npodman run --rm docker.io/library/alpine:3.20 \\\n  sh -c 'nslookup api || echo not-resolvable'",
+              "explain": "The alias resolves only for containers attached to `dnsdemo`. On the default bridge there is no aardvark entry, so the lookup fails.",
+              "output": "Name:      api\nAddress:   10.89.0.3\n\nnot-resolvable"
+            }
+          ],
+          "useCases": {
+            "good": [
+              "Rootless services that must reach the host's LAN",
+              "Single-host stacks that need container-name DNS without exposing ports",
+              "Debugging why a published port is unreachable",
+              "Choosing macvlan or ipvlan for a container that must appear on the physical network"
+            ],
+            "avoid": [
+              {
+                "when": "You need cross-host overlay networking",
+                "instead": "Kubernetes with a CNI overlay, or WireGuard between hosts",
+                "why": "Podman networks are local to one host; there is no distributed control plane."
+              },
+              {
+                "when": "You need per-packet policy or service mesh features",
+                "instead": "Cilium, Calico, or Istio on Kubernetes",
+                "why": "netavark configures links, addresses, and NAT; it is not an eBPF policy engine."
+              }
+            ]
+          },
+          "alternatives": {
+            "baseline": "pasta + netavark",
+            "rows": [
+              {
+                "approach": "slirp4netns",
+                "pros": [
+                  "Long-established",
+                  "Fine-grained allow/deny flags",
+                  "Works on older kernels"
+                ],
+                "cons": [
+                  "Fixed NAT subnet",
+                  "Slower than pasta",
+                  "Host loopback needs explicit opt-in"
+                ],
+                "performance": "Lower throughput and higher syscall overhead",
+                "ecosystem": "Legacy rootless Podman",
+                "bestFor": "Hosts where pasta is unavailable or a fixed NAT is required"
+              },
+              {
+                "approach": "CNI plugins",
+                "pros": [
+                  "Broad plugin ecosystem",
+                  "Familiar to Kubernetes operators"
+                ],
+                "cons": [
+                  "No longer the default",
+                  "More processes to configure"
+                ],
+                "performance": "Comparable",
+                "ecosystem": "Legacy Podman deployments",
+                "bestFor": "Existing CNI-based tooling that has not migrated"
+              },
+              {
+                "approach": "macvlan",
+                "pros": [
+                  "Container appears as a peer on the LAN",
+                  "No NAT"
+                ],
+                "cons": [
+                  "Needs LAN DHCP or static addressing",
+                  "Host-to-container traffic is awkward"
+                ],
+                "performance": "Near line rate",
+                "ecosystem": "Podman and Docker",
+                "bestFor": "Appliances that must be addressable like physical hosts"
+              }
+            ]
+          },
+          "references": [
+            {
+              "title": "podman-network(1)",
+              "url": "https://docs.podman.io/en/latest/markdown/podman-network.1.html",
+              "kind": "official"
+            },
+            {
+              "title": "netavark repository",
+              "url": "https://github.com/containers/netavark",
+              "kind": "source"
+            },
+            {
+              "title": "passt / pasta",
+              "url": "https://passt.top/passt/about/",
+              "kind": "official"
+            },
+            {
+              "title": "slirp4netns",
+              "url": "https://github.com/rootless-containers/slirp4netns",
+              "kind": "source"
+            }
+          ],
+          "plainSummary": "A rootless container cannot open privileged ports or change host networking directly. Podman builds a private network inside your user namespace, then a small forwarder moves traffic from a host port to the container port.",
+          "analogy": "It is like a mail room in a secure building. Outsiders cannot walk to your desk, so the mail room receives the parcel and carries it to you.",
+          "terminal": {
+            "welcome": "Trace a published port from the host into a rootless container.",
+            "cwd": {
+              "linux": "~",
+              "windows": "C:\\Users\\learner"
+            },
+            "commands": [
+              {
+                "name": "Publish a port from a rootless container",
+                "linux": "podman run -d --name netcheck -p 127.0.0.1:8080:80 docker.io/library/nginx:1.27-alpine",
+                "windows": "podman run -d --name netcheck -p 127.0.0.1:8080:80 docker.io/library/nginx:1.27-alpine",
+                "output": "a1b2c3d4e5f60718293a4b5c6d7e8f90123456789abcdef0123456789abcdef0"
+              },
+              {
+                "name": "Inspect the container network",
+                "linux": "podman inspect netcheck --format '{{json .NetworkSettings.Networks}}'",
+                "windows": "podman inspect netcheck --format '{{json .NetworkSettings.Networks}}'",
+                "output": "{\"podman\":{\"IPAddress\":\"10.88.0.12\",\"Gateway\":\"10.88.0.1\"}}"
+              },
+              {
+                "name": "Find the port forwarder",
+                "linux": "ss -ltnp | grep 8080",
+                "windows": "podman machine ssh \"ss -ltnp | grep 8080\"",
+                "output": "LISTEN 0 4096 127.0.0.1:8080 0.0.0.0:* users:((\"rootlessport\",pid=3110,fd=9))"
+              }
+            ]
+          }
+        },
+        {
+          "id": "d3-podman-api-and-socket",
+          "title": "The Podman API, Compatibility Socket, and Bindings",
+          "estimatedMinutes": 20,
+          "tags": [
+            "api",
+            "socket",
+            "automation"
+          ],
+          "explanation": [
+            {
+              "type": "p",
+              "text": "Podman exposes a REST API through `podman system service`. There are two flavours: the libpod API at `/v4.0.0/libpod/...`, which models pods, secrets, and Quadlet-adjacent features, and the Docker-compatible API at `/v1.40/...`, which exists so existing clients keep working. The service is not a daemon by default — it is a foreground process you launch, usually under systemd."
+            },
+            {
+              "type": "p",
+              "text": "The socket path is per-user. Rootful is `/run/podman/podman.sock`; rootless is `${XDG_RUNTIME_DIR}/podman/podman.sock`, typically `/run/user/1000/podman/podman.sock`. Tools discover it through `podman system connection list` or the `CONTAINER_HOST` environment variable (`unix:///run/user/1000/podman/podman.sock`)."
+            },
+            {
+              "type": "code",
+              "lang": "bash",
+              "caption": "Expose the API under systemd and call it",
+              "code": "# One-shot foreground service for testing\npodman system service --time=0 unix:///run/user/1000/podman/podman.sock &\n\ncurl -s --unix-socket /run/user/1000/podman/podman.sock \\\n  http://d/v4.0.0/libpod/info | jq '.version.Version'\n\n# Docker-compatible endpoint\ncurl -s --unix-socket /run/user/1000/podman/podman.sock \\\n  http://d/v1.40/containers/json | jq 'length'"
+            },
+            {
+              "type": "h",
+              "text": "Why clients sometimes fail"
+            },
+            {
+              "type": "list",
+              "ordered": false,
+              "items": [
+                "`--time=0` keeps the service alive forever; without it the service exits after the idle timeout.",
+                "One socket serves both layers: the Docker-compatible API under `/v1.40/` and the libpod API under `/v4.0.0/libpod/`.",
+                "`podman system connection add` writes an SSH-tunnelled connection, which is how remote clients reach a rootless socket.",
+                "The libpod API is versioned and changes between minor releases; pin the client and the server together."
+              ]
+            },
+            {
+              "type": "callout",
+              "variant": "warning",
+              "text": "Exposing the socket is equivalent to giving the client control of every container for that user. Never bind it to a TCP port on a public interface without TLS and authentication; the default is a Unix socket precisely because filesystem permissions are the access control."
+            },
+            {
+              "type": "callout",
+              "variant": "info",
+              "text": "`podman system service` does not auto-start containers. If you need containers running before the API is useful, manage them with Quadlet and treat the API as a control surface, not a supervisor."
+            }
+          ],
+          "diagram": {
+            "engine": "animated-svg",
+            "title": "A request through the compatibility socket",
+            "caption": "The client speaks Docker's HTTP API; Podman translates it onto libpod operations and the same runtime path as the CLI.",
+            "steps": [
+              {
+                "label": "Client call",
+                "detail": "docker-compose or a Go client sends GET /v1.40/containers/json over the Unix socket."
+              },
+              {
+                "label": "Auth check",
+                "detail": "The kernel checks connect permission on the socket file. There is no token layer by default."
+              },
+              {
+                "label": "Translate",
+                "detail": "Podman maps the Docker-shaped request onto libpod's container list, including filters and pagination."
+              },
+              {
+                "label": "Respond",
+                "detail": "The response is serialised in Docker's schema so the client cannot tell it is not a Docker daemon."
+              }
+            ],
+            "staticFrame": "Static request flow: client, Unix socket, Podman compat handler, libpod, runtime, Docker-shaped response."
+          },
+          "examples": [
+            {
+              "title": "Run the API as a user service",
+              "lang": "ini",
+              "code": "[Unit]\nDescription=Podman API service\n\n[Service]\nExecStart=/usr/bin/podman system service --time=0\nRestart=on-failure\n\n[Install]\nWantedBy=default.target\n"
+            },
+            {
+              "title": "Create a container over HTTP",
+              "lang": "bash",
+              "explain": "The Docker API path creates the container through the same engine. The returned ID is a normal libpod container ID.",
+              "output": "\"api-demo\"",
+              "linux": "SOCK=/run/user/$(id -u)/podman/podman.sock\ncurl -s --unix-socket \"$SOCK\" -X POST \\\n  -H 'Content-Type: application/json' \\\n  -d '{\"image\":\"docker.io/library/alpine:3.20\",\"name\":\"api-demo\",\"cmd\":[\"sleep\",\"300\"]}' \\\n  http://d/v1.40/containers/create | jq '.Id' | cut -c1-12\ncurl -s --unix-socket \"$SOCK\" http://d/v1.40/containers/json | jq -r '.[].Names[0]'",
+              "windows": "# The socket lives inside the Podman machine.\npodman machine ssh \"curl -s --unix-socket /run/user/1000/podman/podman.sock -X POST -H 'Content-Type: application/json' -d '{\\\"image\\\":\\\"docker.io/library/alpine:3.20\\\",\\\"name\\\":\\\"api-demo\\\",\\\"cmd\\\":[\\\"sleep\\\",\\\"300\\\"]}' http://d/v1.40/containers/create | jq -r '.Id[0:12]'\"\npodman machine ssh \"curl -s --unix-socket /run/user/1000/podman/podman.sock http://d/v1.40/containers/json | jq -r '.[].Names[0]'\""
+            }
+          ],
+          "useCases": {
+            "good": [
+              "Reusing existing Docker API clients and dashboards without a daemon",
+              "Building internal tooling on the libpod API for pods and secrets",
+              "Remote management over an SSH-tunnelled socket",
+              "CI jobs that need to start containers from a script"
+            ],
+            "avoid": [
+              {
+                "when": "A client depends on Docker-specific endpoints or BuildKit semantics",
+                "instead": "Keep Docker for that workload, or adopt the Podman CLI",
+                "why": "The compatibility layer is broad but not a byte-for-byte reimplementation."
+              },
+              {
+                "when": "You need a supervisor that restarts containers automatically",
+                "instead": "Quadlet with systemd",
+                "why": "The API is a control surface; it does not reconcile desired state."
+              }
+            ]
+          },
+          "alternatives": {
+            "baseline": "Podman REST API",
+            "rows": [
+              {
+                "approach": "Docker Engine API",
+                "pros": [
+                  "De facto standard",
+                  "Every client supports it"
+                ],
+                "cons": [
+                  "Requires the Docker daemon",
+                  "Root socket"
+                ],
+                "performance": "Comparable",
+                "ecosystem": "Largest",
+                "bestFor": "Existing Docker client ecosystems"
+              },
+              {
+                "approach": "containerd gRPC API",
+                "pros": [
+                  "Low-level and precise",
+                  "Kubernetes-native"
+                ],
+                "cons": [
+                  "Not Docker-compatible",
+                  "Steep learning curve"
+                ],
+                "performance": "Lowest overhead",
+                "ecosystem": "Kubernetes runtimes",
+                "bestFor": "Runtime integrations, not app tooling"
+              },
+              {
+                "approach": "Kubernetes API",
+                "pros": [
+                  "Declarative, multi-node, watchable",
+                  "Huge client ecosystem"
+                ],
+                "cons": [
+                  "Cluster required",
+                  "Containers are pods, not processes"
+                ],
+                "performance": "Control-plane overhead",
+                "ecosystem": "Cloud-native standard",
+                "bestFor": "Fleet-level automation"
+              }
+            ]
+          },
+          "references": [
+            {
+              "title": "podman-system-service(1)",
+              "url": "https://docs.podman.io/en/latest/markdown/podman-system-service.1.html",
+              "kind": "official"
+            },
+            {
+              "title": "Podman API reference",
+              "url": "https://docs.podman.io/en/latest/_static/api.html",
+              "kind": "official"
+            },
+            {
+              "title": "podman-system-connection(1)",
+              "url": "https://docs.podman.io/en/latest/markdown/podman-system-connection.1.html",
+              "kind": "official"
+            },
+            {
+              "title": "Podman Go bindings",
+              "url": "https://github.com/containers/podman/tree/main/pkg/bindings",
+              "kind": "source"
+            }
+          ],
+          "plainSummary": "Podman can listen on a local socket and accept Docker-compatible HTTP requests. That lets tools and scripts create, start, and inspect containers without calling the command line.",
+          "analogy": "The socket is a service counter. Instead of walking into the kitchen, a client hands a written order to the counter and gets the dish back.",
+          "terminal": {
+            "welcome": "Start the API socket, then call it with curl.",
+            "cwd": {
+              "linux": "~",
+              "windows": "C:\\Users\\learner"
+            },
+            "commands": [
+              {
+                "name": "Start the user API socket",
+                "linux": "systemctl --user start podman.socket",
+                "windows": "podman machine ssh \"systemctl --user start podman.socket\"",
+                "output": "(no output: the socket is listening)"
+              },
+              {
+                "name": "Ask the API for its version",
+                "linux": "curl -s --unix-socket /run/user/$(id -u)/podman/podman.sock http://d/v1.40/version | jq -r .Version",
+                "windows": "podman machine ssh \"curl -s --unix-socket /run/user/1000/podman/podman.sock http://d/v1.40/version | jq -r .Version\"",
+                "output": "5.2.3"
+              },
+              {
+                "name": "List containers over HTTP",
+                "linux": "curl -s --unix-socket /run/user/$(id -u)/podman/podman.sock http://d/v1.40/containers/json | jq -r '.[].Names[0]'",
+                "windows": "podman machine ssh \"curl -s --unix-socket /run/user/1000/podman/podman.sock http://d/v1.40/containers/json | jq -r '.[].Names[0]'\"",
+                "output": "/demo"
+              }
+            ]
+          }
+        },
+        {
+          "id": "d4-troubleshooting-and-debugging",
+          "title": "Debugging Failures: Storage, Cgroups, SELinux, and DNS",
+          "estimatedMinutes": 22,
+          "tags": [
+            "troubleshooting",
+            "storage",
+            "selinux",
+            "cgroups"
+          ],
+          "explanation": [
+            {
+              "type": "p",
+              "text": "Most Podman failures fall into five buckets: the container never starts (runtime or storage error), it starts and exits immediately (entrypoint or config), it cannot write (permissions, SELinux, or read-only root), it cannot reach the network (DNS or firewall), or it is killed (OOM or cgroup limit). Triage in that order — each bucket has a different diagnostic command, and guessing wastes time."
+            },
+            {
+              "type": "code",
+              "lang": "bash",
+              "caption": "The first five commands to run on any failure",
+              "code": "podman info\npodman inspect <name> --format '{{.State.Status}} exit={{.State.ExitCode}} oom={{.State.OOMKilled}} error={{.State.Error}}'\npodman logs --tail 50 <name>\njournalctl --user -u <unit>.service --no-pager -n 50\npodman system check --quick"
+            },
+            {
+              "type": "h",
+              "text": "Common root causes and their signatures"
+            },
+            {
+              "type": "list",
+              "ordered": false,
+              "items": [
+                "`cannot clone: Operation not permitted` — unprivileged user namespaces are disabled (`kernel.unprivileged_userns_clone=0` or an AppArmor restriction), or subuid is missing.",
+                "`permission denied` writing a bind mount — SELinux label missing (`:z`/`:Z`), or the file is owned by a UID the container cannot map.",
+                "`no space left on device` — the storage root is full, or inode exhaustion in `/var/lib/containers` or `~/.local/share/containers`.",
+                "`Error: creating container storage: ... exists` — stale metadata after a crash; `podman system check` and `podman system reset` are the escalating fixes.",
+                "`unhealthy` with no logs — the health check command itself is missing from the image (curl/wget not installed).",
+                "Intermittent name resolution — aardvark-dns crashed or the network was created before an upgrade; recreate the network.",
+                "Exit code 137 — SIGKILL, usually the OOM killer; check `podman inspect` OOMKilled and the cgroup memory limit."
+              ]
+            },
+            {
+              "type": "callout",
+              "variant": "warning",
+              "text": "`podman system reset` deletes every image, container, volume, and network for that user. It is the last resort after `podman system check`, not a first response to a stuck container. Back up named volumes first."
+            },
+            {
+              "type": "callout",
+              "variant": "info",
+              "text": "Read `State.Error` before reading logs. A container that never reached the entrypoint has an empty log and a useful error string; a container that crashed after starting has the opposite. Confusing the two sends you down the wrong path."
+            },
+            {
+              "type": "p",
+              "text": "For SELinux denials, `ausearch -m AVC -ts recent` (rootful) or `journalctl -t audit` shows the denied access and the expected type. The fix is almost always a `:z`/`:Z` suffix or a `chcon`, not disabling SELinux. For cgroup issues, `systemctl status user@$(id -u).service` confirms whether the user slice is delegated; rootless cgroup limits require delegated controllers."
+            }
+          ],
+          "diagram": {
+            "engine": "animated-svg",
+            "title": "A triage decision path",
+            "caption": "Each branch ends at one command that distinguishes the cause instead of guessing.",
+            "steps": [
+              {
+                "label": "Did it start?",
+                "detail": "Check State.Status. `created` or `configured` without `running` means a create-time failure — read State.Error."
+              },
+              {
+                "label": "Exit code?",
+                "detail": "137 is SIGKILL/OOM; 126/127 is a missing or non-executable entrypoint; 0 with immediate exit is a command that did nothing."
+              },
+              {
+                "label": "Permissions?",
+                "detail": "If logs show EACCES, check the mount label, the owner UID inside the namespace, and whether the root is read-only."
+              },
+              {
+                "label": "Network?",
+                "detail": "If the app is up but unreachable, separate name resolution (aardvark) from publish (rootlessport) from firewall (nftables)."
+              },
+              {
+                "label": "Storage?",
+                "detail": "If creation fails with storage errors, check free space and inodes, then run podman system check before anything destructive."
+              }
+            ],
+            "staticFrame": "Static decision tree: start status, exit code, permissions, network, storage — each with its diagnostic command."
+          },
+          "examples": [
+            {
+              "title": "Diagnose an immediate exit",
+              "lang": "bash",
+              "code": "podman run -d --name broken docker.io/library/alpine:3.20 /bin/false\npodman inspect broken --format 'exit={{.State.ExitCode}} error={{.State.Error}}'\npodman logs broken\npodman run --rm -it --entrypoint /bin/sh docker.io/library/alpine:3.20\n# ^ run the image interactively to see whether the entrypoint exists",
+              "explain": "Exit code 1 with no logs means the command ran and failed immediately. Overriding the entrypoint proves whether the image itself is sound.",
+              "output": "exit=1 error=<no value>"
+            },
+            {
+              "title": "Diagnose a bind-mount permission error on SELinux",
+              "lang": "bash",
+              "explain": "The first command fails with permission denied; `:Z` relabels the directory so the container domain can read it. ausearch confirms the denial type.",
+              "output": "hi",
+              "linux": "mkdir -p site && echo hi > site/index.html\npodman run --rm -v \"$PWD/site:/usr/share/nginx/html\" \\\n  docker.io/library/nginx:1.27-alpine cat /usr/share/nginx/html/index.html\n# If denied, retry with a private label:\npodman run --rm -v \"$PWD/site:/usr/share/nginx/html:Z\" \\\n  docker.io/library/nginx:1.27-alpine cat /usr/share/nginx/html/index.html\nausearch -m AVC -ts recent 2>/dev/null | tail -n 5",
+              "windows": "New-Item -ItemType Directory -Force site | Out-Null\n\"hi\" | Set-Content site\\index.html\npodman run --rm -v \"${PWD}/site:/usr/share/nginx/html\" `\n  docker.io/library/nginx:1.27-alpine cat /usr/share/nginx/html/index.html\n# If denied, retry with a private label:\npodman run --rm -v \"${PWD}/site:/usr/share/nginx/html:Z\" `\n  docker.io/library/nginx:1.27-alpine cat /usr/share/nginx/html/index.html\npodman machine ssh \"ausearch -m AVC -ts recent | tail -n 5\""
+            }
+          ],
+          "useCases": {
+            "good": [
+              "On-call debugging of a container that will not start after an upgrade",
+              "Recovering storage after a host crash or full disk",
+              "Proving whether a failure is SELinux, permissions, or the app itself",
+              "Auditing which cgroup limits are actually applied"
+            ],
+            "avoid": [
+              {
+                "when": "You are tempted to disable SELinux or run privileged to 'fix' it",
+                "instead": "Read the AVC denial and relabel the specific path",
+                "why": "Disabling the control hides the cause and weakens every other container on the host."
+              },
+              {
+                "when": "Storage metadata is corrupt and you have not backed up volumes",
+                "instead": "Copy volume data out first, then run system check/reset",
+                "why": "Reset is irreversible for that user's entire container state."
+              }
+            ]
+          },
+          "alternatives": {
+            "baseline": "Podman built-in diagnostics",
+            "rows": [
+              {
+                "approach": "docker inspect/logs",
+                "pros": [
+                  "Familiar output",
+                  "Rich ecosystem"
+                ],
+                "cons": [
+                  "Daemon logs are separate from container logs",
+                  "Root access often required"
+                ],
+                "performance": "N/A",
+                "ecosystem": "Docker tooling",
+                "bestFor": "Docker-standardised teams"
+              },
+              {
+                "approach": "crictl / nerdctl",
+                "pros": [
+                  "Designed for Kubernetes nodes",
+                  "Direct runtime access"
+                ],
+                "cons": [
+                  "Does not understand pods defined by Podman",
+                  "Different state store"
+                ],
+                "performance": "N/A",
+                "ecosystem": "Kubernetes node debugging",
+                "bestFor": "Debugging containers on a cluster node"
+              },
+              {
+                "approach": "strace / perf / bpftrace",
+                "pros": [
+                  "Reveals the actual syscall failure",
+                  "Works when logs are empty"
+                ],
+                "cons": [
+                  "Requires privileges and expertise",
+                  "Noisy output"
+                ],
+                "performance": "Adds overhead during tracing",
+                "ecosystem": "Linux systems tooling",
+                "bestFor": "Deep failures that Podman's own tooling cannot explain"
+              }
+            ]
+          },
+          "references": [
+            {
+              "title": "Podman troubleshooting guide",
+              "url": "https://github.com/containers/podman/blob/main/troubleshooting.md",
+              "kind": "official"
+            },
+            {
+              "title": "podman-system-check(1)",
+              "url": "https://docs.podman.io/en/latest/markdown/podman-system-check.1.html",
+              "kind": "official"
+            },
+            {
+              "title": "podman-events(1)",
+              "url": "https://docs.podman.io/en/latest/markdown/podman-events.1.html",
+              "kind": "official"
+            },
+            {
+              "title": "containers-storage.conf(5)",
+              "url": "https://man7.org/linux/man-pages/man5/containers-storage.conf.5.html",
+              "kind": "spec"
+            }
+          ],
+          "plainSummary": "Most container failures come from four places: permissions, namespaces, networking, and the program inside the container. Start with podman info, then read the logs and the events stream, and test one layer at a time.",
+          "analogy": "Troubleshooting is like a plumber checking a house: first the main valve, then the pipes in one room, then the tap itself.",
+          "terminal": {
+            "welcome": "A short diagnostic sequence for a container that will not work.",
+            "cwd": {
+              "linux": "~/notesd",
+              "windows": "C:\\Users\\learner\\notesd"
+            },
+            "commands": [
+              {
+                "name": "Check the engine",
+                "linux": "podman info --format '{{.Host.OS}} {{.Host.Arch}}'",
+                "windows": "podman info --format '{{.Host.OS}} {{.Host.Arch}}'",
+                "output": "linux amd64"
+              },
+              {
+                "name": "Read the last log lines",
+                "linux": "podman logs --tail 20 notesd",
+                "windows": "podman logs --tail 20 notesd",
+                "output": " * Running on http://0.0.0.0:8080\nPress CTRL+C to quit"
+              },
+              {
+                "name": "Watch recent events",
+                "linux": "podman events --since 5m --format '{{.Status}}'",
+                "windows": "podman events --since 5m --format '{{.Status}}'",
+                "output": "create\nstart\nhealth_status: healthy"
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ],
+  "tracks": [
+    {
+      "id": "kubernetes",
+      "isTrack": true,
+      "title": "Kubernetes Hand-off with kind",
+      "level": 2,
+      "summary": "Carry a Podman-built workload into a real Kubernetes API: generate portable YAML, run it on a kind cluster backed by Podman, and debug the gaps between the two.",
+      "assumes": "Tier 1 pods and Compose YAML, plus Tier 2 images, builds, and rootless basics.",
+      "modules": [
+        {
+          "id": "k1-podman-to-kubernetes-yaml",
+          "title": "From `podman kube generate` to Portable YAML",
+          "estimatedMinutes": 18,
+          "tags": [
+            "kubernetes",
+            "kube-generate",
+            "kube-play",
+            "yaml"
+          ],
+          "explanation": [
+            {
+              "type": "p",
+              "text": "Podman's kube subcommands turn the pod model into a file format. `podman kube generate` reads a running pod or container and writes a Kubernetes Pod manifest; `podman kube play` reads a manifest and creates the matching pods, containers, and volumes on the local engine. The round trip is the point: what Podman can run, it can describe in the same shape a cluster accepts."
+            },
+            {
+              "type": "p",
+              "text": "The commands were renamed in Podman 4.6. `podman kube generate` and `podman kube play` are current; `podman generate kube` and `podman play kube` still work as deprecated aliases. Use the `kube` forms so scripts survive the next release, and read the manual page for the version you actually run — flags move between minor versions more than you would like."
+            },
+            {
+              "type": "code",
+              "lang": "bash",
+              "caption": "Generate a manifest from a live pod, then replay it",
+              "code": "podman pod create --name web -p 8080:80\npodman run -d --pod web --name web docker.io/library/nginx:1.27-alpine\n\npodman kube generate web -f web.yaml\ncat web.yaml\n\npodman kube play web.yaml\ncurl -sS localhost:8080 | head -3\npodman kube play --down web.yaml"
+            },
+            {
+              "type": "h",
+              "text": "What survives the round trip"
+            },
+            {
+              "type": "list",
+              "ordered": false,
+              "items": [
+                "Image reference, `command`/`args`, working directory, and environment variables.",
+                "`containerPort` entries — they document intent but do not publish anything.",
+                "Bind mounts become `hostPath` volumes; named volumes become `PersistentVolumeClaim` objects.",
+                "CPU and memory limits, plus most `securityContext` fields such as `runAsUser`, `readOnlyRootFilesystem`, and `privileged`.",
+                "Pod-level state: shared network namespace, and `hostNetwork` when the pod used it."
+              ]
+            },
+            {
+              "type": "callout",
+              "variant": "warning",
+              "text": "`kube generate` is a snapshot, not a specification. It records whatever flags the live pod happened to carry — including `privileged: true` or `hostNetwork: true` that you never meant to promote. Treat the output as a first draft to review in git, never as generated truth."
+            },
+            {
+              "type": "p",
+              "text": "`podman kube play` accepts Pod, Deployment, PersistentVolumeClaim, ConfigMap, Secret, DaemonSet, and Job documents, and understands the `hostPath`, `emptyDir`, `configMap`, `persistentVolumeClaim`, and `image` volume types. It does not implement Service, Ingress, or NetworkPolicy: those objects can sit in the same file for the cluster's benefit, but Podman ignores them when you replay the file locally."
+            },
+            {
+              "type": "callout",
+              "variant": "info",
+              "text": "`--replace` tears down pods from the previous run before recreating them, which is how you iterate on a manifest. `--down` removes the pods and volumes. `--publish` adds a host port mapping without editing the YAML."
+            }
+          ],
+          "diagram": {
+            "engine": "animated-svg",
+            "title": "One manifest, two engines",
+            "caption": "A pod you already run is serialised into a Kubernetes Pod, replayed locally, and later handed to a cluster without translation.",
+            "steps": [
+              {
+                "label": "Live pod",
+                "detail": "`web` runs with nginx, a published port, and a named volume — the state Podman knows about."
+              },
+              {
+                "label": "kube generate",
+                "detail": "Podman maps pod settings onto Kubernetes fields: containers, volumes, securityContext, resources."
+              },
+              {
+                "label": "Manifest on disk",
+                "detail": "`web.yaml` holds a Pod and a PersistentVolumeClaim. Nothing cluster-specific is invented."
+              },
+              {
+                "label": "Replay with kube play",
+                "detail": "Podman recreates the same pods and volumes locally, so the YAML is testable without a cluster."
+              },
+              {
+                "label": "Hand-off",
+                "detail": "The same file is applied to a cluster, where a Service and a controller may still be missing."
+              }
+            ],
+            "staticFrame": "Static diagram: live Podman pod → kube generate → web.yaml (Pod + PVC) → kube play locally or kubectl apply on a cluster."
+          },
+          "examples": [
+            {
+              "title": "Generate without a running pod",
+              "lang": "bash",
+              "code": "podman kube generate --type container --filename nginx.yaml nginx-web\nhead -20 nginx.yaml",
+              "explain": "`--type container` emits a single-container Pod instead of refusing a non-pod object, which is the quickest way to get a starting point from an existing container."
+            },
+            {
+              "title": "Read the parts that need human review",
+              "lang": "yaml",
+              "code": "apiVersion: v1\nkind: Pod\nmetadata:\n  name: web\nspec:\n  hostNetwork: true\n  containers:\n    - name: web\n      image: docker.io/library/nginx:1.27-alpine\n      ports:\n        - containerPort: 80\n          hostPort: 8080\n      securityContext:\n        privileged: false",
+              "explain": "Every field here came from the live pod. `hostNetwork` and `hostPort` are the two that most often have to go before a cluster will accept the manifest."
+            },
+            {
+              "title": "Iterate on a manifest without a cluster",
+              "lang": "bash",
+              "code": "podman kube play --replace web.yaml\npodman pod ps --format '{{.Name}} {{.Status}}'\npodman kube play --down web.yaml",
+              "explain": "`--replace` is the reconcile loop for local work; `--down` is the cleanup. Neither needs a Kubernetes API server."
+            }
+          ],
+          "useCases": {
+            "good": [
+              "Turning a working local pod into a first-draft manifest for review",
+              "Keeping one YAML file usable by both `kube play` and `kubectl apply`",
+              "Reproducing a cluster manifest locally to debug application behaviour",
+              "Teaching Kubernetes object structure from something the learner already runs"
+            ],
+            "avoid": [
+              {
+                "when": "You need replicas, rolling updates, or rescheduling",
+                "instead": "a Deployment you write or generate with `kubectl create deployment --dry-run=client -o yaml`",
+                "why": "`kube generate` emits a bare Pod with no controller, so nothing restarts it on another node."
+              },
+              {
+                "when": "The manifest must carry Services, Ingress, or NetworkPolicy",
+                "instead": "hand-written manifests, Kompose output, or a Helm chart",
+                "why": "The generator describes workloads and their volumes only; cluster networking objects are out of scope."
+              },
+              {
+                "when": "You want a reproducible file that a reviewer can trust",
+                "instead": "a Containerfile plus a hand-reviewed manifest committed to git",
+                "why": "Generation captures incidental runtime flags, including privileges you may not intend to keep."
+              }
+            ]
+          },
+          "alternatives": {
+            "baseline": "`podman kube generate`",
+            "rows": [
+              {
+                "approach": "`kubectl create --dry-run=client -o yaml`",
+                "pros": [
+                  "No running pod needed",
+                  "Cluster-native defaults"
+                ],
+                "cons": [
+                  "Needs kubectl and a reachable API",
+                  "No knowledge of your local pod"
+                ],
+                "performance": "Instant",
+                "ecosystem": "Kubernetes CLI",
+                "bestFor": "Starting from scratch rather than from something that already runs"
+              },
+              {
+                "approach": "Kompose",
+                "pros": [
+                  "Converts Compose files wholesale",
+                  "Handles Services and Deployments"
+                ],
+                "cons": [
+                  "Opinionated output",
+                  "Needs clean-up for production"
+                ],
+                "performance": "Instant",
+                "ecosystem": "Compose ecosystem",
+                "bestFor": "Migrating an existing Compose stack to Kubernetes"
+              },
+              {
+                "approach": "Hand-written manifests or Helm",
+                "pros": [
+                  "Full control and reviewability",
+                  "Templating and values"
+                ],
+                "cons": [
+                  "More work up front",
+                  "Schema mistakes surface only at apply time"
+                ],
+                "performance": "Not applicable",
+                "ecosystem": "Kubernetes-native",
+                "bestFor": "Anything that will live in a cluster for more than a day"
+              }
+            ]
+          },
+          "references": [
+            {
+              "title": "podman-kube-generate(1)",
+              "url": "https://docs.podman.io/en/latest/markdown/podman-kube-generate.1.html",
+              "kind": "official"
+            },
+            {
+              "title": "podman-kube-play(1)",
+              "url": "https://docs.podman.io/en/latest/markdown/podman-kube-play.1.html",
+              "kind": "official"
+            },
+            {
+              "title": "Kubernetes: Pods",
+              "url": "https://kubernetes.io/docs/concepts/workloads/pods/",
+              "kind": "docs"
+            },
+            {
+              "title": "Kubernetes: Managing objects declaratively",
+              "url": "https://kubernetes.io/docs/tasks/manage-kubernetes-objects/declarative-config/",
+              "kind": "docs"
+            }
+          ],
+          "plainSummary": "The kube commands turn running containers into a Kubernetes YAML file and back again. You can generate the file from a pod, read it, and play it on another machine. The same file can later be applied to a real cluster.",
+          "analogy": "It is a translator between two dialects. Podman writes its setup down in Kubernetes language, and Kubernetes can read it without help.",
+          "terminal": {
+            "welcome": "Generate a manifest from a running pod, then replay it.",
+            "cwd": {
+              "linux": "~/notesd",
+              "windows": "C:\\Users\\learner\\notesd"
+            },
+            "commands": [
+              {
+                "name": "Generate YAML from the pod",
+                "linux": "podman kube generate notespod -f notespod.yaml",
+                "windows": "podman kube generate notespod -f notespod.yaml",
+                "output": "Wrote pod \"notespod\" to notespod.yaml"
+              },
+              {
+                "name": "Read the first lines",
+                "linux": "head -n 3 notespod.yaml",
+                "windows": "Get-Content notespod.yaml -TotalCount 3",
+                "output": "apiVersion: v1\nkind: Pod\nmetadata:\n  name: notespod"
+              },
+              {
+                "name": "Play the manifest locally",
+                "linux": "podman kube play notespod.yaml",
+                "windows": "podman kube play notespod.yaml",
+                "output": "Pods created\n4a7c1d2e9b3f5a6c8d0e1f2a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e"
+              }
+            ]
+          }
+        },
+        {
+          "id": "k2-kind-clusters-on-podman",
+          "title": "kind: a Kubernetes Cluster That Runs on Podman",
+          "estimatedMinutes": 22,
+          "tags": [
+            "kind",
+            "kubernetes",
+            "rootless",
+            "cgroup-v2"
+          ],
+          "explanation": [
+            {
+              "type": "p",
+              "text": "kind means Kubernetes IN Docker, and the name is literal: each node is a container. The `kindest/node` image contains kubelet, containerd, kube-proxy, and the certificates a node needs; kind starts that container and bootstraps the control plane inside it. With Podman as the provider those node containers are ordinary Podman containers — visible in `podman ps`, inspectable with `podman exec`, removable with `podman rm`."
+            },
+            {
+              "type": "p",
+              "text": "kind chooses a provider automatically when it finds Docker, Podman, or nerdctl. To be explicit, set `KIND_EXPERIMENTAL_PROVIDER=podman`. The variable name is honest: the Podman provider is documented as experimental, so pin a kind version in CI instead of tracking latest, and expect the occasional provider-specific bug."
+            },
+            {
+              "type": "code",
+              "lang": "bash",
+              "caption": "A rootless Podman-backed cluster",
+              "linux": "export KIND_EXPERIMENTAL_PROVIDER=podman\nkind create cluster --name dev --wait 60s\nkind get clusters\nkubectl get nodes -o wide\npodman ps --filter name=dev --format '{{.Names}} {{.Image}}'",
+              "windows": "$env:KIND_EXPERIMENTAL_PROVIDER = \"podman\"\nkind create cluster --name dev --wait 60s\nkind get clusters\nkubectl get nodes -o wide\npodman ps --filter name=dev --format '{{.Names}} {{.Image}}'"
+            },
+            {
+              "type": "h",
+              "text": "Prerequisites that actually bite"
+            },
+            {
+              "type": "p",
+              "text": "Rootless Podman has been usable as a kind node provider since kind 0.11.0, with Podman 3.0 or newer. The host needs cgroup v2 and systemd cgroup delegation for your user session. Without delegation, kubelet inside the node container cannot create or account for cgroups, and the node sits at `NotReady` while the container looks perfectly healthy from outside."
+            },
+            {
+              "type": "code",
+              "lang": "bash",
+              "caption": "Check both prerequisites before blaming kind",
+              "linux": "podman info | grep -i cgroupversion\ncat /sys/fs/cgroup/user.slice/user-$(id -u).slice/cgroup.controllers",
+              "windows": "podman info | Select-String -Pattern 'cgroupVersion'\npodman machine ssh 'cat /sys/fs/cgroup/user.slice/user-$(id -u).slice/cgroup.controllers'"
+            },
+            {
+              "type": "callout",
+              "variant": "warning",
+              "text": "An empty `cgroup.controllers` file, or one missing `memory` and `pids`, means delegation is not enabled. Fix the host — usually with `Delegate=yes` on your user manager — rather than switching to rootful Podman and calling it solved."
+            },
+            {
+              "type": "p",
+              "text": "Rootless clusters publish their API server on a loopback port, which is exactly what kubectl needs. Anything you want to reach from the host goes through `extraPortMappings` in the cluster config, or through `kubectl port-forward`. Node ports are not magically visible on your laptop's network interface."
+            }
+          ],
+          "diagram": {
+            "engine": "animated-svg",
+            "title": "How kind builds a cluster",
+            "caption": "kind is an orchestrator of node containers: Podman runs the node, kubelet and containerd run inside it.",
+            "steps": [
+              {
+                "label": "Pull node image",
+                "detail": "Podman pulls `kindest/node` — a full node filesystem, not a minimal base image."
+              },
+              {
+                "label": "Start node container",
+                "detail": "One Podman container becomes `dev-control-plane`, with kubelet and containerd started inside."
+              },
+              {
+                "label": "Bootstrap control plane",
+                "detail": "kind runs kubeadm inside the node: API server, etcd, controller-manager, scheduler, CoreDNS."
+              },
+              {
+                "label": "Write kubeconfig",
+                "detail": "kind publishes the API server on a loopback port and merges a `kind-dev` context into your kubeconfig."
+              },
+              {
+                "label": "Nodes Ready",
+                "detail": "Workers, if any, join over the container network. `kubectl get nodes` now shows a real cluster."
+              }
+            ],
+            "staticFrame": "Static diagram: podman pull kindest/node → node container dev-control-plane → kubeadm bootstrap → kubeconfig context kind-dev → nodes Ready."
+          },
+          "examples": [
+            {
+              "title": "Multi-node cluster with a published port",
+              "lang": "yaml",
+              "code": "kind: Cluster\napiVersion: kind.x-k8s.io/v1alpha4\nname: dev\nnodes:\n  - role: control-plane\n    extraPortMappings:\n      - containerPort: 30080\n        hostPort: 8080\n        protocol: TCP\n  - role: worker\n  - role: worker",
+              "explain": "Create it with `kind create cluster --config kind.yaml`. `containerPort` is the node port inside the cluster; `hostPort` is what you curl on the host."
+            },
+            {
+              "title": "Inspect the cluster as Podman objects",
+              "lang": "bash",
+              "explain": "Node containers wear kind's labels, so ordinary Podman filters find them. `kind export logs` collects kubelet and containerd logs when the API server never comes up.",
+              "linux": "podman ps --filter label=io.x-k8s.kind.cluster --format '{{.Names}} {{.Status}}'\nkind export logs ./kind-logs --name dev\npodman logs dev-control-plane | tail -20",
+              "windows": "podman ps --filter label=io.x-k8s.kind.cluster --format '{{.Names}} {{.Status}}'\nkind export logs .\\kind-logs --name dev\npodman logs dev-control-plane | Select-Object -Last 20"
+            },
+            {
+              "title": "Tear down and start clean",
+              "lang": "bash",
+              "code": "kind delete cluster --name dev\nkind get clusters\npodman ps -a --filter name=dev",
+              "explain": "Deletion removes the node containers and the kubeconfig entry. Any images you loaded into the nodes go with them, which is why loading is part of the build script."
+            }
+          ],
+          "useCases": {
+            "good": [
+              "Testing manifests against a real API server before touching a shared cluster",
+              "CI jobs that need Kubernetes semantics but not a cloud account",
+              "Reproducing admission, scheduling, or CRD bugs on a laptop",
+              "Workshops where every participant gets an isolated cluster"
+            ],
+            "avoid": [
+              {
+                "when": "You need realistic performance or scale numbers",
+                "instead": "a managed cluster or bare-metal nodes",
+                "why": "Every node shares one host's CPU, memory, and disk, so scheduling and throughput are not representative."
+              },
+              {
+                "when": "The workload needs privileged node features under rootless",
+                "instead": "rootful Podman, or a VM-based cluster such as k3s in a VM",
+                "why": "Rootless nodes cannot use every host feature, and some device or kernel-module access is simply unavailable."
+              },
+              {
+                "when": "You need production availability guarantees",
+                "instead": "a managed Kubernetes service",
+                "why": "kind has no upgrade path, no HA control plane, and no support contract."
+              }
+            ]
+          },
+          "alternatives": {
+            "baseline": "kind on rootless Podman",
+            "rows": [
+              {
+                "approach": "k3s in a VM",
+                "pros": [
+                  "Closer to a real node",
+                  "No cgroup delegation puzzle"
+                ],
+                "cons": [
+                  "Needs a VM and more memory",
+                  "Slower start"
+                ],
+                "performance": "Closer to production I/O",
+                "ecosystem": "Lightweight Kubernetes",
+                "bestFor": "Testing node-level features such as storage and CNI plugins"
+              },
+              {
+                "approach": "minikube with the Podman driver",
+                "pros": [
+                  "Addons and profiles",
+                  "Multiple drivers"
+                ],
+                "cons": [
+                  "More moving parts",
+                  "Single node by default"
+                ],
+                "performance": "Similar to kind",
+                "ecosystem": "Mature local-cluster tooling",
+                "bestFor": "Learners who want addons such as ingress or dashboards"
+              },
+              {
+                "approach": "`podman kube play`",
+                "pros": [
+                  "No cluster to create",
+                  "Instant feedback"
+                ],
+                "cons": [
+                  "No scheduler, no controllers, no Services"
+                ],
+                "performance": "Fastest inner loop",
+                "ecosystem": "Podman only",
+                "bestFor": "Checking that a manifest runs at all before involving Kubernetes"
+              }
+            ]
+          },
+          "references": [
+            {
+              "title": "kind: Quick start",
+              "url": "https://kind.sigs.k8s.io/docs/user/quick-start/",
+              "kind": "docs"
+            },
+            {
+              "title": "kind: Rootless clusters",
+              "url": "https://kind.sigs.k8s.io/docs/user/rootless/",
+              "kind": "docs"
+            },
+            {
+              "title": "kind: Configuration",
+              "url": "https://kind.sigs.k8s.io/docs/user/configuration/",
+              "kind": "docs"
+            },
+            {
+              "title": "Podman: Rootless tutorial",
+              "url": "https://github.com/containers/podman/blob/main/docs/tutorials/rootless_tutorial.md",
+              "kind": "official"
+            }
+          ],
+          "plainSummary": "kind runs a Kubernetes cluster where every node is a Podman container. You get a real API server on your own machine without a virtual machine or a cloud account. Rootless clusters need cgroup v2, so check that first.",
+          "analogy": "kind is a model railway. The whole station fits on your desk, but the trains and signals behave like the real ones.",
+          "terminal": {
+            "welcome": "Create a cluster, then look at its nodes as Podman containers.",
+            "cwd": {
+              "linux": "~",
+              "windows": "C:\\Users\\learner"
+            },
+            "commands": [
+              {
+                "name": "Create a cluster",
+                "linux": "kind create cluster --name dev --wait 60s",
+                "windows": "kind create cluster --name dev --wait 60s",
+                "output": "Creating cluster \"dev\" ...\n ✓ Ensuring node image (kindest/node:v1.31.0)\n ✓ Preparing nodes\nSet kubectl context to \"kind-dev\""
+              },
+              {
+                "name": "List the nodes",
+                "linux": "kubectl get nodes -o wide",
+                "windows": "kubectl get nodes -o wide",
+                "output": "NAME                STATUS   ROLES           AGE   VERSION\ndev-control-plane   Ready    control-plane   34s   v1.31.0"
+              },
+              {
+                "name": "See the node as a container",
+                "linux": "podman ps --filter name=dev --format '{{.Names}} {{.Image}}'",
+                "windows": "podman ps --filter name=dev --format '{{.Names}} {{.Image}}'",
+                "output": "dev-control-plane docker.io/kindest/node:v1.31.0"
+              }
+            ]
+          }
+        },
+        {
+          "id": "k3-deploying-workloads-to-kind",
+          "title": "Deploying Podman-Built Images into kind",
+          "estimatedMinutes": 20,
+          "tags": [
+            "kind",
+            "images",
+            "deployment",
+            "kubectl"
+          ],
+          "explanation": [
+            {
+              "type": "p",
+              "text": "A kind node keeps its own containerd image store. Images in your Podman store are invisible to the cluster, and a manifest that references `localhost/app:1.0` will fail with `ErrImagePull` unless you put the image inside the node first. That step — not the YAML — is what people usually forget."
+            },
+            {
+              "type": "p",
+              "text": "`kind load docker-image` is the command in most tutorials, but with the Podman provider it shells out to the provider's save/load path and has known failures, particularly around multi-platform archives. The reliable route is explicit: save a single-platform archive with Podman, then load the archive into the nodes."
+            },
+            {
+              "type": "code",
+              "lang": "bash",
+              "caption": "Build, export, load, apply",
+              "code": "podman build -t localhost/notesd:1.0.0 .\npodman save --format oci-archive -o notesd.tar localhost/notesd:1.0.0\nkind load image-archive notesd.tar --name dev\nkubectl apply -f notesd.yaml\nkubectl rollout status deployment/notesd"
+            },
+            {
+              "type": "callout",
+              "variant": "warning",
+              "text": "Tag matters more than it should. A `latest` tag defaults to `imagePullPolicy: Always`, so the cluster tries the registry and fails. Use a real version tag, or set `imagePullPolicy: IfNotPresent` explicitly. An arm64 laptop also needs `podman save --platform linux/amd64` for amd64 kind nodes."
+            },
+            {
+              "type": "h",
+              "text": "From a generated Pod to a Deployment"
+            },
+            {
+              "type": "p",
+              "text": "The manifest from `kube generate` is a Pod. A Pod cannot be scaled, rolled, or rescheduled by a controller, so the hand-off usually means wrapping it: a Deployment supplies `replicas`, a label selector, and a pod template; a Service supplies stable DNS and load balancing. Keep the container spec from the generated file and rewrite only the envelope."
+            },
+            {
+              "type": "code",
+              "lang": "yaml",
+              "caption": "Deployment and Service around the generated container spec",
+              "code": "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: notesd\nspec:\n  replicas: 2\n  selector:\n    matchLabels: { app: notesd }\n  template:\n    metadata:\n      labels: { app: notesd }\n    spec:\n      securityContext:\n        runAsNonRoot: true\n        runAsUser: 1000\n      containers:\n        - name: notesd\n          image: localhost/notesd:1.0.0\n          imagePullPolicy: IfNotPresent\n          ports:\n            - containerPort: 8080\n---\napiVersion: v1\nkind: Service\nmetadata:\n  name: notesd\nspec:\n  selector: { app: notesd }\n  ports:\n    - port: 80\n      targetPort: 8080"
+            },
+            {
+              "type": "callout",
+              "variant": "info",
+              "text": "Pod Security Standards run by default in modern clusters. A generated file with `privileged: true` or `hostNetwork: true` is rejected in a `restricted` namespace, and the error appears as an admission failure rather than a runtime one. Check with `kubectl auth can-i` and `kubectl explain pod.spec.securityContext` before debugging your application."
+            }
+          ],
+          "diagram": {
+            "engine": "animated-svg",
+            "title": "How an image reaches a kind node",
+            "caption": "The image store boundary is the part that surprises people: the host store and the node store are separate.",
+            "steps": [
+              {
+                "label": "Podman build",
+                "detail": "The image lands in your rootless Podman store as `localhost/notesd:1.0.0`."
+              },
+              {
+                "label": "podman save",
+                "detail": "A single-platform OCI archive is written to `notesd.tar` — no registry involved."
+              },
+              {
+                "label": "kind load image-archive",
+                "detail": "kind copies the archive into each node container and imports it into that node's containerd."
+              },
+              {
+                "label": "kubelet resolves locally",
+                "detail": "With `IfNotPresent`, the node finds the tag in containerd and never contacts a registry."
+              },
+              {
+                "label": "Pod starts",
+                "detail": "The Service routes to ready endpoints; a missing image would have surfaced as ErrImagePull instead."
+              }
+            ],
+            "staticFrame": "Static diagram: Podman build → notesd.tar → kind load image-archive → node containerd store → pod running without a registry pull."
+          },
+          "examples": [
+            {
+              "title": "Verify the image is really in the node",
+              "lang": "bash",
+              "code": "podman exec dev-control-plane crictl images | grep notesd\nkubectl get pods -l app=notesd -o wide",
+              "explain": "kind nodes ship with `crictl` configured against their containerd socket, so this is the fastest way to prove the load worked before blaming the manifest."
+            },
+            {
+              "title": "Reach the Service from the host",
+              "lang": "bash",
+              "code": "kubectl port-forward svc/notesd 8080:80\ncurl -sS localhost:8080/healthz",
+              "explain": "Port-forward works rootless and needs no node-port mapping. For a path that survives port-forward restarts, publish a NodePort through `extraPortMappings` at cluster creation."
+            },
+            {
+              "title": "Fail loudly instead of mysteriously",
+              "lang": "bash",
+              "code": "kubectl describe pod -l app=notesd | sed -n '/Events/,$p'\nkubectl get events --sort-by=.lastTimestamp | tail -5",
+              "explain": "`ErrImagePull` and `ImagePullBackOff` mean the node store does not have the tag. `CreateContainerConfigError` means a ConfigMap or Secret name is wrong — a different bug with a similar-looking pod state."
+            }
+          ],
+          "useCases": {
+            "good": [
+              "Smoke-testing a Deployment and Service before merging the manifest",
+              "Reproducing an image-tag or pull-policy bug without a registry",
+              "Workshop clusters where images must work offline",
+              "Validating Pod Security admission against your container spec"
+            ],
+            "avoid": [
+              {
+                "when": "The image is large and pushed often",
+                "instead": "a local registry such as `kind` with `--registry-create`, or a real registry",
+                "why": "Every load copies the whole archive into every node; that cost multiplies with node count."
+              },
+              {
+                "when": "You need multi-architecture parity with production",
+                "instead": "a registry plus a multi-arch manifest, tested on the target architecture",
+                "why": "Saving a single platform hides the mismatch until the image runs somewhere else."
+              },
+              {
+                "when": "The workload depends on cloud load balancers or real DNS",
+                "instead": "a staging cluster in the target environment",
+                "why": "kind has no cloud controller manager, so `LoadBalancer` services stay pending."
+              }
+            ]
+          },
+          "alternatives": {
+            "baseline": "`podman save` + `kind load image-archive`",
+            "rows": [
+              {
+                "approach": "`kind load docker-image`",
+                "pros": [
+                  "One command",
+                  "Familiar from Docker setups"
+                ],
+                "cons": [
+                  "Provider-dependent save path",
+                  "Known archive failures with Podman"
+                ],
+                "performance": "Similar",
+                "ecosystem": "kind default",
+                "bestFor": "Docker-backed clusters where it is well tested"
+              },
+              {
+                "approach": "Local registry container",
+                "pros": [
+                  "Push and pull like production",
+                  "Works for many images and nodes"
+                ],
+                "cons": [
+                  "Extra container and config",
+                  "Needs insecure-registry or TLS setup"
+                ],
+                "performance": "Faster for repeated deploys",
+                "ecosystem": "Registry workflows",
+                "bestFor": "Teams that deploy many images or want pull-policy realism"
+              },
+              {
+                "approach": "`kind load docker-image` from a built tag in Docker",
+                "pros": [
+                  "No archive file to manage"
+                ],
+                "cons": [
+                  "Requires Docker alongside Podman",
+                  "Two image stores to keep in sync"
+                ],
+                "performance": "Similar",
+                "ecosystem": "Docker-first teams",
+                "bestFor": "Mixed toolchains where Docker cannot be removed"
+              }
+            ]
+          },
+          "references": [
+            {
+              "title": "kind: Quick start — loading images",
+              "url": "https://kind.sigs.k8s.io/docs/user/quick-start/",
+              "kind": "docs"
+            },
+            {
+              "title": "Kubernetes: Deployments",
+              "url": "https://kubernetes.io/docs/concepts/workloads/controllers/deployment/",
+              "kind": "docs"
+            },
+            {
+              "title": "Kubernetes: Pod Security Standards",
+              "url": "https://kubernetes.io/docs/concepts/security/pod-security-standards/",
+              "kind": "docs"
+            },
+            {
+              "title": "podman-save(1)",
+              "url": "https://docs.podman.io/en/latest/markdown/podman-save.1.html",
+              "kind": "official"
+            }
+          ],
+          "plainSummary": "A kind node keeps its own image store, so an image built with Podman is invisible to the cluster. You must save the image and load it into kind, or push it to a registry the cluster can reach. Otherwise the pod fails with ErrImagePull.",
+          "analogy": "The cluster is a separate warehouse. Making a parcel in your own workshop is not enough; someone has to carry it to the warehouse door.",
+          "terminal": {
+            "welcome": "Move an image from the Podman store into a kind node.",
+            "cwd": {
+              "linux": "~/notesd",
+              "windows": "C:\\Users\\learner\\notesd"
+            },
+            "commands": [
+              {
+                "name": "Save the image as an archive",
+                "linux": "podman save --format oci-archive -o notesd.tar localhost/notesd:1.0.0",
+                "windows": "podman save --format oci-archive -o notesd.tar localhost/notesd:1.0.0",
+                "output": "(no output: the archive is written)"
+              },
+              {
+                "name": "Load the archive into kind",
+                "linux": "kind load image-archive notesd.tar --name dev",
+                "windows": "kind load image-archive notesd.tar --name dev",
+                "output": "Image: \"localhost/notesd:1.0.0\" with ID \"sha256:5f3e2d1c...\" loaded into kind cluster \"dev\""
+              },
+              {
+                "name": "Check the node image store",
+                "linux": "podman exec dev-control-plane crictl images | grep notesd",
+                "windows": "podman exec dev-control-plane crictl images | Select-String notesd",
+                "output": "docker.io/library/notesd  1.0.0  5f3e2d1c0b9a  42.8MB"
+              }
+            ]
+          }
+        },
+        {
+          "id": "k4-hybrid-debugging-and-ci",
+          "title": "Hybrid Workflows: Podman First, Cluster Second",
+          "estimatedMinutes": 18,
+          "tags": [
+            "ci",
+            "debugging",
+            "kubectl",
+            "crictl"
+          ],
+          "explanation": [
+            {
+              "type": "p",
+              "text": "Use two loops, each for what it is good at. `podman kube play` is the inner loop: seconds, no cluster, no scheduler, perfect for iterating on a container spec. A kind cluster is the outer loop: it validates the API contract, admission, scheduling, and Service discovery. The mistake is assuming the first loop proves the second."
+            },
+            {
+              "type": "p",
+              "text": "The differences are structural, not bugs. Podman pods share the host's network namespace stack through Netavark; a cluster has a CNI plugin, Pod CIDRs, and Services with their own VIPs. Podman resolves container names on a user-defined network; Kubernetes resolves Service names through CoreDNS. Podman reads your local image store; kubelet reads the node's containerd store."
+            },
+            {
+              "type": "code",
+              "lang": "bash",
+              "caption": "The two-phase check",
+              "code": "podman kube play --replace app.yaml\ncurl -sS localhost:8080/healthz\npodman kube play --down app.yaml\n\nkubectl apply -f app.yaml\nkubectl rollout status deployment/app --timeout=90s\nkubectl get endpoints app"
+            },
+            {
+              "type": "h",
+              "text": "Debugging the gap"
+            },
+            {
+              "type": "list",
+              "ordered": false,
+              "items": [
+                "`kubectl describe pod` puts scheduling, image, and admission failures in Events — read those before logs.",
+                "`kubectl logs --previous` shows why a restarted container died; `kubectl debug` attaches an ephemeral container for tools the image lacks.",
+                "`kind export logs ./out` collects kubelet, containerd, and API server logs when the control plane itself is unhappy.",
+                "`podman exec dev-control-plane crictl ps -a` sees the runtime layer the API server reports on, which is how you confirm a node really stopped a container."
+              ]
+            },
+            {
+              "type": "callout",
+              "variant": "tip",
+              "text": "Service discovery is the most common false alarm: `curl notesd:8080` works locally because Podman's network has DNS aliases for container names, and fails in the cluster because nothing created a Service. Add the Service, then re-test with `kubectl run curl --rm -it --image=curlimages/curl -- curl http://notesd`."
+            },
+            {
+              "type": "p",
+              "text": "In CI, treat the cluster as a disposable gate after the image build: pin the kind version and node image, create the cluster with `KIND_EXPERIMENTAL_PROVIDER=podman`, load the archive, apply, wait on a rollout condition, and only then collect logs on failure. Delete the cluster in a step that always runs, or the runner accumulates dead node containers."
+            }
+          ],
+          "diagram": {
+            "engine": "animated-svg",
+            "title": "Two loops, one manifest",
+            "caption": "Podman proves the container works; kind proves the manifest is valid Kubernetes. CI runs both.",
+            "steps": [
+              {
+                "label": "Edit the manifest",
+                "detail": "One YAML file, versioned with the application code and reviewed like code."
+              },
+              {
+                "label": "Inner loop with kube play",
+                "detail": "Seconds per iteration: no API server, no scheduler, no image loading."
+              },
+              {
+                "label": "Outer loop on kind",
+                "detail": "Apply to a real API server: admission, scheduling, Services, probes, and rollout behaviour."
+              },
+              {
+                "label": "CI gate",
+                "detail": "A pinned kind cluster runs the same apply-and-wait sequence, then exports logs on failure."
+              }
+            ],
+            "staticFrame": "Static diagram: manifest → podman kube play (seconds) → kind cluster (minutes) → CI gate with exported logs on failure."
+          },
+          "examples": [
+            {
+              "title": "CI job that builds, loads, applies, and cleans up",
+              "lang": "yaml",
+              "code": "jobs:\n  cluster-smoke:\n    runs-on: ubuntu-24.04\n    env:\n      KIND_EXPERIMENTAL_PROVIDER: podman\n    steps:\n      - uses: actions/checkout@v4\n      - run: sudo apt-get update && sudo apt-get install -y podman\n      - run: |\n          curl -Lo kind https://kind.sigs.k8s.io/dl/v0.27.0/kind-linux-amd64\n          chmod +x kind && sudo mv kind /usr/local/bin/kind\n      - run: kind create cluster --name ci --wait 120s\n      - run: podman build -t localhost/notesd:ci .\n      - run: |\n          podman save --format oci-archive -o notesd.tar localhost/notesd:ci\n          kind load image-archive notesd.tar --name ci\n      - run: |\n          kubectl apply -f deploy/\n          kubectl rollout status deployment/notesd --timeout=120s\n      - if: failure()\n        run: kind export logs ./kind-logs\n      - if: always()\n        run: kind delete cluster --name ci",
+              "explain": "The version pins are the point: `v0.27.0` and the node image are deliberate choices, not `latest`. Swap the runner to one with cgroup v2 delegation if you keep Podman rootless instead of the rootful default on hosted runners."
+            },
+            {
+              "title": "Ask the cluster what it thinks of your manifest",
+              "lang": "bash",
+              "code": "kubectl apply --dry-run=server -f app.yaml\nkubectl diff -f app.yaml\nkubectl explain deployment.spec.template.spec.securityContext",
+              "explain": "`--dry-run=server` runs admission without persisting, which catches Pod Security and webhook rejections that `podman kube play` cannot see."
+            },
+            {
+              "title": "Compare endpoints and pods",
+              "lang": "bash",
+              "code": "kubectl get endpointslices\nkubectl get pods -o wide\nkubectl run curl --rm -it --restart=Never --image=curlimages/curl -- \\\n  curl -sS http://notesd.default.svc.cluster.local/healthz",
+              "explain": "An empty endpoint slice means the selector does not match any ready pod — the cluster equivalent of a Podman network DNS name pointing at a stopped container."
+            }
+          ],
+          "useCases": {
+            "good": [
+              "Laptops with no cluster access that still need to validate manifests",
+              "CI gates that must catch broken YAML before merge",
+              "Air-gapped demos where images and manifests ship together",
+              "Teaching the boundary between container runtime and orchestrator"
+            ],
+            "avoid": [
+              {
+                "when": "You need to validate CNI, ingress, or storage-class behaviour",
+                "instead": "a staging cluster with the real plugins",
+                "why": "kind runs a default CNI and local storage; plugin-specific behaviour will not reproduce."
+              },
+              {
+                "when": "The pipeline is the only place the cluster exists",
+                "instead": "a persistent staging environment for integration tests",
+                "why": "An ephemeral single-host cluster hides cross-node and network-policy bugs."
+              },
+              {
+                "when": "You are benchmarking the application",
+                "instead": "production-like hardware with realistic load",
+                "why": "Shared host resources make latency and throughput numbers meaningless."
+              }
+            ]
+          },
+          "alternatives": {
+            "baseline": "Podman inner loop + kind outer loop",
+            "rows": [
+              {
+                "approach": "kube play only",
+                "pros": [
+                  "Fastest",
+                  "No cluster dependencies"
+                ],
+                "cons": [
+                  "No admission or scheduling checks",
+                  "Misses Service and DNS bugs"
+                ],
+                "performance": "Seconds",
+                "ecosystem": "Podman only",
+                "bestFor": "Quick container-spec iteration"
+              },
+              {
+                "approach": "Shared remote dev cluster",
+                "pros": [
+                  "Real cluster semantics",
+                  "Shared with the team"
+                ],
+                "cons": [
+                  "Needs credentials and quota",
+                  "Slow and noisy neighbours"
+                ],
+                "performance": "Network-bound",
+                "ecosystem": "Kubernetes-native",
+                "bestFor": "Integration checks against real addons"
+              },
+              {
+                "approach": "Docker Compose only",
+                "pros": [
+                  "Simple",
+                  "Familiar"
+                ],
+                "cons": [
+                  "Does not validate Kubernetes YAML",
+                  "Different networking model"
+                ],
+                "performance": "Fast",
+                "ecosystem": "Compose",
+                "bestFor": "Applications that will never run on Kubernetes"
+              }
+            ]
+          },
+          "references": [
+            {
+              "title": "kind: Known issues",
+              "url": "https://kind.sigs.k8s.io/docs/user/known-issues/",
+              "kind": "docs"
+            },
+            {
+              "title": "Kubernetes: Debugging pods",
+              "url": "https://kubernetes.io/docs/tasks/debug/debug-application/debug-pods/",
+              "kind": "docs"
+            },
+            {
+              "title": "Kubernetes: Debugging clusters",
+              "url": "https://kubernetes.io/docs/tasks/debug/debug-cluster/",
+              "kind": "docs"
+            },
+            {
+              "title": "podman-kube-play(1)",
+              "url": "https://docs.podman.io/en/latest/markdown/podman-kube-play.1.html",
+              "kind": "official"
+            }
+          ],
+          "plainSummary": "Use Podman for fast testing on your own machine and kind only when you need real cluster behaviour. In CI, build once with Podman, load the image into kind, apply the manifests, then clean up the cluster.",
+          "analogy": "Rehearse at home before the performance: practise on your own stage, then run the full show in the real theatre.",
+          "terminal": {
+            "welcome": "The outer loop: apply manifests to the cluster and watch the rollout.",
+            "cwd": {
+              "linux": "~/notesd",
+              "windows": "C:\\Users\\learner\\notesd"
+            },
+            "commands": [
+              {
+                "name": "Apply the manifests",
+                "linux": "kubectl apply -f deploy/",
+                "windows": "kubectl apply -f deploy/",
+                "output": "deployment.apps/notesd created\nservice/notesd created"
+              },
+              {
+                "name": "Watch the rollout",
+                "linux": "kubectl rollout status deployment/notesd --timeout=120s",
+                "windows": "kubectl rollout status deployment/notesd --timeout=120s",
+                "output": "deployment \"notesd\" successfully rolled out"
+              },
+              {
+                "name": "Export cluster logs",
+                "linux": "kind export logs ./kind-logs --name dev",
+                "windows": "kind export logs .\\kind-logs --name dev",
+                "output": "Exported logs for cluster dev to ./kind-logs"
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

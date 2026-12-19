@@ -1,0 +1,819 @@
+{
+  "id": "basic",
+  "title": "Basic — Principles Before Patterns",
+  "level": 1,
+  "summary": "After this tier you can explain what makes a class easy or hard to change, and you can use the first four patterns without making the code worse.",
+  "assumes": "You can write Java classes and interfaces and you have used a build or IDE to compile code. You do not need design-pattern experience.",
+  "modules": [
+    {
+      "id": "b1-single-responsibility-and-cohesion",
+      "title": "Single Responsibility and Cohesion",
+      "category": "principles",
+      "plainSummary": "A class should have one reason to change. When a class does several jobs, a change to any one job forces you to reopen it and risk the others.",
+      "analogy": "A kitchen has a cook, a dishwasher, and a buyer. One person doing all three means a burnt sauce stops the washing up. The comparison stops at people: a class cannot get tired, but it does get harder to change with every job you add.",
+      "estimatedMinutes": 18,
+      "tags": [
+        "SOLID",
+        "SRP",
+        "cohesion",
+        "coupling"
+      ],
+      "explanation": [
+        {
+          "type": "p",
+          "text": "The single responsibility principle (SRP) says that a class should have one reason to change. \"Reason to change\" means one group of people, or one kind of decision, that can ask for a change. A class that computes a price, prints an invoice, and writes to a database has three such groups: finance, design, and operations."
+        },
+        {
+          "type": "code",
+          "lang": "java",
+          "caption": "Three reasons to change in one class",
+          "code": "public class Invoice {\n    private final String customer;\n    private final List<Line> lines;\n\n    public BigDecimal total() {\n        return lines.stream().map(Line::amount).reduce(BigDecimal.ZERO, BigDecimal::add);\n    }\n\n    public String renderHtml() { /* markup changes weekly */ }\n\n    public void save() { /* database schema changes twice a year */ }\n}"
+        },
+        {
+          "type": "p",
+          "text": "Split it by the decision each part serves. `Invoice` keeps the data and the total, because those change with the business rules. A separate renderer owns the markup, and a separate store owns SQL. Each piece now has one owner and one reason to change, and the compiler shows you every caller when a signature moves."
+        },
+        {
+          "type": "code",
+          "lang": "java",
+          "caption": "The same behaviour, split by reason to change",
+          "code": "public record Invoice(String customer, List<Line> lines) {\n    public Invoice {\n        lines = List.copyOf(lines);\n    }\n\n    public BigDecimal total() {\n        return lines.stream().map(Line::amount).reduce(BigDecimal.ZERO, BigDecimal::add);\n    }\n}\n\npublic final class HtmlInvoiceRenderer {\n    public String render(Invoice invoice) {\n        return \"<h1>\" + invoice.customer() + \"</h1><p>\" + invoice.total() + \"</p>\";\n    }\n}\n\npublic interface InvoiceRepository {\n    void save(Invoice invoice);\n}"
+        },
+        {
+          "type": "h",
+          "text": "Cohesion and coupling are the measurements"
+        },
+        {
+          "type": "p",
+          "text": "Cohesion is how strongly the parts of one class belong together. Coupling is how much one class knows about another. High cohesion and low coupling make change cheap. SRP is a tool for reaching them, not a rule about file size: a 400-line class that does one job well can be more cohesive than four 50-line classes that share a hidden field."
+        },
+        {
+          "type": "list",
+          "ordered": false,
+          "items": [
+            "Name the class after its job: `TaxCalculator`, not `InvoiceHelper`.",
+            "If the class name needs \"and\" or \"Manager\", it likely has two jobs.",
+            "Keep one copy of a rule. Two copies drift; the drift is a bug nobody notices until the reports disagree.",
+            "Do not split only to make files small. Split where the decisions differ."
+          ]
+        },
+        {
+          "type": "callout",
+          "variant": "warning",
+          "text": "A util class that collects unrelated static methods is the most common SRP failure in Java. It becomes a shared dependency for every team, so every change touches everything."
+        }
+      ],
+      "diagram": {
+        "engine": "animated-svg",
+        "title": "One class, three change requests",
+        "caption": "Splitting by reason to change limits the blast radius of each request.",
+        "steps": [
+          {
+            "label": "Start",
+            "detail": "`Invoice` computes totals, renders HTML, and saves to a database. Three teams depend on it."
+          },
+          {
+            "label": "Markup change",
+            "detail": "The design team asks for a new layout. You reopen `Invoice`, and a careless edit can break the total."
+          },
+          {
+            "label": "Split",
+            "detail": "`Invoice` keeps the business rules, `HtmlInvoiceRenderer` keeps markup, `InvoiceRepository` keeps storage."
+          },
+          {
+            "label": "Change again",
+            "detail": "The next markup change touches one small class with one test file. The total is not even in the diff."
+          }
+        ],
+        "staticFrame": "Before: one class, three owners. After: one class, one owner each."
+      },
+      "examples": [
+        {
+          "title": "A class that hides two jobs",
+          "lang": "java",
+          "caption": "The database detail leaks into the domain",
+          "code": "public class CustomerReport {\n    public String build(long customerId) throws SQLException {\n        // Job 1: query the database\n        try (var conn = DriverManager.getConnection(URL);\n             var ps = conn.prepareStatement(\"select * from orders where customer_id = ?\")) {\n            ps.setLong(1, customerId);\n            // Job 2: format the result\n            var sb = new StringBuilder();\n            try (var rs = ps.executeQuery()) {\n                while (rs.next()) sb.append(rs.getString(\"id\")).append(',');\n            }\n            return sb.toString();\n        }\n    }\n}",
+          "explain": "The method cannot be tested without a database, and the report format cannot change without touching SQL. Split the query into a repository and the formatting into a formatter that takes a list.",
+          "output": "After the split, the formatter is a pure function that a test can call with three plain rows."
+        }
+      ],
+      "useCases": {
+        "good": [
+          "Splitting a class that is edited by two different teams",
+          "Separating business rules from framework or I/O code",
+          "Making a rule testable without a database or a browser"
+        ],
+        "avoid": [
+          {
+            "when": "The class is small and one team owns all of it",
+            "instead": "Leave it together",
+            "why": "Splitting adds files, wiring, and navigation cost for no reduction in risk."
+          },
+          {
+            "when": "You want one interface per method",
+            "instead": "One interface per role",
+            "why": "Too many tiny interfaces make the code harder to follow than one honest class."
+          }
+        ]
+      },
+      "alternatives": {
+        "baseline": "Single responsibility",
+        "rows": [
+          {
+            "approach": "Layered split (controller, service, repository)",
+            "pros": [
+              "Familiar to most teams",
+              "Fits framework defaults"
+            ],
+            "cons": [
+              "Technical layers can hide business rules in three places"
+            ],
+            "performance": "No effect",
+            "ecosystem": "Spring and Jakarta conventions",
+            "bestFor": "CRUD-heavy applications"
+          },
+          {
+            "approach": "Vertical slices by feature",
+            "pros": [
+              "One feature, one package",
+              "Changes stay local"
+            ],
+            "cons": [
+              "Shared code needs a deliberate home"
+            ],
+            "performance": "No effect",
+            "ecosystem": "Growing in Java shops",
+            "bestFor": "Teams that ship features independently"
+          },
+          {
+            "approach": "One class per endpoint",
+            "pros": [
+              "Maximum isolation"
+            ],
+            "cons": [
+              "Massive duplication of rules",
+              "Hard to keep consistent"
+            ],
+            "performance": "No effect",
+            "ecosystem": "Rare",
+            "bestFor": "Nothing beyond a prototype"
+          }
+        ]
+      },
+      "references": [
+        {
+          "title": "Martin Fowler — Single Responsibility Principle",
+          "url": "https://martinfowler.com/bliki/SingleResponsibilityPrinciple.html",
+          "kind": "article"
+        },
+        {
+          "title": "Uncle Bob — The Principles of OOD",
+          "url": "https://butunclebob.com/ArticleS.UncleBob.PrinciplesOfOod",
+          "kind": "article"
+        },
+        {
+          "title": "Java Language Specification — classes",
+          "url": "https://docs.oracle.com/javase/specs/jls/se21/html/jls-8.html",
+          "kind": "spec"
+        }
+      ],
+      "terminal": {
+        "welcome": "Compile and inspect a small example. Type help to see the commands.",
+        "cwd": {
+          "linux": "~/patterns",
+          "windows": "C:\\Users\\learner\\patterns"
+        },
+        "commands": [
+          {
+            "name": "Compile one file",
+            "linux": "javac -d out src/Invoice.java",
+            "windows": "javac -d out src\\Invoice.java",
+            "output": "(no output: a clean compile prints nothing)"
+          },
+          {
+            "name": "List the classes a file produces",
+            "linux": "ls out",
+            "windows": "Get-ChildItem out -Name",
+            "output": "HtmlInvoiceRenderer.class\nInvoice.class\nInvoiceRepository.class\nLine.class"
+          },
+          {
+            "name": "Show the public shape of a class",
+            "linux": "javap -public -cp out Invoice",
+            "windows": "javap -public -cp out Invoice",
+            "output": "public final class Invoice extends java.lang.Record {\n  public Invoice(java.lang.String, java.util.List<Line>);\n  public java.math.BigDecimal total();\n  public java.lang.String customer();\n}"
+          }
+        ]
+      }
+    },
+    {
+      "id": "b2-open-closed-and-liskov",
+      "title": "Open–Closed and Liskov Substitution",
+      "category": "principles",
+      "plainSummary": "Open–closed means you can add a new case without editing the working code. Liskov means a subtype must keep every promise of its supertype.",
+      "analogy": "A power strip is open for new plugs and closed for rewiring. Liskov is the plug standard: an adapter that fits but sends the wrong voltage is not a valid substitute. The comparison stops at shape: a fake implementation in a test can be a valid substitute without any hardware.",
+      "estimatedMinutes": 19,
+      "tags": [
+        "SOLID",
+        "OCP",
+        "LSP",
+        "sealed"
+      ],
+      "explanation": [
+        {
+          "type": "p",
+          "text": "The open–closed principle (OCP) says software should be open for extension and closed for modification. You add behaviour by adding code, not by editing a tested method. In Java the old way was an interface plus new implementations. Modern Java adds a second way: a sealed interface with a switch that the compiler proves exhaustive, so a new case fails to compile until every branch handles it."
+        },
+        {
+          "type": "code",
+          "lang": "java",
+          "caption": "Extending a discount rule without editing callers",
+          "code": "public sealed interface Discount permits PercentOff, FixedAmount, None {\n    BigDecimal apply(BigDecimal price);\n}\n\npublic record PercentOff(BigDecimal rate) implements Discount {\n    public BigDecimal apply(BigDecimal price) {\n        return price.subtract(price.multiply(rate));\n    }\n}\n\npublic record FixedAmount(BigDecimal amount) implements Discount {\n    public BigDecimal apply(BigDecimal price) {\n        return price.subtract(amount).max(BigDecimal.ZERO);\n    }\n}\n\npublic record None() implements Discount {\n    public BigDecimal apply(BigDecimal price) {\n        return price;\n    }\n}"
+        },
+        {
+          "type": "p",
+          "text": "Callers do not change when a new implementation appears: they call `apply`. The one place that usually must change is the factory or the configuration that chooses an implementation. OCP never means \"no file is ever edited\". It means the working logic does not grow a new branch for every new case."
+        },
+        {
+          "type": "h",
+          "text": "Liskov substitution"
+        },
+        {
+          "type": "p",
+          "text": "The Liskov substitution principle (LSP) says a subclass or implementation must be usable wherever the supertype is expected, without the caller knowing. Formally: preconditions cannot get stronger, postconditions and invariants cannot get weaker, and no new checked exceptions. In Java, an override that throws `UnsupportedOperationException` breaks LSP, even though it compiles."
+        },
+        {
+          "type": "code",
+          "lang": "java",
+          "caption": "A subtype that breaks the contract",
+          "code": "public interface Account {\n    /** Withdraws money; never lets the balance go below zero. */\n    void withdraw(BigDecimal amount);\n}\n\npublic class SavingsAccount implements Account {\n    private BigDecimal balance = BigDecimal.ZERO;\n\n    @Override\n    public void withdraw(BigDecimal amount) {\n        if (amount.compareTo(balance) > 0) {\n            // Stronger precondition: callers that expect a partial overdraft now fail.\n            throw new IllegalStateException(\"insufficient funds\");\n        }\n        balance = balance.subtract(amount);\n    }\n}\n\npublic class OverdraftAccount implements Account { /* allows a small negative balance */ }"
+        },
+        {
+          "type": "list",
+          "ordered": false,
+          "items": [
+            "Use `@Override` and keep the contract in Javadoc on the interface, not only on the class.",
+            "Prefer composition to inheritance when the subtype would need to disable inherited behaviour.",
+            "A sealed hierarchy puts every case in one file set, which makes the exhaustive switch a compile-time checklist.",
+            "Do not model \"is a kind of\" loosely. A square is not a good subtype of a mutable rectangle."
+          ]
+        },
+        {
+          "type": "callout",
+          "variant": "warning",
+          "text": "A sealed interface blocks extensions from other packages. If third parties must add cases, keep the interface open and put the exhaustiveness check in your own code, or provide a registry."
+        }
+      ],
+      "diagram": {
+        "engine": "animated-svg",
+        "title": "Two kinds of extension",
+        "caption": "A new implementation extends without touching callers; the compiler enforces the contract at call sites.",
+        "steps": [
+          {
+            "label": "Call site",
+            "detail": "`price = discount.apply(price)` works for any implementation of `Discount`."
+          },
+          {
+            "label": "New case",
+            "detail": "A `BuyTwoGetOne` discount is added as a new class implementing the interface."
+          },
+          {
+            "label": "No edit",
+            "detail": "The pricing service is unchanged. Only the factory that chooses the discount knows the new type."
+          },
+          {
+            "label": "Contract check",
+            "detail": "If the new class broke LSP, for example by throwing on zero input, the caller would fail only at run time. Tests on the interface catch it."
+          }
+        ],
+        "staticFrame": "Extend by adding a class; verify by testing through the interface."
+      },
+      "examples": [
+        {
+          "title": "An exhaustive switch that fails on a new case",
+          "lang": "java",
+          "caption": "Sealed types turn a missed case into a compile error",
+          "code": "public String describe(Discount discount) {\n    return switch (discount) {\n        case None none -> \"no discount\";\n        case PercentOff p -> p.rate().multiply(BigDecimal.valueOf(100)) + \"% off\";\n        case FixedAmount f -> f.amount() + \" off\";\n        // No default: add a record and this method stops compiling.\n    };\n}",
+          "explain": "With `default`, a new discount would silently fall into the default branch. Without it, the compiler lists every place that must be updated.",
+          "output": "Adding `case BuyTwoGetOne` to the sealed interface breaks the build here until the switch is updated."
+        },
+        {
+          "title": "A test suite that checks the contract",
+          "lang": "java",
+          "caption": "One reusable test for every implementation",
+          "code": "static Stream<Discount> discounts() {\n    return Stream.of(new None(), new PercentOff(new BigDecimal(\"0.10\")), new FixedAmount(new BigDecimal(\"5\")));\n}\n\n@ParameterizedTest\n@MethodSource(\"discounts\")\nvoid neverreturnsNegativePrice(Discount discount) {\n    assertThat(discount.apply(new BigDecimal(\"3\")).signum()).isGreaterThanOrEqualTo(0);\n}",
+          "explain": "The test is written against the interface, so every implementation must keep the same promise. That is the practical check for LSP.",
+          "output": "A new implementation that returns a negative price fails this test before it ships."
+        }
+      ],
+      "useCases": {
+        "good": [
+          "Pricing rules, fee schedules, and tax rules that grow over time",
+          "Payment or shipping providers behind one interface",
+          "Sealed result types: success, failure, and retry"
+        ],
+        "avoid": [
+          {
+            "when": "There is exactly one implementation and no second case on the roadmap",
+            "instead": "A plain class",
+            "why": "An interface with one implementation is indirection without a payoff."
+          },
+          {
+            "when": "The extension point needs a plugin from outside your build",
+            "instead": "A registry or `ServiceLoader`",
+            "why": "A sealed interface prevents external implementations by design."
+          }
+        ]
+      },
+      "alternatives": {
+        "baseline": "Interfaces and sealed types",
+        "rows": [
+          {
+            "approach": "Abstract base class with hooks",
+            "pros": [
+              "Shared code for subclasses",
+              "Familiar"
+            ],
+            "cons": [
+              "Inheritance couples subclasses to the base implementation"
+            ],
+            "performance": "No effect",
+            "ecosystem": "Classic Java",
+            "bestFor": "Template method with a fixed skeleton"
+          },
+          {
+            "approach": "Enum plus switch",
+            "pros": [
+              "No allocation",
+              "Serializable by default"
+            ],
+            "cons": [
+              "Behaviour lives in one growing switch",
+              "Cannot carry per-case state"
+            ],
+            "performance": "Very cheap",
+            "ecosystem": "Common in older code",
+            "bestFor": "A small, stable, closed set of values"
+          },
+          {
+            "approach": "Functional interface plus lambdas",
+            "pros": [
+              "No class per rule",
+              "Easy to test inline"
+            ],
+            "cons": [
+              "No type name for the rule in stack traces",
+              "Harder to attach metadata"
+            ],
+            "performance": "Same as a class call",
+            "ecosystem": "Modern Java",
+            "bestFor": "Short, stateless rules"
+          }
+        ]
+      },
+      "references": [
+        {
+          "title": "Sealed classes and interfaces (JEP 409)",
+          "url": "https://openjdk.org/jeps/409",
+          "kind": "spec"
+        },
+        {
+          "title": "Pattern matching for switch (JEP 441)",
+          "url": "https://openjdk.org/jeps/441",
+          "kind": "spec"
+        },
+        {
+          "title": "Barbara Liskov — Data abstraction and hierarchy",
+          "url": "https://dl.acm.org/doi/10.1145/62138.62141",
+          "kind": "paper"
+        }
+      ],
+      "terminal": {
+        "welcome": "Run a sealed hierarchy. Type help for the command list.",
+        "cwd": {
+          "linux": "~/patterns",
+          "windows": "C:\\Users\\learner\\patterns"
+        },
+        "commands": [
+          {
+            "name": "Compile the sealed types",
+            "linux": "javac -d out src/Discount.java src/PercentOff.java src/FixedAmount.java",
+            "windows": "javac -d out src\\Discount.java src\\PercentOff.java src\\FixedAmount.java",
+            "output": "(no output: a clean compile prints nothing)"
+          },
+          {
+            "name": "Try it in jshell",
+            "linux": "jshell --class-path out",
+            "windows": "jshell --class-path out",
+            "output": "|  Welcome to JShell -- Version 25\njshell> new PercentOff(new java.math.BigDecimal(\"0.1\")).apply(new java.math.BigDecimal(\"100\"))\n$1 ==> 90.0"
+          },
+          {
+            "name": "Show the permitted subtypes",
+            "linux": "javap -v -cp out Discount | grep -A3 PermittedSubclasses",
+            "windows": "javap -v -cp out Discount | Select-String -Pattern PermittedSubclasses -Context 0,3",
+            "output": "  PermittedSubclasses:\n    PercentOff\n    FixedAmount\n    None"
+          }
+        ]
+      }
+    },
+    {
+      "id": "b3-interface-segregation-and-dependency-inversion",
+      "title": "Interface Segregation and Dependency Inversion",
+      "category": "principles",
+      "plainSummary": "Give each caller only the methods it needs, and make high-level code depend on interfaces, not on databases or frameworks.",
+      "analogy": "A restaurant menu is split into courses. A diner orders a main, not the whole menu, and the kitchen does not need to know which printer the menu came from. The comparison stops at compiling: in Java, a caller forced to accept the whole menu gets a compile-time surface it can misuse.",
+      "estimatedMinutes": 18,
+      "tags": [
+        "SOLID",
+        "ISP",
+        "DIP",
+        "injection"
+      ],
+      "explanation": [
+        {
+          "type": "p",
+          "text": "Interface segregation (ISP) says no client should be forced to depend on methods it does not use. A fat `UserService` with read, write, delete, import, and export methods forces every caller to depend on all of them, and every test double to implement all of them. Split interfaces by role: `UserReader`, `UserWriter`, and `UserImporter`."
+        },
+        {
+          "type": "code",
+          "lang": "java",
+          "caption": "One role interface per caller",
+          "code": "public interface UserReader {\n    Optional<User> byId(long id);\n    List<User> active();\n}\n\npublic interface UserWriter {\n    void save(User user);\n    void delete(long id);\n}\n\npublic class UserRepository implements UserReader, UserWriter { /* ... */ }\n\npublic class WelcomeMailer {\n    private final UserReader users;\n    public WelcomeMailer(UserReader users) { this.users = users; }\n\n    public void send(long id) {\n        users.byId(id).ifPresent(user -> System.out.println(\"welcome \" + user.email()));\n    }\n}"
+        },
+        {
+          "type": "p",
+          "text": "Dependency inversion (DIP) says high-level policy should not depend on low-level detail; both should depend on abstractions. The domain should not import JDBC, HTTP client, or framework annotations. In practice you define the interface next to the code that uses it, then implement it in the outer layer. A test replaces the implementation with a fake that takes three lines."
+        },
+        {
+          "type": "code",
+          "lang": "java",
+          "caption": "The interface belongs to the caller, not the database",
+          "code": "// domain layer\npublic interface Clock {\n    Instant now();\n}\n\npublic final class SubscriptionPolicy {\n    private final Clock clock;\n    private final SubscriptionRepository subscriptions;\n\n    public SubscriptionPolicy(Clock clock, SubscriptionRepository subscriptions) {\n        this.clock = clock;\n        this.subscriptions = subscriptions;\n    }\n\n    public boolean isActive(UserId id) {\n        return subscriptions.find(id)\n            .map(s -> s.expiresAt().isAfter(clock.now()))\n            .orElse(false);\n    }\n}\n\n// test\nvar policy = new SubscriptionPolicy(() -> Instant.parse(\"2026-01-01T00:00:00Z\"), fakeRepo);"
+        },
+        {
+          "type": "list",
+          "ordered": false,
+          "items": [
+            "Constructor injection makes dependencies visible and testable. Field injection with a framework hides them until the container fails.",
+            "Only use `Optional` as a return type. Do not use it as a method parameter or a field.",
+            "Keep the interface small enough that a fake is shorter than the test.",
+            "A factory or a main method is a valid place to wire concrete classes. The domain does not need a container."
+          ]
+        },
+        {
+          "type": "callout",
+          "variant": "info",
+          "text": "DIP is not \"every class needs an interface\". A value type or a pure helper has no outside detail to invert. Add an interface where a real seam exists: I/O, time, randomness, network, or a second implementation you can name today."
+        }
+      ],
+      "diagram": {
+        "engine": "animated-svg",
+        "title": "Who depends on whom",
+        "caption": "Inversion puts the interface next to the policy, so the detail depends on the policy instead of the reverse.",
+        "steps": [
+          {
+            "label": "Without inversion",
+            "detail": "`SubscriptionPolicy` calls `JdbcRepo` directly. The domain imports SQL types and cannot be tested without a database."
+          },
+          {
+            "label": "Define the port",
+            "detail": "The policy declares `SubscriptionRepository` with the two methods it actually needs."
+          },
+          {
+            "label": "Adapt",
+            "detail": "`JdbcRepo` implements the interface. The dependency arrow now points from the detail to the policy."
+          },
+          {
+            "label": "Compose",
+            "detail": "`main` or the framework wires the real repo; a test wires a fake. The policy code does not change."
+          }
+        ],
+        "staticFrame": "Policy → interface ← implementation, wired at the edge."
+      },
+      "examples": [
+        {
+          "title": "Three lines replace the database in a test",
+          "lang": "java",
+          "caption": "ISP and DIP together make the fake trivial",
+          "code": "record FakeSubscriptions(Map<UserId, Subscription> data) implements SubscriptionRepository {\n    public Optional<Subscription> find(UserId id) {\n        return Optional.ofNullable(data.get(id));\n    }\n}\n\n@Test\nvoid expiredSubscriptionIsInactive() {\n    var id = new UserId(7);\n    var expired = new Subscription(id, Instant.parse(\"2020-01-01T00:00:00Z\"));\n    var policy = new SubscriptionPolicy(\n        () -> Instant.parse(\"2026-01-01T00:00:00Z\"),\n        new FakeSubscriptions(Map.of(id, expired)));\n\n    assertFalse(policy.isActive(id));\n}",
+          "explain": "The fake implements only `find`, because the policy asks only for `find`. The clock is a lambda. The test runs in milliseconds and cannot fail because a database is down.",
+          "output": "The test passes with no network, no database, and no container."
+        }
+      ],
+      "useCases": {
+        "good": [
+          "Domain code that must be testable without I/O",
+          "Replacing a vendor SDK behind one small interface",
+          "Controlling time and randomness in tests"
+        ],
+        "avoid": [
+          {
+            "when": "The class is a value object or a pure function",
+            "instead": "A record or a static method",
+            "why": "There is no external detail to invert, so an interface adds a file and a jump."
+          },
+          {
+            "when": "The interface is a copy of the whole implementation class",
+            "instead": "Split by caller or delete it",
+            "why": "A copied interface gives none of the segregation and all of the indirection."
+          }
+        ]
+      },
+      "alternatives": {
+        "baseline": "Ports and adapters (hexagonal)",
+        "rows": [
+          {
+            "approach": "Direct calls to the repository class",
+            "pros": [
+              "Fewest files",
+              "Fastest to write"
+            ],
+            "cons": [
+              "Cannot test the policy without the database",
+              "Vendor types leak into the domain"
+            ],
+            "performance": "No effect",
+            "ecosystem": "Common in small apps",
+            "bestFor": "Scripts and throwaway tools"
+          },
+          {
+            "approach": "Framework container (Spring, CDI)",
+            "pros": [
+              "Automatic wiring",
+              "Scopes and lifecycle"
+            ],
+            "cons": [
+              "Startup cost",
+              "Annotations spread into the domain"
+            ],
+            "performance": "Startup cost only",
+            "ecosystem": "Very large",
+            "bestFor": "Applications with many components and configuration variants"
+          },
+          {
+            "approach": "Service locator",
+            "pros": [
+              "No constructor changes"
+            ],
+            "cons": [
+              "Hidden dependencies",
+              "Hard to test in isolation"
+            ],
+            "performance": "No effect",
+            "ecosystem": "Legacy",
+            "bestFor": "Nothing new"
+          }
+        ]
+      },
+      "references": [
+        {
+          "title": "Martin Fowler — Inversion of Control",
+          "url": "https://martinfowler.com/bliki/InversionOfControl.html",
+          "kind": "article"
+        },
+        {
+          "title": "Alistair Cockburn — Hexagonal architecture",
+          "url": "https://alistair.cockburn.us/hexagonal-architecture/",
+          "kind": "article"
+        },
+        {
+          "title": "java.util.Optional",
+          "url": "https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/Optional.html",
+          "kind": "official"
+        }
+      ],
+      "terminal": {
+        "welcome": "Run a policy test from the shell. Type help for the command list.",
+        "cwd": {
+          "linux": "~/patterns",
+          "windows": "C:\\Users\\learner\\patterns"
+        },
+        "commands": [
+          {
+            "name": "Compile the policy and its tests",
+            "linux": "javac -d out src/Clock.java src/SubscriptionPolicy.java src/SubscriptionRepository.java",
+            "windows": "javac -d out src\\Clock.java src\\SubscriptionPolicy.java src\\SubscriptionRepository.java",
+            "output": "(no output: a clean compile prints nothing)"
+          },
+          {
+            "name": "Run a main-method test",
+            "linux": "java -cp out patterns.PolicyTest",
+            "windows": "java -cp out patterns.PolicyTest",
+            "output": "ok: expired subscription is inactive"
+          },
+          {
+            "name": "Check for direct JDBC use in domain code",
+            "linux": "grep -rn \"java.sql\" src/domain",
+            "windows": "Select-String -Path src\\domain\\*.java -Pattern \"java.sql\"",
+            "output": "(no output: the domain layer has no SQL imports)"
+          }
+        ]
+      }
+    },
+    {
+      "id": "b4-creational-patterns-factory-and-builder",
+      "title": "Creational Patterns: Factories, Builders, and Singletons",
+      "category": "creational",
+      "plainSummary": "Creational patterns move object construction out of the code that uses the object, so the choice of class lives in one place.",
+      "analogy": "A car dealership sells you a car, not an engine, seats, and a chassis. The comparison stops at invoices: a factory can return a different class than the caller asked for, and that is the point.",
+      "estimatedMinutes": 20,
+      "tags": [
+        "factory",
+        "builder",
+        "singleton",
+        "construction"
+      ],
+      "explanation": [
+        {
+          "type": "p",
+          "text": "Construction looks simple until one class has eight constructor parameters, or the choice of implementation depends on configuration. The creational patterns are four small tools for that problem. A static factory method gives a constructor a name. A builder tames many optional parameters. A factory method moves the choice of class into one method. A singleton guarantees one instance, and modern Java usually replaces it with dependency injection."
+        },
+        {
+          "type": "code",
+          "lang": "java",
+          "caption": "Static factory methods with names",
+          "code": "public record Money(long cents, String currency) {\n    public static Money of(String amount, String currency) {\n        return new Money(new BigDecimal(amount).movePointRight(2).longValueExact(), currency);\n    }\n\n    public static Money zero(String currency) {\n        return new Money(0, currency);\n    }\n\n    public static Money parse(String text) {\n        var parts = text.split(\" \");\n        return of(parts[0], parts[1]);\n    }\n}"
+        },
+        {
+          "type": "p",
+          "text": "A static factory method (not the same as the Factory Method pattern) gives three benefits: a readable name such as `Money.of`, an option to cache or return a subtype, and freedom to change the implementation class later. The cost is that a factory method cannot be used by frameworks that look for a constructor by reflection, such as some serialization libraries."
+        },
+        {
+          "type": "code",
+          "lang": "java",
+          "caption": "A builder for many optional values",
+          "code": "public final class HttpRequest {\n    private final String url;\n    private final String method;\n    private final Map<String, String> headers;\n    private final Duration timeout;\n\n    private HttpRequest(Builder b) {\n        this.url = b.url;\n        this.method = b.method;\n        this.headers = Map.copyOf(b.headers);\n        this.timeout = b.timeout;\n    }\n\n    public static Builder get(String url) {\n        return new Builder(url, \"GET\");\n    }\n\n    public static final class Builder {\n        private final String url;\n        private final String method;\n        private final Map<String, String> headers = new LinkedHashMap<>();\n        private Duration timeout = Duration.ofSeconds(10);\n\n        private Builder(String url, String method) {\n            this.url = Objects.requireNonNull(url);\n            this.method = method;\n        }\n\n        public Builder header(String name, String value) {\n            headers.put(name, value);\n            return this;\n        }\n\n        public Builder timeout(Duration timeout) {\n            this.timeout = timeout;\n            return this;\n        }\n\n        public HttpRequest build() {\n            return new HttpRequest(this);\n        }\n    }\n}"
+        },
+        {
+          "type": "p",
+          "text": "An alternative in modern Java is a record with a compact constructor plus named factory methods, or a small `with` helper. Use a builder when there are more than about four optional parameters, or when the object must be validated after all values are set. Do not write a builder for a three-field value object; `new Point(x, y)` is clearer."
+        },
+        {
+          "type": "h",
+          "text": "Singletons, and why they are rare now"
+        },
+        {
+          "type": "p",
+          "text": "A singleton guarantees exactly one instance. In Java the safest form is an enum, because it resists reflection and serialization tricks. But a singleton is a global variable with extra steps: tests share state, and the class cannot be replaced. Prefer creating one instance in `main` and passing it to the classes that need it. Use `enum` only for genuinely global, stateless things or for a true hardware or process-level resource."
+        },
+        {
+          "type": "callout",
+          "variant": "warning",
+          "text": "Double-checked locking with a non-volatile field is broken. If you must write it by hand, the field needs `volatile`, and the class-level holder idiom is simpler and correct."
+        }
+      ],
+      "diagram": {
+        "engine": "animated-svg",
+        "title": "Where the choice lives",
+        "caption": "A factory centralises the decision; the caller receives an interface and stays unchanged.",
+        "steps": [
+          {
+            "label": "Caller",
+            "detail": "The caller asks a factory for a `PaymentGateway` and names only the configuration."
+          },
+          {
+            "label": "Decision",
+            "detail": "The factory reads an environment value and picks `StripeGateway` or `LocalGateway`."
+          },
+          {
+            "label": "Construction",
+            "detail": "The factory builds the object with its API key, timeout, and retry policy, then returns the interface."
+          },
+          {
+            "label": "Change",
+            "detail": "Adding a second provider edits one factory method and no caller."
+          }
+        ],
+        "staticFrame": "Caller → factory → concrete class, with the interface as the contract."
+      },
+      "examples": [
+        {
+          "title": "Factory method selected by configuration",
+          "lang": "java",
+          "caption": "One place knows the implementations",
+          "code": "public interface PaymentGateway {\n    Receipt charge(Money amount);\n}\n\npublic final class PaymentGateways {\n    public static PaymentGateway create(Config config) {\n        return switch (config.provider()) {\n            case \"stripe\" -> new StripeGateway(config.apiKey());\n            case \"local\" -> new LocalGateway(Path.of(config.storageDir()));\n            default -> throw new IllegalArgumentException(\"unknown provider: \" + config.provider());\n        };\n    }\n}",
+          "explain": "The caller never imports Stripe or the local gateway. A new provider is one new class and one new line in the factory.",
+          "output": "In a test, `PaymentGateways.create(new Config(\"local\", ...))` needs no network."
+        },
+        {
+          "title": "Enum singleton, and the alternative",
+          "lang": "java",
+          "caption": "Global state is a warning sign",
+          "code": "// Truly global, stateless, and safe against reflection and serialization.\npublic enum ClockSingletons implements ClockProvider {\n    INSTANCE;\n\n    @Override\n    public Instant now() {\n        return Instant.now();\n    }\n}\n\n// Preferred: one instance created at the edge and passed in.\nvar clock = Clock.systemUTC();\nvar policy = new SubscriptionPolicy(clock, repository);",
+          "explain": "The enum form is correct Java, but the second form lets a test pass a fixed clock without changing a static field. Prefer the passed instance unless the type is a true process-wide resource.",
+          "output": "Tests are independent because no shared static state exists."
+        }
+      ],
+      "useCases": {
+        "good": [
+          "Choosing an implementation from configuration",
+          "Objects with more than four optional constructor parameters",
+          "Value types that need readable construction names"
+        ],
+        "avoid": [
+          {
+            "when": "The object has two required fields",
+            "instead": "A canonical constructor",
+            "why": "A builder triples the code and hides the type at the call site."
+          },
+          {
+            "when": "You want a global cache because passing the object is inconvenient",
+            "instead": "Inject the cache",
+            "why": "Global state makes tests order-dependent and hides dependencies."
+          }
+        ]
+      },
+      "alternatives": {
+        "baseline": "Factory method and builder",
+        "rows": [
+          {
+            "approach": "Constructor with many parameters",
+            "pros": [
+              "No extra class",
+              "Works with frameworks"
+            ],
+            "cons": [
+              "Boolean and string parameters are easy to swap by mistake",
+              "Unreadable at the call site"
+            ],
+            "performance": "Fastest",
+            "ecosystem": "Universal",
+            "bestFor": "Two or three required values"
+          },
+          {
+            "approach": "Record with named factories",
+            "pros": [
+              "Immutable",
+              "Equals and toString for free",
+              "Fewer lines than a builder"
+            ],
+            "cons": [
+              "No partial state during construction",
+              "Harder to validate across many optional values"
+            ],
+            "performance": "Cheap",
+            "ecosystem": "Java 16 and later",
+            "bestFor": "Small value objects"
+          },
+          {
+            "approach": "Dependency-injection container",
+            "pros": [
+              "Central configuration",
+              "Lifecycle and scopes"
+            ],
+            "cons": [
+              "Startup cost",
+              "Runtime failure instead of compile error"
+            ],
+            "performance": "Startup only",
+            "ecosystem": "Spring, CDI, Guice",
+            "bestFor": "Large apps with many wiring rules"
+          }
+        ]
+      },
+      "references": [
+        {
+          "title": "Effective Java — static factory methods (summary)",
+          "url": "https://www.oracle.com/java/technologies/effective-java-3e-1.html",
+          "kind": "book"
+        },
+        {
+          "title": "Java records (JEP 395)",
+          "url": "https://openjdk.org/jeps/395",
+          "kind": "spec"
+        },
+        {
+          "title": "Refactoring.Guru — creational patterns",
+          "url": "https://refactoring.guru/design-patterns/creational-patterns",
+          "kind": "article"
+        }
+      ],
+      "terminal": {
+        "welcome": "Compile the creational examples. Type help for the command list.",
+        "cwd": {
+          "linux": "~/patterns",
+          "windows": "C:\\Users\\learner\\patterns"
+        },
+        "commands": [
+          {
+            "name": "Compile the builder",
+            "linux": "javac -d out src/HttpRequest.java",
+            "windows": "javac -d out src\\HttpRequest.java",
+            "output": "(no output: a clean compile prints nothing)"
+          },
+          {
+            "name": "Inspect the nested builder",
+            "linux": "javap -cp out 'HttpRequest$Builder'",
+            "windows": "javap -cp out 'HttpRequest$Builder'",
+            "output": "public final class HttpRequest$Builder {\n  public HttpRequest$Builder header(java.lang.String, java.lang.String);\n  public HttpRequest$Builder timeout(java.time.Duration);\n  public HttpRequest build();\n}"
+          },
+          {
+            "name": "Run the demo",
+            "linux": "java -cp out patterns.Main",
+            "windows": "java -cp out patterns.Main",
+            "output": "GET https://example.test timeout=PT10S\nprovider=local"
+          }
+        ]
+      }
+    }
+  ]
+}

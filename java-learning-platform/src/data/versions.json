@@ -1,0 +1,750 @@
+{
+  "meta": {
+    "topic": "Java",
+    "range": "18 to 25",
+    "checkedOn": "2026-12-12",
+    "intro": "Java gives one update every six months, in March and in September. Every third one (17, 21, 25) is a long-term support (LTS) release that gets updates for years. The other releases get security updates for six months only. This page lists what each release from 18 to 25 added, and what changes in your code.",
+    "howToRead": "Final means the feature is stable and will not change without notice. Preview and incubator mean you must turn the feature on with a flag, and it can still change. Deprecation means the feature still works, but it will go away. Removal means the feature is gone."
+  },
+  "releases": [
+    {
+      "id": "jdk-18",
+      "version": "18",
+      "released": "2022-03-22",
+      "releasedLabel": "22 March 2022",
+      "lts": false,
+      "freeUpdatesUntil": "September 2022",
+      "headline": "UTF-8 everywhere, and a web server you can start with one command.",
+      "summary": "Java 18 is a small release that removes two old traps: file reading no longer depends on the operating system language, and the JDK ships a tiny static file server for tests. Pattern matching for switch and the foreign function API move forward as previews.",
+      "features": [
+        {
+          "jep": 400,
+          "name": "UTF-8 by Default",
+          "status": "final",
+          "note": "Files, the console, and the command line now use UTF-8 unless you say otherwise. Code that relied on the platform encoding can read or write different bytes after the update."
+        },
+        {
+          "jep": 408,
+          "name": "Simple Web Server",
+          "status": "final",
+          "note": "A small HTTP server for a folder. Good for testing a static page without a framework."
+        },
+        {
+          "jep": 413,
+          "name": "Code Snippets in Java API Documentation",
+          "status": "final",
+          "note": "Javadoc gets an @snippet tag, so examples are checked by the compiler instead of copied as plain text."
+        },
+        {
+          "jep": 416,
+          "name": "Reimplement Core Reflection with Method Handles",
+          "status": "final",
+          "note": "Reflection is faster and easier to keep correct. Behaviour stays the same for normal code."
+        },
+        {
+          "jep": 417,
+          "name": "Vector API (Third Incubator)",
+          "status": "incubator"
+        },
+        {
+          "jep": 418,
+          "name": "Internet-Address Resolution SPI",
+          "status": "final",
+          "note": "You can plug in your own name lookup, instead of the one built into the operating system."
+        },
+        {
+          "jep": 419,
+          "name": "Foreign Function & Memory API (Second Incubator)",
+          "status": "incubator"
+        },
+        {
+          "jep": 420,
+          "name": "Pattern Matching for switch (Second Preview)",
+          "status": "preview"
+        },
+        {
+          "jep": 421,
+          "name": "Deprecate Finalization for Removal",
+          "status": "deprecation",
+          "note": "finalize() is now marked for removal. Use try-with-resources or Cleaner instead."
+        }
+      ],
+      "notes": [
+        "Set -Dfile.encoding=COMPAT if a legacy file reader breaks after the update.",
+        "Do not build new code on finalize()."
+      ],
+      "code": {
+        "caption": "Serve the current folder over HTTP",
+        "lang": "bash",
+        "code": "jwebserver -p 8000\n# then open http://localhost:8000"
+      }
+    },
+    {
+      "id": "jdk-19",
+      "version": "19",
+      "released": "2022-09-20",
+      "releasedLabel": "20 September 2022",
+      "lts": false,
+      "freeUpdatesUntil": "March 2023",
+      "headline": "Virtual threads show up for the first time.",
+      "summary": "Java 19 is the release that changed how Java talks about concurrency. Virtual threads arrive as a preview: many cheap threads, one normal thread per task. Record patterns and structured concurrency come along as previews too.",
+      "features": [
+        {
+          "jep": 405,
+          "name": "Record Patterns (Preview)",
+          "status": "preview",
+          "note": "You can take a record apart inside an instanceof or switch pattern."
+        },
+        {
+          "jep": 422,
+          "name": "Linux/RISC-V Port",
+          "status": "final",
+          "note": "The JDK runs on the open RISC-V instruction set."
+        },
+        {
+          "jep": 424,
+          "name": "Foreign Function & Memory API (Preview)",
+          "status": "preview"
+        },
+        {
+          "jep": 425,
+          "name": "Virtual Threads (Preview)",
+          "status": "preview",
+          "note": "A thread that costs almost nothing. Ten thousand blocking tasks need ten thousand virtual threads, not ten thousand operating system threads."
+        },
+        {
+          "jep": 426,
+          "name": "Vector API (Fourth Incubator)",
+          "status": "incubator"
+        },
+        {
+          "jep": 427,
+          "name": "Pattern Matching for switch (Third Preview)",
+          "status": "preview"
+        },
+        {
+          "jep": 428,
+          "name": "Structured Concurrency (Incubator)",
+          "status": "incubator",
+          "note": "A group of tasks that runs as one unit. If one task fails, the others are cancelled."
+        }
+      ],
+      "notes": [
+        "Preview features need --enable-preview and a matching compiler version.",
+        "Virtual threads help I/O-bound work. They do not make CPU-bound loops faster."
+      ],
+      "code": {
+        "caption": "A virtual thread the old way (preview in 19, final in 21)",
+        "lang": "java",
+        "code": "Thread thread = Thread.ofVirtual()\n    .name(\"worker-1\")\n    .start(() -> System.out.println(\"hello\"));\nthread.join();"
+      }
+    },
+    {
+      "id": "jdk-20",
+      "version": "20",
+      "released": "2023-03-21",
+      "releasedLabel": "21 March 2023",
+      "lts": false,
+      "freeUpdatesUntil": "September 2023",
+      "headline": "A stepping stone: every change is still a preview or an incubator.",
+      "summary": "Java 20 shipped no final feature. It polished the previews that became final in 21 and added scoped values as an incubator. Most teams skipped it.",
+      "features": [
+        {
+          "jep": 429,
+          "name": "Scoped Values (Incubator)",
+          "status": "incubator",
+          "note": "A safe replacement for some thread-local variables. One value, shared with the code a thread starts."
+        },
+        {
+          "jep": 432,
+          "name": "Record Patterns (Second Preview)",
+          "status": "preview"
+        },
+        {
+          "jep": 433,
+          "name": "Pattern Matching for switch (Fourth Preview)",
+          "status": "preview"
+        },
+        {
+          "jep": 434,
+          "name": "Foreign Function & Memory API (Second Preview)",
+          "status": "preview"
+        },
+        {
+          "jep": 436,
+          "name": "Virtual Threads (Second Preview)",
+          "status": "preview"
+        },
+        {
+          "jep": 437,
+          "name": "Structured Concurrency (Second Incubator)",
+          "status": "incubator"
+        },
+        {
+          "jep": 438,
+          "name": "Vector API (Fifth Incubator)",
+          "status": "incubator"
+        }
+      ],
+      "notes": [
+        "Code written for 20 usually needs small changes when it moves to 21.",
+        "Use 21 for production work during this period."
+      ]
+    },
+    {
+      "id": "jdk-21",
+      "version": "21",
+      "released": "2023-09-19",
+      "releasedLabel": "19 September 2023",
+      "lts": true,
+      "freeUpdatesUntil": "September 2028",
+      "extendedUntil": "September 2031",
+      "headline": "The LTS that made virtual threads, records in switch, and sequenced collections normal.",
+      "summary": "Java 21 is the release most teams moved to after 17. Virtual threads, record patterns, and pattern matching for switch became final. Generational ZGC and sequenced collections arrived. Many frameworks now need 21 to use virtual threads.",
+      "features": [
+        {
+          "jep": 430,
+          "name": "String Templates (Preview)",
+          "status": "preview",
+          "note": "This preview was later withdrawn in Java 23. Do not build on it."
+        },
+        {
+          "jep": 431,
+          "name": "Sequenced Collections",
+          "status": "final",
+          "note": "Lists, sets, and maps now share one interface for first and last elements: getFirst(), getLast(), reversed()."
+        },
+        {
+          "jep": 439,
+          "name": "Generational ZGC",
+          "status": "final",
+          "note": "The low-pause collector now treats young and old objects apart. Shorter pauses and less memory copying."
+        },
+        {
+          "jep": 440,
+          "name": "Record Patterns",
+          "status": "final",
+          "note": "Switch can take a record apart into its parts in one step."
+        },
+        {
+          "jep": 441,
+          "name": "Pattern Matching for switch",
+          "status": "final",
+          "note": "switch works on types, with guards (when), and the compiler checks that every case is covered."
+        },
+        {
+          "jep": 442,
+          "name": "Foreign Function & Memory API (Third Preview)",
+          "status": "preview"
+        },
+        {
+          "jep": 443,
+          "name": "Unnamed Patterns and Variables (Preview)",
+          "status": "preview",
+          "note": "An underscore means a value you do not need."
+        },
+        {
+          "jep": 444,
+          "name": "Virtual Threads",
+          "status": "final",
+          "note": "Final. Executors.newVirtualThreadPerTaskExecutor() is the normal way to start them. Do not pool virtual threads."
+        },
+        {
+          "jep": 445,
+          "name": "Unnamed Classes and Instance Main Methods (Preview)",
+          "status": "preview"
+        },
+        {
+          "jep": 446,
+          "name": "Scoped Values (Preview)",
+          "status": "preview"
+        },
+        {
+          "jep": 448,
+          "name": "Vector API (Sixth Incubator)",
+          "status": "incubator"
+        },
+        {
+          "jep": 449,
+          "name": "Deprecate the Windows 32-bit x86 Port for Removal",
+          "status": "deprecation"
+        },
+        {
+          "jep": 451,
+          "name": "Prepare to Disallow the Dynamic Loading of Agents",
+          "status": "deprecation",
+          "note": "Java warns when a tool attaches an agent at run time. Add -XX:+EnableDynamicAgentLoading or the load will fail in a later release."
+        },
+        {
+          "jep": 452,
+          "name": "Key Encapsulation Mechanism API",
+          "status": "final",
+          "note": "A standard interface for post-quantum key exchange work."
+        },
+        {
+          "jep": 453,
+          "name": "Structured Concurrency (Preview)",
+          "status": "preview"
+        }
+      ],
+      "notes": [
+        "Virtual threads remove the need for large thread pools on I/O-bound servers. Remove the pool, do not tune it.",
+        "Check your libraries before you update. Some use reflection on JDK internals, and 21 warns or blocks that.",
+        "This is the safe LTS choice if your build tool and libraries support 21."
+      ],
+      "code": {
+        "caption": "One virtual thread per task",
+        "lang": "java",
+        "code": "try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {\n    for (String name : names) {\n        pool.submit(() -> callRemote(name));\n    }\n} // close() waits for every task, then shuts the executor down"
+      }
+    },
+    {
+      "id": "jdk-22",
+      "version": "22",
+      "released": "2024-03-19",
+      "releasedLabel": "19 March 2024",
+      "lts": false,
+      "freeUpdatesUntil": "September 2024",
+      "headline": "Foreign functions and unnamed variables become final.",
+      "summary": "Java 22 finishes the foreign function and memory API, so Java can call C code without JNI. Unnamed variables (the underscore) become final. Stream gatherers and the class-file API arrive as previews.",
+      "features": [
+        {
+          "jep": 423,
+          "name": "Region Pinning for G1",
+          "status": "final",
+          "note": "G1 no longer needs to pause the whole heap when native code holds a memory region."
+        },
+        {
+          "jep": 447,
+          "name": "Statements before super(...) (Preview)",
+          "status": "preview",
+          "note": "You can check and compute arguments before the parent constructor runs."
+        },
+        {
+          "jep": 454,
+          "name": "Foreign Function & Memory API",
+          "status": "final",
+          "note": "Final. Call C libraries and manage off-heap memory without JNI and without sun.misc.Unsafe."
+        },
+        {
+          "jep": 456,
+          "name": "Unnamed Variables & Patterns",
+          "status": "final",
+          "note": "Use _ for a value or pattern you must accept but do not use."
+        },
+        {
+          "jep": 457,
+          "name": "Class-File API (Preview)",
+          "status": "preview",
+          "note": "A standard way to read and write class files, for tools and agents."
+        },
+        {
+          "jep": 458,
+          "name": "Launch Multi-File Source-Code Programs",
+          "status": "final",
+          "note": "java Main.java now compiles and runs every .java file it needs. Good for small examples and scripts."
+        },
+        {
+          "jep": 459,
+          "name": "String Templates (Second Preview)",
+          "status": "preview",
+          "note": "Withdrawn in Java 23. Use text blocks, or String.format for now."
+        },
+        {
+          "jep": 460,
+          "name": "Vector API (Seventh Incubator)",
+          "status": "incubator"
+        },
+        {
+          "jep": 461,
+          "name": "Stream Gatherers (Preview)",
+          "status": "preview",
+          "note": "A new step in a stream that can group or reshape items, not only map and filter them."
+        },
+        {
+          "jep": 462,
+          "name": "Structured Concurrency (Second Preview)",
+          "status": "preview"
+        },
+        {
+          "jep": 463,
+          "name": "Implicitly Declared Classes and Instance Main Methods (Second Preview)",
+          "status": "preview"
+        },
+        {
+          "jep": 464,
+          "name": "Scoped Values (Second Preview)",
+          "status": "preview"
+        }
+      ],
+      "notes": [
+        "Before you use the foreign function API, check that your library does not already wrap the native call.",
+        "Underscore as an identifier was already illegal. Now it has a meaning."
+      ],
+      "code": {
+        "caption": "Unnamed variables",
+        "lang": "java",
+        "code": "try {\n    save(record);\n} catch (IOException _) {   // the message is not needed\n    retryLater();\n}"
+      }
+    },
+    {
+      "id": "jdk-23",
+      "version": "23",
+      "released": "2024-09-17",
+      "releasedLabel": "17 September 2024",
+      "lts": false,
+      "freeUpdatesUntil": "March 2025",
+      "headline": "Markdown in Javadoc, and ZGC becomes generational by default.",
+      "summary": "Java 23 makes documentation comments easier with Markdown, makes the generational mode of ZGC the default, and moves primitive types in patterns forward. String templates are withdrawn.",
+      "features": [
+        {
+          "jep": 455,
+          "name": "Primitive Types in Patterns, instanceof, and switch (Preview)",
+          "status": "preview",
+          "note": "switch can test int, long, double and other primitives directly, with range checks."
+        },
+        {
+          "jep": 466,
+          "name": "Class-File API (Second Preview)",
+          "status": "preview"
+        },
+        {
+          "jep": 467,
+          "name": "Markdown Documentation Comments",
+          "status": "final",
+          "note": "Write Javadoc comments in Markdown with /// lines, instead of HTML tags."
+        },
+        {
+          "jep": 469,
+          "name": "Vector API (Eighth Incubator)",
+          "status": "incubator"
+        },
+        {
+          "jep": 471,
+          "name": "Deprecate the Memory-Access Methods in sun.misc.Unsafe for Removal",
+          "status": "deprecation",
+          "note": "Move to VarHandle or the foreign memory API. The old methods warn and will go away."
+        },
+        {
+          "jep": 473,
+          "name": "Stream Gatherers (Second Preview)",
+          "status": "preview"
+        },
+        {
+          "jep": 474,
+          "name": "ZGC: Generational Mode by Default",
+          "status": "final",
+          "note": "The generational mode is now the default for ZGC. The old single-generation mode was removed in 24."
+        },
+        {
+          "jep": 476,
+          "name": "Module Import Declarations (Preview)",
+          "status": "preview",
+          "note": "import module java.base; brings in the packages a module exports."
+        },
+        {
+          "jep": 477,
+          "name": "Implicitly Declared Classes and Instance Main Methods (Third Preview)",
+          "status": "preview"
+        },
+        {
+          "jep": 480,
+          "name": "Structured Concurrency (Third Preview)",
+          "status": "preview"
+        },
+        {
+          "jep": 481,
+          "name": "Scoped Values (Third Preview)",
+          "status": "preview"
+        },
+        {
+          "jep": 482,
+          "name": "Flexible Constructor Bodies (Second Preview)",
+          "status": "preview"
+        }
+      ],
+      "notes": [
+        "String templates did not become final. If you used them in 21 or 22 previews, rewrite that code.",
+        "Set -XX:+ZGenerational=false only if a tool needs the old ZGC mode. That mode is gone in 24."
+      ],
+      "code": {
+        "caption": "Markdown documentation comment",
+        "lang": "java",
+        "code": "/// Adds two numbers.\n///\n/// ```java\n/// int sum = add(2, 3);\n/// ```\npublic int add(int a, int b) {\n    return a + b;\n}"
+      }
+    },
+    {
+      "id": "jdk-24",
+      "version": "24",
+      "released": "2025-03-18",
+      "releasedLabel": "18 March 2025",
+      "lts": false,
+      "freeUpdatesUntil": "September 2025",
+      "headline": "Stream gatherers finish, the Security Manager ends, virtual threads stop pinning.",
+      "summary": "Java 24 is a big release with 24 changes. Stream gatherers and the class-file API become final. The Security Manager is turned off for good like. The 32-bit Windows port is removed. Post-quantum signatures and key encapsulation arrive.",
+      "features": [
+        {
+          "jep": 404,
+          "name": "Generational Shenandoah (Experimental)",
+          "status": "experimental"
+        },
+        {
+          "jep": 450,
+          "name": "Compact Object Headers (Experimental)",
+          "status": "experimental",
+          "note": "Smaller object headers, so less memory for the same heap. Turn it on with -XX:+UseCompactObjectHeaders."
+        },
+        {
+          "jep": 472,
+          "name": "Prepare to Restrict the Use of JNI",
+          "status": "deprecation",
+          "note": "The JDK now warns when native code is loaded. In a future release this will be blocked by default."
+        },
+        {
+          "jep": 475,
+          "name": "Late Barrier Expansion for G1",
+          "status": "final"
+        },
+        {
+          "jep": 478,
+          "name": "Key Derivation Function API (Preview)",
+          "status": "preview"
+        },
+        {
+          "jep": 479,
+          "name": "Remove the Windows 32-bit x86 Port",
+          "status": "removal"
+        },
+        {
+          "jep": 483,
+          "name": "Ahead-of-Time Class Loading & Linking",
+          "status": "final",
+          "note": "A training run records which classes load, so later starts are faster. Java 25 adds a one-step command for it."
+        },
+        {
+          "jep": 484,
+          "name": "Class-File API",
+          "status": "final"
+        },
+        {
+          "jep": 485,
+          "name": "Stream Gatherers",
+          "status": "final",
+          "note": "Final. Write your own stream step that can buffer, group, or emit many items for one input."
+        },
+        {
+          "jep": 486,
+          "name": "Permanently Disable the Security Manager",
+          "status": "removal",
+          "note": "System.setSecurityManager() now always throws. Remove it from your code and from your start flags."
+        },
+        {
+          "jep": 487,
+          "name": "Scoped Values (Fourth Preview)",
+          "status": "preview"
+        },
+        {
+          "jep": 488,
+          "name": "Primitive Types in Patterns, instanceof, and switch (Second Preview)",
+          "status": "preview"
+        },
+        {
+          "jep": 489,
+          "name": "Vector API (Ninth Incubator)",
+          "status": "incubator"
+        },
+        {
+          "jep": 490,
+          "name": "ZGC: Remove the Non-Generational Mode",
+          "status": "removal",
+          "note": "-XX:+ZGenerational and -XX:-ZGenerational are no longer accepted."
+        },
+        {
+          "jep": 491,
+          "name": "Synchronize Virtual Threads without Pinning",
+          "status": "final",
+          "note": "A virtual thread inside a synchronized block no longer locks the carrier thread. This was the biggest trap in virtual threads."
+        },
+        {
+          "jep": 492,
+          "name": "Flexible Constructor Bodies (Third Preview)",
+          "status": "preview"
+        },
+        {
+          "jep": 493,
+          "name": "Linking Run-Time Images without JMODs",
+          "status": "final",
+          "note": "jlink can now remove the JMOD files from a runtime image, so the image is smaller."
+        },
+        {
+          "jep": 494,
+          "name": "Module Import Declarations (Second Preview)",
+          "status": "preview"
+        },
+        {
+          "jep": 495,
+          "name": "Simple Source Files and Instance Main Methods (Fourth Preview)",
+          "status": "preview"
+        },
+        {
+          "jep": 496,
+          "name": "Quantum-Resistant Module-Lattice-Based Key Encapsulation Mechanism",
+          "status": "final",
+          "note": "ML-KEM, a standard post-quantum key exchange algorithm."
+        },
+        {
+          "jep": 497,
+          "name": "Quantum-Resistant Module-Lattice-Based Digital Signature Algorithm",
+          "status": "final",
+          "note": "ML-DSA, a standard post-quantum signature algorithm."
+        },
+        {
+          "jep": 498,
+          "name": "Warn upon Use of Memory-Access Methods in sun.misc.Unsafe",
+          "status": "deprecation"
+        },
+        {
+          "jep": 499,
+          "name": "Structured Concurrency (Fourth Preview)",
+          "status": "preview"
+        },
+        {
+          "jep": 501,
+          "name": "Deprecate the 32-bit x86 Port for Removal",
+          "status": "deprecation"
+        }
+      ],
+      "notes": [
+        "This update breaks code that sets a Security Manager or starts ZGC with -XX:+ZGenerational. Test before you deploy.",
+        "Virtual threads get better here. Code that worked around pinning with ReentrantLock can go back to synchronized.",
+        "Post-quantum algorithms are standard APIs now. Plan for a migration in your TLS and signature code."
+      ],
+      "code": {
+        "caption": "A stream gatherer that keeps windows of three items",
+        "lang": "java",
+        "code": "List<List<Integer>> windows = IntStream.rangeClosed(1, 5)\n    .boxed()\n    .gather(Gatherers.windowSliding(3))\n    .toList();\n// [[1, 2, 3], [2, 3, 4], [3, 4, 5]]"
+      }
+    },
+    {
+      "id": "jdk-25",
+      "version": "25",
+      "released": "2025-09-16",
+      "releasedLabel": "16 September 2025",
+      "lts": true,
+      "freeUpdatesUntil": "September 2030",
+      "extendedUntil": "September 2033",
+      "headline": "The LTS that simplifies the language: short main methods, module imports, flexible constructors.",
+      "summary": "Java 25 is the new LTS. It finishes the work on small source files, module imports, flexible constructor bodies, and scoped values. Compact object headers become final, which saves memory with no code change. The 32-bit x86 port is removed.",
+      "features": [
+        {
+          "jep": 470,
+          "name": "PEM Encodings of Cryptographic Objects (Preview)",
+          "status": "preview"
+        },
+        {
+          "jep": 502,
+          "name": "Stable Values (Preview)",
+          "status": "preview",
+          "note": "A value that is set once and then read many times, with less overhead than a final field in some cases."
+        },
+        {
+          "jep": 503,
+          "name": "Remove the 32-bit x86 Port",
+          "status": "removal"
+        },
+        {
+          "jep": 505,
+          "name": "Structured Concurrency (Fifth Preview)",
+          "status": "preview"
+        },
+        {
+          "jep": 506,
+          "name": "Scoped Values",
+          "status": "final",
+          "note": "Final. Share immutable data with the threads a request starts, without thread-local cleanup."
+        },
+        {
+          "jep": 507,
+          "name": "Primitive Types in Patterns, instanceof, and switch (Third Preview)",
+          "status": "preview"
+        },
+        {
+          "jep": 508,
+          "name": "Vector API (Tenth Incubator)",
+          "status": "incubator"
+        },
+        {
+          "jep": 509,
+          "name": "JFR CPU-Time Profiling (Experimental)",
+          "status": "experimental"
+        },
+        {
+          "jep": 510,
+          "name": "Key Derivation Function API",
+          "status": "final"
+        },
+        {
+          "jep": 511,
+          "name": "Module Import Declarations",
+          "status": "final",
+          "note": "Final. import module java.base; replaces a long list of imports in small tools."
+        },
+        {
+          "jep": 512,
+          "name": "Compact Source Files and Instance Main Methods",
+          "status": "final",
+          "note": "Final. A file with a main method and no class is a valid program, and main() does not need to be static."
+        },
+        {
+          "jep": 513,
+          "name": "Flexible Constructor Bodies",
+          "status": "final",
+          "note": "Final. You can validate and compute values before super(...) runs."
+        },
+        {
+          "jep": 514,
+          "name": "Ahead-of-Time Command-Line Ergonomics",
+          "status": "final",
+          "note": "Two commands replace the old training workflow: one to train, one to use the cache."
+        },
+        {
+          "jep": 515,
+          "name": "Ahead-of-Time Method Profiling",
+          "status": "final",
+          "note": "The training run also records hot methods, so the first requests are faster."
+        },
+        {
+          "jep": 518,
+          "name": "JFR Cooperative Sampling",
+          "status": "final"
+        },
+        {
+          "jep": 519,
+          "name": "Compact Object Headers",
+          "status": "final",
+          "note": "Final and on by default. Each object header is smaller, so heaps hold more with no code change."
+        },
+        {
+          "jep": 520,
+          "name": "JFR Method Timing & Tracing",
+          "status": "final"
+        },
+        {
+          "jep": 521,
+          "name": "Generational Shenandoah",
+          "status": "final"
+        }
+      ],
+      "notes": [
+        "This is the LTS to plan for. Most teams move from 21 to 25, not to 22, 23, or 24.",
+        "Compact object headers change memory sizes. Re-check heap settings and any code that reads object layout.",
+        "Install a 64-bit JDK. The 32-bit x86 build does not exist from 25 on."
+      ],
+      "code": {
+        "caption": "The whole program is one short file",
+        "lang": "java",
+        "code": "void main() {\n    System.out.println(\"Hello from Java 25\");\n}\n\n// run it:\n// java Hello.java"
+      }
+    }
+  ]
+}

@@ -1,0 +1,274 @@
+{
+  "meta": { "topic": "Talend", "slug": "talend" },
+  "quizzes": [
+    {
+      "id": "q-basic",
+      "tier": "basic",
+      "title": "Basic Tier Check",
+      "moduleIds": ["b1-what-is-talend", "b1-studio-and-first-job", "b1-components-and-tmap", "b1-files-databases-and-running"],
+      "questions": [
+        {
+          "id": "q-basic-1",
+          "type": "mcq",
+          "prompt": "What happens when you run a job in Talend Studio?",
+          "options": [
+            "The Studio reads the canvas at run time with an interpreter",
+            "Talend generates a Java class, compiles it, and runs it on a JVM",
+            "Talend sends the canvas to a cloud service that runs it",
+            "Talend copies the job to a database and runs it as SQL"
+          ],
+          "answerIndex": 1,
+          "explanation": "The Studio writes Java code from the canvas, compiles it, and runs it on a Java virtual machine. That is why a built job can run on a server with no Studio installed.",
+          "difficulty": "easy",
+          "tags": ["core", "concepts"]
+        },
+        {
+          "id": "q-basic-2",
+          "type": "mcq",
+          "prompt": "Which component joins, filters, and reshapes rows using Java expressions?",
+          "options": ["tFileInputDelimited", "tMap", "tDBConnection", "tPrejob"],
+          "answerIndex": 1,
+          "explanation": "tMap has input tables, output tables, lookups, and an expression editor. Its expressions are Java with helper routines such as StringHandling and TalendDate.",
+          "difficulty": "easy",
+          "tags": ["tmap", "components"]
+        },
+        {
+          "id": "q-basic-3",
+          "type": "code-output",
+          "prompt": "A tMap output column holds this expression. What text does it produce?\n\nStringHandling.UPCASE(StringHandling.TRIM(\"  pro \"))",
+          "options": ["\"  pro \"", "\"PRO\"", "\"Pro\"", "\"pro\""],
+          "answerIndex": 1,
+          "explanation": "TRIM removes the spaces at both ends, then UPCASE changes all letters to capitals. The result is PRO with no spaces.",
+          "difficulty": "easy",
+          "tags": ["tmap", "expressions"]
+        },
+        {
+          "id": "q-basic-4",
+          "type": "scenario",
+          "prompt": "A partner sends a pipe-separated file (fields split by |). You read it with tFileInputDelimited set to a comma separator. The job runs with no error, but every row has one giant column. What is the best next step?",
+          "options": [
+            "Rewrite the job in Java",
+            "Set Field separator to | and click Fetch schema to check the columns",
+            "Change the target database to accept one column",
+            "Increase the JVM heap"
+          ],
+          "answerIndex": 1,
+          "explanation": "A wrong separator gives no error; it simply produces one column per line. Setting the separator to | and fetching the schema confirms the field names and types before the run.",
+          "difficulty": "easy",
+          "tags": ["setup", "files"]
+        },
+        {
+          "id": "q-basic-5",
+          "type": "mcq",
+          "prompt": "You must run a finished job every night on a Linux server that has Java but no Talend Studio. What do you ship?",
+          "options": [
+            "The Studio workspace folder",
+            "A screenshot of the canvas",
+            "The standalone job exported from Build Job, including its run script",
+            "Only the .item design file"
+          ],
+          "answerIndex": 2,
+          "explanation": "Build Job with Standalone job produces a compiled jar, its dependencies, and run scripts. The server runs the script with Java and needs no Studio.",
+          "difficulty": "medium",
+          "tags": ["run", "deploy"]
+        },
+        {
+          "id": "q-basic-6",
+          "type": "scenario",
+          "prompt": "A tMap lookup joins 1,163 orders to a customer lookup on customer_id. After the run the output has 1,152 rows. The lookup has one row per customer id. What most likely explains the missing 11 rows?",
+          "options": [
+            "tMap removes duplicate amounts",
+            "The join is an inner join, so orders with no matching customer are dropped",
+            "The output file has a wrong separator",
+            "The job ran out of memory"
+          ],
+          "answerIndex": 1,
+          "explanation": "An inner join emits only matched rows. If the 11 orders have customer ids missing from the lookup, switch the lookup to a left outer join to keep them with null customer fields, or fix the lookup data.",
+          "difficulty": "medium",
+          "tags": ["tmap", "joins"]
+        }
+      ]
+    },
+    {
+      "id": "q-advanced",
+      "tier": "advanced",
+      "title": "Advanced Tier Check",
+      "moduleIds": ["a1-contexts-and-parameters", "a2-incremental-loads-and-upserts", "a3-error-handling-and-data-quality", "a4-orchestration-and-performance"],
+      "questions": [
+        {
+          "id": "q-advanced-1",
+          "type": "mcq",
+          "prompt": "A built job runs with --context=Prod. You need this one run to use a different database host. Which option do you add?",
+          "options": [
+            "--host=warehouse-replica.internal",
+            "--context_param db_host=warehouse-replica.internal",
+            "--context=warehouse-replica.internal",
+            "--set db_host warehouse-replica.internal"
+          ],
+          "answerIndex": 1,
+          "explanation": "--context_param sets a single context variable for one run. It wins over the value stored in the context group, so you keep Prod settings and change only db_host.",
+          "difficulty": "easy",
+          "tags": ["contexts"]
+        },
+        {
+          "id": "q-advanced-2",
+          "type": "scenario",
+          "prompt": "An incremental job reads orders where updated_at is greater than the saved watermark. Some late edits never reach the target. Which change fixes this most directly?",
+          "options": [
+            "Increase the batch size of tDBOutput",
+            "Read from a slightly earlier point by overlapping the window a few minutes, or use a source sequence number",
+            "Turn the job into an ELT job",
+            "Commit every row in tDBOutput"
+          ],
+          "answerIndex": 1,
+          "explanation": "A row written late with an older timestamp fails the strict greater-than check. An overlap window covers late commits. A sequence number gives a better marker when the source provides one.",
+          "difficulty": "medium",
+          "tags": ["incremental"]
+        },
+        {
+          "id": "q-advanced-3",
+          "type": "code-output",
+          "prompt": "What number does this tMap expression return?\n\nTalendDate.compareDate(\n  TalendDate.parseDate(\"yyyy-MM-dd HH:mm:ss\", \"2026-12-17 01:58:10\"),\n  TalendDate.parseDate(\"yyyy-MM-dd HH:mm:ss\", \"2026-12-16 02:00:00\")\n)",
+          "options": ["A negative number", "0", "A positive number", "Null"],
+          "answerIndex": 2,
+          "explanation": "compareDate returns a negative number when the first date is earlier, 0 when equal, and a positive number when the first date is later. 17 December is later than 16 December, so the result is positive.",
+          "difficulty": "medium",
+          "tags": ["incremental", "expressions"]
+        },
+        {
+          "id": "q-advanced-4",
+          "type": "mcq",
+          "prompt": "Why should tUniqRow run before a tDBOutput with action INSERT_OR_UPDATE?",
+          "options": [
+            "tDBOutput cannot insert more than 1,000 rows without it",
+            "If one key appears twice in the batch, the upsert order is unclear and some databases reject it",
+            "tUniqRow sorts rows to make the load faster",
+            "tDBOutput cannot read context variables"
+          ],
+          "answerIndex": 1,
+          "explanation": "The staging batch should hold one row per key. Duplicates make update-or-insert behavior ambiguous, so deduplicate first and send the extra copies to a reject path.",
+          "difficulty": "medium",
+          "tags": ["incremental", "upsert"]
+        },
+        {
+          "id": "q-advanced-5",
+          "type": "scenario",
+          "prompt": "About 3% of rows from a partner file have a negative amount or a missing customer id. The business needs the clean rows loaded each night and wants to see the bad rows later. What design is best?",
+          "options": [
+            "Use tDie on the first bad row so the file is rejected",
+            "Drop bad rows with a WHERE clause and log only the final count",
+            "Flag bad rows with a reason in tMap and route them to a reject file, then load clean rows and log both counts",
+            "Fix the rows with a default of zero and load everything"
+          ],
+          "answerIndex": 2,
+          "explanation": "A reject path keeps the clean rows moving and preserves each bad row with a machine-readable reason. A default value hides the problem, and dropping rows without a reject file makes it invisible.",
+          "difficulty": "medium",
+          "tags": ["errors", "quality"]
+        },
+        {
+          "id": "q-advanced-6",
+          "type": "mcq",
+          "prompt": "In a master job, which link runs the next subjob only when the previous one succeeds?",
+          "options": ["run if", "onSubjobError", "onSubjobOk", "tLogCatcher"],
+          "answerIndex": 2,
+          "explanation": "onSubjobOk triggers the next subjob only on success. onSubjobError runs the error path instead, which is how a master job sends an alert and stops the chain.",
+          "difficulty": "easy",
+          "tags": ["orchestration"]
+        }
+      ]
+    },
+    {
+      "id": "q-deep",
+      "tier": "deep",
+      "title": "Deep Tier Check",
+      "moduleIds": ["d1-talend-runtime-internals", "d2-change-data-capture-and-streaming", "d3-metadata-lineage-and-testing", "d4-deployment-and-operations"],
+      "questions": [
+        {
+          "id": "q-deep-1",
+          "type": "mcq",
+          "prompt": "Where does Talend Studio write the generated Java source of a job?",
+          "options": [
+            "Inside the database",
+            "In the project's code folder in the workspace",
+            "In the component palette",
+            "Only in memory, never on disk"
+          ],
+          "answerIndex": 1,
+          "explanation": "The generated sources sit under the project's code folder, in job and routine subfolders. You can open them to see what each component option really calls, but you should not hand-edit them as the source of truth.",
+          "difficulty": "medium",
+          "tags": ["internals"]
+        },
+        {
+          "id": "q-deep-2",
+          "type": "scenario",
+          "prompt": "A streaming Talend consumer reads a Kafka topic and upserts into a warehouse table. After a restart, several events arrive again. What should the consumer do?",
+          "options": [
+            "Ignore all events with an old timestamp",
+            "Write plain INSERTs and let the warehouse store duplicates",
+            "Make the write idempotent with upserts on the key or event id, so a replay produces the same result",
+            "Delete the topic and start again"
+          ],
+          "answerIndex": 2,
+          "explanation": "Streaming delivery is at-least-once in most setups. An idempotent consumer turns a duplicate event into the same final row, so a restart at an earlier offset is safe.",
+          "difficulty": "medium",
+          "tags": ["cdc", "streaming"]
+        },
+        {
+          "id": "q-deep-3",
+          "type": "scenario",
+          "prompt": "Five Talend jobs each contain their own copy of a phone-number cleanup expression. A bug is found in the rule. What change prevents this problem next time?",
+          "options": [
+            "Copy the fixed expression into all five jobs by hand",
+            "Move the rule into a shared Talend routine, call it from each tMap, and cover it with JUnit tests",
+            "Increase logging in all five jobs",
+            "Move all five jobs into one giant job"
+          ],
+          "answerIndex": 1,
+          "explanation": "A routine stores the rule once, so one fix reaches every job. JUnit tests run outside Talend and catch a bad edit quickly, before a job uploads wrong values.",
+          "difficulty": "medium",
+          "tags": ["metadata", "testing"]
+        },
+        {
+          "id": "q-deep-4",
+          "type": "code-output",
+          "prompt": "This tMap expression masks an email address. What text does it return?\n\nStringHandling.LEFT(\"ada@example.test\", 2) + \"***\" + StringHandling.RIGHT(\"ada@example.test\", 4)",
+          "options": ["\"ad***test\"", "\"ada***test\"", "\"ad***ple.test\"", "\"ad@***.test\""],
+          "answerIndex": 0,
+          "explanation": "LEFT takes the first 2 characters (ad) and RIGHT takes the last 4 characters (test). Joined with three stars, the result is ad***test.",
+          "difficulty": "medium",
+          "tags": ["security", "expressions"]
+        },
+        {
+          "id": "q-deep-5",
+          "type": "scenario",
+          "prompt": "A nightly job exits with code 0, but the log says rows_written=0. Yesterday it loaded 1,000 rows and no data change was announced. What should the monitoring do?",
+          "options": [
+            "Treat it as success because the exit code is 0",
+            "Alert, because zero rows loaded on an expected load day is a failure even with a zero exit code",
+            "Delete the job log to save space",
+            "Rerun the job every minute until it loads more than zero rows"
+          ],
+          "answerIndex": 1,
+          "explanation": "Exit code 0 only means the job did not crash. Monitoring must also check row counts and thresholds, because an empty load can be a silent failure in an upstream step.",
+          "difficulty": "medium",
+          "tags": ["deployment", "operations"]
+        },
+        {
+          "id": "q-deep-6",
+          "type": "mcq",
+          "prompt": "What is the safest way to run the same job in test and production?",
+          "options": [
+            "Build a fresh job on each server with different canvas settings",
+            "Store production passwords in the repository context values",
+            "Build one versioned artifact, deploy that exact artifact to both places, and change only the context and server-side secrets",
+            "Edit the generated Java on the production server"
+          ],
+          "answerIndex": 2,
+          "explanation": "Building once and promoting the same artifact means what passed the tests is what runs in production. Environment differences live in contexts and server-side secrets, not in the job or repository.",
+          "difficulty": "medium",
+          "tags": ["deployment", "security"]
+        }
+      ]
+    }
+  ]
+}

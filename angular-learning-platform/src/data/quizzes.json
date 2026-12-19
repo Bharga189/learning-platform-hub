@@ -1,0 +1,408 @@
+{
+  "meta": {
+    "topic": "Angular",
+    "slug": "angular",
+    "note": "One quiz per tier. Each question has one correct option and an explanation."
+  },
+  "quizzes": [
+    {
+      "id": "q-basic",
+      "tier": "basic",
+      "title": "Basic Tier Check",
+      "moduleIds": [
+        "b1-components-and-templates",
+        "b2-signals-for-state",
+        "b3-services-and-di",
+        "b4-routing-and-navigation"
+      ],
+      "questions": [
+        {
+          "id": "qb1",
+          "type": "mcq",
+          "prompt": "What does `{{ count() }}` do in a template?",
+          "options": [
+            "Calls a function named count on every second",
+            "Prints the current value of the `count` signal as text",
+            "Creates a two-way binding to the input",
+            "Registers an event listener for the name `count`"
+          ],
+          "answerIndex": 1,
+          "explanation": "Double braces are interpolation. They evaluate the expression and write the result as text. Calling a signal as a function both reads the value and registers the view as a consumer.",
+          "difficulty": "easy",
+          "tags": ["templates", "signals"]
+        },
+        {
+          "id": "qb2",
+          "type": "mcq",
+          "prompt": "Which expression keeps `@for` rows stable when the list is reordered?",
+          "options": [
+            "`track $index`",
+            "`track issue.id`",
+            "`track issue`",
+            "`track Math.random()`"
+          ],
+          "answerIndex": 1,
+          "explanation": "`track` needs a stable identity. An id moves an existing row when the list changes. `$index` rebuilds rows when the position changes, and a random value rebuilds every row on every update.",
+          "difficulty": "easy",
+          "tags": ["control flow", "templates"]
+        },
+        {
+          "id": "qb3",
+          "type": "mcq",
+          "prompt": "Why does `computed` not recalculate when you call it twice in a row?",
+          "options": [
+            "It runs on a timer",
+            "It caches its result until a signal it read changes",
+            "It only runs once per component lifetime",
+            "It recalculates every time, but the DOM is not updated"
+          ],
+          "answerIndex": 1,
+          "explanation": "A computed is lazy and cached. The first read after a dependency change recalculates; further reads return the cached value until another dependency changes.",
+          "difficulty": "easy",
+          "tags": ["signals", "computed"]
+        },
+        {
+          "id": "qb4",
+          "type": "mcq",
+          "prompt": "You need one shared instance of a store for the whole app. What do you do?",
+          "options": [
+            "Create it with `new` in each component",
+            "Declare it with `@Service()` or `providedIn: 'root'` and inject it",
+            "Put it in a global variable",
+            "Add it to every component's `providers` array"
+          ],
+          "answerIndex": 1,
+          "explanation": "A root provider creates one instance per app. A component-level provider creates one instance per component, which is useful for scoped state but not for a shared store.",
+          "difficulty": "easy",
+          "tags": ["DI", "services"]
+        },
+        {
+          "id": "qb5",
+          "type": "code-output",
+          "prompt": "A component calls `inject(IssueStore)` inside a `setTimeout` callback. What happens?",
+          "options": [
+            "It returns a new instance",
+            "It throws NG0203 because there is no injection context",
+            "It returns the root instance",
+            "It returns null"
+          ],
+          "answerIndex": 1,
+          "explanation": "`inject()` uses the active injection context, which exists during construction, field initialisation, and provider factories. A timer callback has no context, so Angular throws NG0203.",
+          "difficulty": "medium",
+          "tags": ["DI"]
+        },
+        {
+          "id": "qb6",
+          "type": "mcq",
+          "prompt": "Which link keeps app state when the user moves between pages?",
+          "options": [
+            "`<a href=\"/issues\">Issues</a>`",
+            "`<a routerLink=\"/issues\">Issues</a>`",
+            "`<a [href]=\"'/issues'\">Issues</a>`",
+            "`window.location.href = '/issues'`"
+          ],
+          "answerIndex": 1,
+          "explanation": "`routerLink` asks the router to change the URL with the history API, so no document reload happens. A plain `href` loads a new page and resets all in-memory state.",
+          "difficulty": "easy",
+          "tags": ["routing"]
+        },
+        {
+          "id": "qb7",
+          "type": "scenario",
+          "prompt": "A list is filtered by a search signal. Where should the filtered array live?",
+          "options": [
+            "In a `computed` that reads the query and the list signals",
+            "In a second signal updated by an `effect`",
+            "In the template with a pipe that filters",
+            "In `ngOnChanges`"
+          ],
+          "answerIndex": 0,
+          "explanation": "Derived state belongs in a `computed`. An effect that copies one signal into another runs after render, which is one frame late and can loop.",
+          "difficulty": "medium",
+          "tags": ["signals", "computed"]
+        },
+        {
+          "id": "qb8",
+          "type": "mcq",
+          "prompt": "A route is defined as `issues/:id` and the user moves from /issues/1 to /issues/2. What happens to the component instance?",
+          "options": [
+            "It is destroyed and created again",
+            "It is reused, and you must read the new id reactively",
+            "The router throws an error",
+            "A full page reload happens"
+          ],
+          "answerIndex": 1,
+          "explanation": "The same route with a different parameter reuses the component. Read the id from a signal input or the parameter stream; a value captured once in the constructor stays stale.",
+          "difficulty": "medium",
+          "tags": ["routing", "params"]
+        }
+      ]
+    },
+    {
+      "id": "q-advanced",
+      "tier": "advanced",
+      "title": "Advanced Tier Check",
+      "moduleIds": [
+        "a1-http-and-async-data",
+        "a2-forms-and-validation",
+        "a3-change-detection-and-zoneless",
+        "a4-testing-with-vitest"
+      ],
+      "questions": [
+        {
+          "id": "qa1",
+          "type": "mcq",
+          "prompt": "The user changes a filter quickly three times. What does `httpResource` do with the earlier requests?",
+          "options": [
+            "It runs them all and shows the last one that finishes",
+            "It aborts the earlier requests and keeps the latest response",
+            "It queues them and runs them one by one",
+            "It throws if a request is still running"
+          ],
+          "answerIndex": 1,
+          "explanation": "Changing the URL signal cancels the in-flight request, so an older, slower response cannot overwrite the current one. Pass the abort signal to `fetch` so the transport stops too.",
+          "difficulty": "medium",
+          "tags": ["resource", "http"]
+        },
+        {
+          "id": "qa2",
+          "type": "mcq",
+          "prompt": "What does returning `undefined` from an `httpResource` URL function do?",
+          "options": [
+            "Requests the current page URL",
+            "Suspends the resource until the function returns a URL",
+            "Throws a runtime error",
+            "Returns an empty object"
+          ],
+          "answerIndex": 1,
+          "explanation": "`undefined` means there is nothing to load yet. It is the standard way to wait for enough input, for example two characters in a search box.",
+          "difficulty": "medium",
+          "tags": ["resource"]
+        },
+        {
+          "id": "qa3",
+          "type": "mcq",
+          "prompt": "In Signal Forms, where does the current user input live?",
+          "options": [
+            "In the DOM only",
+            "In the model signal that was passed to `form()`",
+            "In a hidden `FormGroup`",
+            "In the schema function"
+          ],
+          "answerIndex": 1,
+          "explanation": "The model signal is the source of truth. Fields write into it, validation reads it, and any `computed` that reads it updates.",
+          "difficulty": "medium",
+          "tags": ["forms", "signals"]
+        },
+        {
+          "id": "qa4",
+          "type": "code-output",
+          "prompt": "A Signal Forms template shows no errors. The model is invalid. What is the most likely mistake?",
+          "options": [
+            "`required()` was used instead of `Validators.required`",
+            "The `FormField` directive is missing from the component `imports`",
+            "The model is not a signal",
+            "Validation only runs on submit"
+          ],
+          "answerIndex": 1,
+          "explanation": "The `[formField]` binding needs the `FormField` directive. Without the import the input renders but is not connected, so no field state or error text updates.",
+          "difficulty": "medium",
+          "tags": ["forms"]
+        },
+        {
+          "id": "qa5",
+          "type": "mcq",
+          "prompt": "Which event schedules a change detection pass in a zoneless Angular 22 app?",
+          "options": [
+            "Every `setTimeout` callback, because Zone.js patches it",
+            "A write to a signal that a view reads",
+            "Any network response",
+            "Only a manual call to `detectChanges()`"
+          ],
+          "answerIndex": 1,
+          "explanation": "Zoneless apps have no Zone.js patching. A signal write, a template event, or an explicit request marks views dirty; unrelated async callbacks do not.",
+          "difficulty": "medium",
+          "tags": ["change detection", "zoneless"]
+        },
+        {
+          "id": "qa6",
+          "type": "mcq",
+          "prompt": "Angular 22 makes which change detection strategy the default for new components?",
+          "options": [
+            "`Eager`, the old default",
+            "`OnPush`",
+            "`Detached`",
+            "None; each component must choose"
+          ],
+          "answerIndex": 1,
+          "explanation": "`OnPush` became the default and the old default was renamed `ChangeDetectionStrategy.Eager`. A component that mutates plain fields needs `Eager` until it moves to signals.",
+          "difficulty": "medium",
+          "tags": ["change detection", "OnPush"]
+        },
+        {
+          "id": "qa7",
+          "type": "scenario",
+          "prompt": "A test clicks a button and immediately asserts the new text. It fails. What is the correct fix?",
+          "options": [
+            "Add `setTimeout` with a random delay",
+            "Await `fixture.whenStable()` before the assertion",
+            "Call `fixture.detectChanges()` ten times",
+            "Disable change detection in the test"
+          ],
+          "answerIndex": 1,
+          "explanation": "`whenStable()` waits for the scheduled render and pending work. It replaces the guesswork of timers and repeated `detectChanges()` calls.",
+          "difficulty": "medium",
+          "tags": ["testing"]
+        },
+        {
+          "id": "qa8",
+          "type": "mcq",
+          "prompt": "What is the cheapest correct way to replace a real HTTP service in a component test?",
+          "options": [
+            "Mock the global `fetch`",
+            "Provide a fake with `{ provide: IssueStore, useValue: fake }`",
+            "Skip the test",
+            "Call the real API and assert on the response"
+          ],
+          "answerIndex": 1,
+          "explanation": "A provider override is the supported seam. The component still uses DI, the fake is a plain object, and the test does not touch the network or global state.",
+          "difficulty": "medium",
+          "tags": ["testing", "DI"]
+        }
+      ]
+    },
+    {
+      "id": "q-deep",
+      "tier": "deep",
+      "title": "Deep Tier Check",
+      "moduleIds": [
+        "d1-renderer-and-template-internals",
+        "d2-di-injector-internals",
+        "d3-compiler-build-and-rendering",
+        "d4-signals-internals"
+      ],
+      "questions": [
+        {
+          "id": "qd1",
+          "type": "mcq",
+          "prompt": "What does the `if (rf & 1)` branch of a compiled template function contain?",
+          "options": [
+            "The update pass that writes changed values",
+            "The create pass that adds nodes and registers listeners",
+            "The type-checking pass",
+            "The server-render fallback"
+          ],
+          "answerIndex": 1,
+          "explanation": "`rf & 1` is the create pass: it allocates slots and builds the DOM once per instance. `rf & 2` is the update pass that runs on every check.",
+          "difficulty": "hard",
+          "tags": ["Ivy", "internals"]
+        },
+        {
+          "id": "qd2",
+          "type": "mcq",
+          "prompt": "Where does static template metadata, shared by every instance of a component, live?",
+          "options": [
+            "In the LView",
+            "In the TView",
+            "In the component class",
+            "In localStorage"
+          ],
+          "answerIndex": 1,
+          "explanation": "The TView holds the shared template data; the LView holds the live row for one instance. That split keeps ten thousand instances from duplicating metadata.",
+          "difficulty": "hard",
+          "tags": ["Ivy", "LView"]
+        },
+        {
+          "id": "qd3",
+          "type": "mcq",
+          "prompt": "A component injects a token that has both a root provider and a provider on its own element. Which instance does it get?",
+          "options": [
+            "The root instance",
+            "The element-level instance",
+            "A new instance each time",
+            "An error is thrown"
+          ],
+          "answerIndex": 1,
+          "explanation": "Lookup starts at the current element injector and stops at the first provider it finds. The closest provider wins and caches the instance there.",
+          "difficulty": "hard",
+          "tags": ["DI", "injectors"]
+        },
+        {
+          "id": "qd4",
+          "type": "mcq",
+          "prompt": "What is the difference between `useExisting` and `useClass` for an alias token?",
+          "options": [
+            "No difference",
+            "`useExisting` shares one instance; `useClass` builds a second",
+            "`useClass` is faster at runtime",
+            "`useExisting` only works in tests"
+          ],
+          "answerIndex": 1,
+          "explanation": "`useClass` is a recipe that builds a new instance for the alias token. `useExisting` points at the already-built instance, so both tokens return the same object.",
+          "difficulty": "hard",
+          "tags": ["DI"]
+        },
+        {
+          "id": "qd5",
+          "type": "mcq",
+          "prompt": "Which statement about the build pipeline is correct?",
+          "options": [
+            "Templates are compiled in the browser at startup",
+            "`ngtsc` type-checks templates at build time and emits partly compiled output",
+            "The linker runs only in development",
+            "esbuild replaces the Angular compiler"
+          ],
+          "answerIndex": 1,
+          "explanation": "Ahead-of-time compilation checks templates with the TypeScript checker and emits metadata that the linker completes. esbuild bundles the result; it does not compile templates.",
+          "difficulty": "hard",
+          "tags": ["compiler", "build"]
+        },
+        {
+          "id": "qd6",
+          "type": "scenario",
+          "prompt": "An SSR app throws `ReferenceError: localStorage is not defined`. What is the right fix?",
+          "options": [
+            "Wrap the read in a try/catch and ignore the error",
+            "Move the read into `afterNextRender` or guard it with a platform check",
+            "Disable hydration",
+            "Add zone.js"
+          ],
+          "answerIndex": 1,
+          "explanation": "The server has no `localStorage`. Browser-only work belongs behind a render hook or an `isPlatformBrowser` check, so the server renders a defined state.",
+          "difficulty": "hard",
+          "tags": ["SSR", "hydration"]
+        },
+        {
+          "id": "qd7",
+          "type": "mcq",
+          "prompt": "A `computed` returns a new array with the same contents. What happens to its consumers?",
+          "options": [
+            "They always update, because the arrays differ by reference",
+            "They update only if the reference differs, which it does here",
+            "They never update",
+            "Angular throws an error"
+          ],
+          "answerIndex": 1,
+          "explanation": "The default equality check is identity (`===`). A new array is a new reference, so consumers update. Supplying a custom `equal` is how you stop that when identity is what matters.",
+          "difficulty": "hard",
+          "tags": ["signals", "internals"]
+        },
+        {
+          "id": "qd8",
+          "type": "mcq",
+          "prompt": "Why can a `computed` not write to a signal?",
+          "options": [
+            "It would break the pull model and make results depend on computation order",
+            "Signals are read-only by design",
+            "The TypeScript types forbid it only",
+            "It works, but only in production builds"
+          ],
+          "answerIndex": 0,
+          "explanation": "Writes during a computation make the graph order-dependent and re-entrant. Angular throws NG0600. Use `linkedSignal` when a value must follow a source and still be writable.",
+          "difficulty": "hard",
+          "tags": ["signals", "internals"]
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,425 @@
+{
+  "meta": {
+    "topic": "ETL",
+    "slug": "etl"
+  },
+  "levels": [
+    {
+      "id": "junior",
+      "title": "Junior",
+      "summary": "What a candidate with 0 to 2 years of experience should know cold about ETL basics.",
+      "qa": [
+        {
+          "q": "What does ETL stand for and what does each step do?",
+          "a": "Extract reads data from a source. Transform cleans, types, and reshapes it. Load writes the result to a target such as a warehouse.",
+          "tags": [
+            "basics"
+          ]
+        },
+        {
+          "q": "What is the difference between ETL and ELT?",
+          "a": "ETL transforms before loading, often on a separate server. ELT loads raw data into the warehouse first and transforms it there with SQL. ELT is the common choice today because warehouse compute is elastic and SQL is easy to review.",
+          "tags": [
+            "basics"
+          ]
+        },
+        {
+          "q": "Why should you keep the raw data after loading it?",
+          "a": "So you can rebuild clean tables when a transform rule is wrong, without asking the source again. Raw data is the audit trail and the replay source.",
+          "tags": [
+            "basics"
+          ]
+        },
+        {
+          "q": "What is an idempotent pipeline?",
+          "a": "A pipeline that gives the same result when run twice for the same input. It makes retries safe after failures.",
+          "tags": [
+            "idempotency"
+          ]
+        },
+        {
+          "q": "What is a watermark in extraction?",
+          "a": "A saved marker of the last processed change, such as the highest updated_at timestamp. The next extract asks for rows newer than that value.",
+          "tags": [
+            "extract"
+          ]
+        },
+        {
+          "q": "What is a common weakness of a timestamp watermark?",
+          "a": "It misses rows committed late with an old timestamp. Overlap the window a few minutes, or use a sequence or log position instead.",
+          "tags": [
+            "extract"
+          ]
+        },
+        {
+          "q": "What is the difference between append, truncate-reload, and upsert?",
+          "a": "Append adds rows. Truncate-reload replaces the whole table and needs a transaction to stay safe for readers. Upsert updates rows that match a key and inserts the rest.",
+          "tags": [
+            "load"
+          ]
+        },
+        {
+          "q": "What is a fact table and what is a dimension table?",
+          "a": "A fact table holds measurable events such as orders, one row per event. A dimension table holds descriptions such as customer name and plan, one row per entity.",
+          "tags": [
+            "modeling"
+          ]
+        },
+        {
+          "q": "Why is TRY_CAST safer than CAST in a transform?",
+          "a": "TRY_CAST turns a bad value into NULL instead of failing the whole query. You then filter or quarantine those rows explicitly.",
+          "tags": [
+            "transform"
+          ]
+        },
+        {
+          "q": "What does NULL mean in SQL?",
+          "a": "Unknown. It is not zero and not an empty string. Use COALESCE to apply a default when a missing value should take a known value.",
+          "tags": [
+            "transform"
+          ]
+        }
+      ],
+      "challenges": [
+        {
+          "title": "Deduplicate orders keeping the newest copy",
+          "statement": "Given a table raw_orders with columns order_id, amount, updated_at, write a SQL query that returns one row per order_id using the copy with the highest updated_at.",
+          "hints": [
+            "Number rows per order_id ordered by updated_at descending.",
+            "Filter the numbered rows to keep only number 1."
+          ],
+          "solution": "WITH ranked AS (\n  SELECT order_id, amount, updated_at,\n         ROW_NUMBER() OVER (PARTITION BY order_id ORDER BY updated_at DESC) AS rn\n  FROM raw_orders\n)\nSELECT order_id, amount, updated_at\nFROM ranked\nWHERE rn = 1;",
+          "lang": "sql",
+          "complexity": "Time O(n log n) for the sort inside the window, space O(n) for the ranked copy."
+        },
+        {
+          "title": "Incremental extract window",
+          "statement": "Write a SQL query that returns orders changed since a parameter :watermark, with a 5-minute overlap to catch late commits.",
+          "hints": [
+            "Compare updated_at against the watermark minus an interval.",
+            "Order by updated_at so the caller can compute the new highest value."
+          ],
+          "solution": "SELECT order_id, customer_id, status, updated_at\nFROM orders\nWHERE updated_at > :watermark - INTERVAL '5 minutes'\nORDER BY updated_at;",
+          "lang": "sql",
+          "complexity": "Time O(k log k) where k is the number of changed rows in the window, space O(k)."
+        }
+      ],
+      "systemDesign": [
+        {
+          "prompt": "Design a daily pipeline that loads orders from a storefront database into a warehouse for reporting.",
+          "talkingPoints": [
+            "Extract with a watermark and a small overlap",
+            "Land raw rows with source and ingest timestamps",
+            "Clean and deduplicate in SQL, then upsert into fact_orders",
+            "Run data tests before publishing",
+            "Schedule at 02:00 and alert on freshness lag"
+          ]
+        },
+        {
+          "prompt": "How would you explain to a product manager why yesterday's dashboard numbers changed?",
+          "talkingPoints": [
+            "Late orders arrived after the first run",
+            "Orders were cancelled or refunded, so a rerun replaced the partition",
+            "Show the run history and row counts in and out for each run"
+          ]
+        }
+      ],
+      "redFlags": [
+        "Says a pipeline can write back to the production source to fix data",
+        "Cannot explain what happens on a retry after a partial failure",
+        "Uses CAST on partner text columns and assumes the job never fails"
+      ],
+      "proTips": [
+        "State the grain of every table out loud: one row per what? That one sentence prevents most modeling bugs.",
+        "Mention rows in, rows out, and rows rejected for each step. It shows you think about silent data loss."
+      ]
+    },
+    {
+      "id": "mid",
+      "title": "Mid",
+      "summary": "What a candidate with 2 to 5 years of experience should know about running pipelines in production.",
+      "qa": [
+        {
+          "q": "Why is log-based CDC better than polling with updated_at for a busy database?",
+          "a": "CDC reads the write-ahead log, so it adds almost no load, sees deletes, and delivers near real time. Polling misses deletes and late commits, and heavy scans hurt the source.",
+          "tags": [
+            "cdc"
+          ]
+        },
+        {
+          "q": "How do you make an Airflow task safe to retry?",
+          "a": "Give it a deterministic date or partition. Replace appends with a keyed upsert or a transactional partition replace. Then a retry at the same logical date produces the same state.",
+          "tags": [
+            "orchestration"
+          ]
+        },
+        {
+          "q": "What is the difference between catchup=True and backfilling on purpose?",
+          "a": "catchup=True schedules every missed interval from start_date when a DAG first runs, which can surprise you with hundreds of runs. Backfilling on purpose means you trigger a specific date range with a known fix in place.",
+          "tags": [
+            "orchestration"
+          ]
+        },
+        {
+          "q": "Which data tests would you put on fact_orders?",
+          "a": "Unique order_id, not null customer_id and order_date, amount greater than or equal to zero, accepted values for status, referential integrity to dim_customers, and a freshness check on the newest updated_at.",
+          "tags": [
+            "testing"
+          ]
+        },
+        {
+          "q": "When should a test warn instead of blocking the pipeline?",
+          "a": "When the rule guards something non-critical, such as an optional column being missing. Primary keys, amounts that feed money reports, and freshness targets should block the publish step.",
+          "tags": [
+            "testing"
+          ]
+        },
+        {
+          "q": "Why do many small Parquet files hurt a query, and how do you fix it?",
+          "a": "Each file needs a footer read and a planning step, so thousands of files add overhead and prevent good row group sizing. Compaction merges files inside each partition into larger ones.",
+          "tags": [
+            "performance"
+          ]
+        },
+        {
+          "q": "What is partition pruning?",
+          "a": "Skipping entire partitions that cannot match the query filter. A query on order_date = 2026-12-17 ignores other date folders because the partition value is part of the path or metadata.",
+          "tags": [
+            "performance"
+          ]
+        },
+        {
+          "q": "What is data skew and how do you reduce it in a parallel join?",
+          "a": "Skew is an uneven key distribution where one worker gets most rows. Reduce it by salting the hot key, splitting the hot key into multiple keys, or pre-aggregating before the join.",
+          "tags": [
+            "performance"
+          ]
+        },
+        {
+          "q": "What do you log for every pipeline step?",
+          "a": "A JSON line with run_id, step, rows_in, rows_out, rows_rejected, duration_ms, and any error. Never log row values that may hold personal data.",
+          "tags": [
+            "observability"
+          ]
+        },
+        {
+          "q": "How do you handle personal data in a pipeline?",
+          "a": "Classify it first. Limit reads to the columns you need, mask or drop it before wide loads, and use a keyed hash for grouping. Keep secrets out of code and restrict table access by role.",
+          "tags": [
+            "security"
+          ]
+        },
+        {
+          "q": "Why is a plain hash of an email not anonymous?",
+          "a": "Anyone can hash a guessed email and compare. Use a keyed hash with a secret key, or drop the column when the report does not need it.",
+          "tags": [
+            "security"
+          ]
+        }
+      ],
+      "challenges": [
+        {
+          "title": "Idempotent partition replace",
+          "statement": "Write Python with DuckDB that replaces all rows for one order_date from a staging table inside a transaction, and rolls back on any error.",
+          "hints": [
+            "Open a transaction explicitly.",
+            "Delete by date first, then insert from staging.",
+            "Roll back in an except block and re-raise."
+          ],
+          "solution": "import duckdb\n\ncon = duckdb.connect('warehouse.duckdb')\ntry:\n    con.sql('BEGIN TRANSACTION')\n    con.sql(\"DELETE FROM fact_orders WHERE order_date = DATE '2026-12-17'\")\n    con.sql('INSERT INTO fact_orders SELECT * FROM stg_orders')\n    con.sql('COMMIT')\nexcept Exception:\n    con.sql('ROLLBACK')\n    raise",
+          "lang": "python",
+          "complexity": "Time O(n) for the partition size n, space O(1) beyond the table itself."
+        },
+        {
+          "title": "Find rows that break referential integrity",
+          "statement": "Write a SQL test that returns every fact_orders row whose customer_id has no match in dim_customers.",
+          "hints": [
+            "A test query returns the bad rows, not a boolean.",
+            "LEFT JOIN and filter for a NULL on the dimension side, or use NOT EXISTS."
+          ],
+          "solution": "SELECT f.order_id, f.customer_id\nFROM fact_orders AS f\nLEFT JOIN dim_customers AS c ON c.customer_id = f.customer_id\nWHERE c.customer_id IS NULL;",
+          "lang": "sql",
+          "complexity": "Time O(n + m) with a hash join over n fact rows and m dimension rows, space O(m) for the hash table."
+        }
+      ],
+      "systemDesign": [
+        {
+          "prompt": "Design an incremental CDC pipeline from PostgreSQL orders into a warehouse orders table.",
+          "talkingPoints": [
+            "Debezium connector reads the WAL and publishes to a Kafka topic keyed by order_id",
+            "A sink deduplicates on log position and applies MERGE with delete handling",
+            "Store the offset only after the warehouse transaction commits",
+            "Tests gate the publish and an alert fires on freshness lag",
+            "Backfill by replaying from an earlier offset or running a batch extract for a date range"
+          ]
+        },
+        {
+          "prompt": "A daily load must finish within a 30-minute window and data has grown ten times in a year. How do you plan for it?",
+          "talkingPoints": [
+            "Measure with EXPLAIN ANALYZE and find rows scanned versus rows needed",
+            "Partition by date and compact small files",
+            "Push filters into the extract and read only changed rows",
+            "Parallelize per partition with a worker limit that fits the warehouse",
+            "Add freshness and duration metrics with alerts before the window breaks"
+          ]
+        }
+      ],
+      "redFlags": [
+        "Suggests adding retries without checking whether the task is idempotent",
+        "Treats every test as blocking and ignores warning-only rules",
+        "Cannot name a concrete metric for data freshness or lag"
+      ],
+      "proTips": [
+        "When asked about CDC, say what stores the position and when it is committed. That detail separates real experience from reading a README.",
+        "For performance questions, give the measurement first and the change second. Interviewers notice the order."
+      ]
+    },
+    {
+      "id": "senior",
+      "title": "Senior",
+      "summary": "What a senior candidate should know about internals, failure modes, and platform trade-offs.",
+      "qa": [
+        {
+          "q": "How does a columnar file allow skipping most of a scan?",
+          "a": "The footer lists row groups with per-column min-max statistics. Projection pushdown skips unneeded columns, and predicate pushdown skips row groups whose range cannot match. Only matching pages are decoded.",
+          "tags": [
+            "storage"
+          ]
+        },
+        {
+          "q": "Why can sorting a file make queries faster even though the data is identical?",
+          "a": "Sorted data gives each row group a narrow min-max range, so predicate pushdown skips more groups. Values close together also compress better with delta and run-length encoding.",
+          "tags": [
+            "storage"
+          ]
+        },
+        {
+          "q": "Explain the exactly-once problem across two systems.",
+          "a": "A writer can complete a write and lose the acknowledgment, so the reader repeats the work. Without a shared commit protocol, exactly once is not possible. The practical answer is effectively once: an idempotent keyed write that absorbs replays.",
+          "tags": [
+            "transactions"
+          ]
+        },
+        {
+          "q": "How does Iceberg commit a write without locking the table?",
+          "a": "The writer builds a new metadata file with a new snapshot list from a known base. The catalog compares and swaps the pointer atomically. A writer whose base snapshot is stale retries on the newer one.",
+          "tags": [
+            "iceberg"
+          ]
+        },
+        {
+          "q": "What happens in a stream processor when a watermark passes a window end plus allowed lateness?",
+          "a": "The window is final: the engine emits its result and releases the state. Events for that window that arrive later are dropped or sent to a side output and counted as late.",
+          "tags": [
+            "streaming"
+          ]
+        },
+        {
+          "q": "Why must Kafka consumers key events by row id when order matters?",
+          "a": "Kafka orders records only inside one partition. The same key always maps to the same partition, so all changes to one order keep their order. Across partitions there is no ordering guarantee.",
+          "tags": [
+            "streaming"
+          ]
+        },
+        {
+          "q": "Why is adding a field with a default backward compatible, and when is it also forward compatible?",
+          "a": "New readers can resolve old rows from the default, so it is backward compatible. Old readers skip unknown fields, so it is forward compatible too unless the change is a union type that old readers cannot skip.",
+          "tags": [
+            "schema"
+          ]
+        },
+        {
+          "q": "What goes wrong when a MERGE source has two rows with the same key?",
+          "a": "One target row would be touched twice, so the result is nondeterministic or an error. DuckDB raises an error. Deduplicate by key first, keeping the row with the highest change position.",
+          "tags": [
+            "load",
+            "transactions"
+          ]
+        },
+        {
+          "q": "How would you design lineage across fifty pipelines owned by five teams?",
+          "a": "Emit OpenLineage run events from every job with inputs, outputs, and a run id. Collect them into a lineage store, derive table and column lineage from parsing or declared mappings, and alert when an upstream table fails.",
+          "tags": [
+            "lineage"
+          ]
+        },
+        {
+          "q": "What is the role of a fingerprint state store in an ELT engine?",
+          "a": "It hashes each model's SQL with the fingerprints of its inputs. A model whose hash matches the last run is skipped, which cuts cost and compile time without changing results.",
+          "tags": [
+            "engine"
+          ]
+        },
+        {
+          "q": "When would you choose a warehouse over a lake, and the reverse?",
+          "a": "A warehouse when the team wants managed SQL, governance features, and predictable tooling. A lake with a table format when engines and storage must stay open and costs need to separate. Many teams combine both.",
+          "tags": [
+            "architecture"
+          ]
+        },
+        {
+          "q": "How do you backfill one year of data without breaking a live pipeline?",
+          "a": "Write to date partitions the live run does not touch, bound the worker concurrency, and keep the same idempotent code path. Run tests before publish and alert the live consumers when the backfill completes.",
+          "tags": [
+            "operations"
+          ]
+        }
+      ],
+      "challenges": [
+        {
+          "title": "Deterministic merge from a change log",
+          "statement": "Given stg_order_changes with columns order_id, op, after_status, after_amount, log_position, write a query that keeps one row per order_id using the highest log_position, ready for a MERGE.",
+          "hints": [
+            "Number rows per order_id by log_position descending.",
+            "Filter to number 1 and drop the helper column."
+          ],
+          "solution": "WITH latest AS (\n  SELECT *,\n         ROW_NUMBER() OVER (PARTITION BY order_id ORDER BY log_position DESC) AS rn\n  FROM stg_order_changes\n)\nSELECT * EXCLUDE (rn)\nFROM latest\nWHERE rn = 1;",
+          "lang": "sql",
+          "complexity": "Time O(n log n) for the window sort over n change rows, space O(n) for the numbered set."
+        },
+        {
+          "title": "Fold late events into an event-time total",
+          "statement": "Write a SQL query over events(order_id, amount, event_time) that returns a running total per order for the last 24 hours of event time, given a watermark parameter.",
+          "hints": [
+            "Filter to event_time greater than the watermark minus 24 hours.",
+            "Sum over order_id with a window frame ordered by event_time."
+          ],
+          "solution": "SELECT\n  order_id,\n  event_time,\n  sum(amount) OVER (\n    PARTITION BY order_id\n    ORDER BY event_time\n    ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW\n  ) AS running_total\nFROM events\nWHERE event_time > :watermark - INTERVAL '24 hours';",
+          "lang": "sql",
+          "complexity": "Time O(n log n) for the sort inside the window over n events, space O(n) for the windowed result."
+        }
+      ],
+      "systemDesign": [
+        {
+          "prompt": "Design a platform for 200 pipelines across 8 teams with shared sources and a data lake.",
+          "talkingPoints": [
+            "Orchestrator with per-team DAG folders and shared asset dependencies",
+            "Table format with snapshots, schema evolution, and catalog-level access control",
+            "Data contracts and tests as a merge gate",
+            "OpenLineage events unified into one lineage store",
+            "Cost and freshness SLOs owned by each producer team"
+          ]
+        },
+        {
+          "prompt": "Design a near-real-time ledger pipeline that must never lose or double-count a transaction.",
+          "talkingPoints": [
+            "Source emits to a Kafka topic keyed by transaction id, using the transactional outbox pattern",
+            "Stream processor commits output records and offsets together with Kafka transactions",
+            "Sink to the ledger is a MERGE keyed by transaction id, so replays change nothing",
+            "Watermarks and event-time windows for late events with an allowed lateness bound",
+            "Reconciliation job compares source counts to ledger counts each hour and alerts on gaps"
+          ]
+        }
+      ],
+      "redFlags": [
+        "Claims exactly once across two databases without naming a commit protocol or idempotent key",
+        "Optimizes by adding workers before measuring rows scanned and skew",
+        "Stores PII in log lines and calls hashing with md5 anonymous"
+      ],
+      "proTips": [
+        "Name the failure window, not just the mechanism. Say where a crash can happen and what the reader sees at that moment.",
+        "Tie every tool choice to an operational cost such as on-call load, catalog maintenance, or compute spend."
+      ]
+    }
+  ]
+}

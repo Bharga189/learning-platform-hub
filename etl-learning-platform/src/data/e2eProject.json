@@ -1,0 +1,485 @@
+{
+  "meta": {
+    "topic": "ETL",
+    "slug": "etl",
+    "title": "Capstone: Shopstream — a tested daily orders pipeline"
+  },
+  "overview": "You will build a small, complete pipeline that turns raw order files and a customer list into a tested star schema in DuckDB. It covers Tier 1 (extract, transform, load), Tier 2 (watermarks, upserts, tests, structured logs, an Airflow DAG) and one Tier 3 idea (atomic transactional loads). Every file runs on Windows PowerShell and Linux with only Python and one pip install: duckdb. The work fits in a weekend.",
+  "architecture": {
+    "engine": "animated-svg",
+    "title": "Shopstream capstone architecture",
+    "caption": "Each step reads the previous step's output. Tests gate the publish, and the run id ties every log line to one run.",
+    "steps": [
+      {
+        "label": "Seed and source",
+        "detail": "seed.py writes orders CSV files and customers.json into data/raw to stand in for source systems."
+      },
+      {
+        "label": "Extract",
+        "detail": "extract.py reads rows newer than the saved watermark and lands Parquet files under data/landed, then advances the watermark."
+      },
+      {
+        "label": "Transform and load",
+        "detail": "pipeline.py cleans and deduplicates orders in staging, then MERGEs dim_customers and fact_orders inside one transaction."
+      },
+      {
+        "label": "Test",
+        "detail": "tests.py runs five SQL rules. Failing rows exit non-zero, which stops the publish step."
+      },
+      {
+        "label": "Run and schedule",
+        "detail": "run.py writes JSON logs per step with a run id. dags/shopstream_daily.py schedules the same steps in Airflow 3.4."
+      }
+    ]
+  },
+  "prerequisites": [
+    "Python 3.12 or newer (python3 on Linux and macOS, py launcher on Windows)",
+    "DuckDB 2.0.1 installed with pip inside a virtual environment",
+    "Optional for the scheduling step: Airflow 3.4.1 via Docker Desktop or a Linux machine",
+    "A terminal open in the project folder, on Linux, macOS, or Windows PowerShell"
+  ],
+  "steps": [
+    {
+      "n": 1,
+      "title": "Create the project and its environment",
+      "explain": "Start from an empty folder so every file in the tree has a clear reason to exist. A virtual environment keeps the DuckDB version local to this project.",
+      "commands": [
+        {
+          "label": "Create the folder",
+          "linux": "mkdir -p ~/shopstream && cd ~/shopstream",
+          "windows": "New-Item -ItemType Directory -Force shopstream | Out-Null; Set-Location shopstream",
+          "output": ""
+        },
+        {
+          "label": "Create the environment",
+          "linux": "python3 -m venv .venv",
+          "windows": "py -m venv .venv",
+          "output": "Virtual environment created in .venv"
+        },
+        {
+          "label": "Activate the environment",
+          "linux": "source .venv/bin/activate",
+          "windows": ".\\.venv\\Scripts\\Activate.ps1",
+          "output": "(.venv) ready",
+          "note": "PowerShell may ask you to allow local scripts with Set-ExecutionPolicy for the current user."
+        },
+        {
+          "label": "Install DuckDB",
+          "linux": "python3 -m pip install -r requirements.txt",
+          "windows": "py -m pip install -r requirements.txt",
+          "output": "Successfully installed duckdb-2.0.1"
+        }
+      ],
+      "files": [
+        {
+          "path": "requirements.txt",
+          "lang": "text",
+          "code": "duckdb==2.0.1\n"
+        },
+        {
+          "path": ".env.example",
+          "lang": "bash",
+          "code": "# Copy to .env for local runs. Never commit real secrets.\nSHOPSTREAM_RAW=data/raw\nSHOPSTREAM_DB=warehouse.duckdb\n"
+        }
+      ],
+      "terminal": {
+        "welcome": "Run step 1 commands in the simulator.",
+        "cwd": {
+          "linux": "~/",
+          "windows": "C:\\Users\\learner"
+        },
+        "commands": [
+          {
+            "name": "python3 -m venv .venv",
+            "description": "Create a local virtual environment.",
+            "linux": "python3 -m venv .venv",
+            "windows": "py -m venv .venv",
+            "output": ""
+          },
+          {
+            "name": "source .venv/bin/activate",
+            "description": "Activate the environment (PowerShell uses the .ps1 path).",
+            "linux": "source .venv/bin/activate",
+            "windows": ".\\.venv\\Scripts\\Activate.ps1",
+            "output": "(.venv) ready"
+          },
+          {
+            "name": "python3 -m pip install -r requirements.txt",
+            "description": "Install DuckDB from the pinned requirements file.",
+            "linux": "python3 -m pip install -r requirements.txt",
+            "windows": "py -m pip install -r requirements.txt",
+            "output": "Successfully installed duckdb-2.0.1"
+          }
+        ]
+      }
+    },
+    {
+      "n": 2,
+      "title": "Generate sample source data",
+      "explain": "The seed script stands in for real source systems. It creates two days of order rows, one duplicate order_id with a newer updated_at, one order for an unknown customer, and a small customer list. Those errors give the later steps real work to do.",
+      "commands": [
+        {
+          "label": "Run the seed script",
+          "linux": "python3 seed.py",
+          "windows": "py seed.py",
+          "output": "wrote 91 order rows to data/raw/orders_2026-12-17.csv\nwrote 3 customers to data/raw/customers.json"
+        },
+        {
+          "label": "Look at the first lines",
+          "linux": "head -n 3 data/raw/orders_2026-12-17.csv",
+          "windows": "Get-Content data/raw/orders_2026-12-17.csv -TotalCount 3",
+          "output": "order_id,customer_id,order_date,amount,status,updated_at\n106600,17,2026-12-16,132.91,paid,2026-12-16T12:41:00Z\n106601,42,2026-12-16,24.07,paid,2026-12-16T11:37:00Z"
+        }
+      ],
+      "files": [
+        {
+          "path": "seed.py",
+          "lang": "python",
+          "code": "import csv\nimport json\nimport random\nfrom datetime import date\nfrom pathlib import Path\n\nRAW = Path(\"data/raw\")\nRAW.mkdir(parents=True, exist_ok=True)\nrandom.seed(7)\n\nCUSTOMERS = [\n    {\"customer_id\": 17, \"name\": \"Grace Hopper\", \"plan\": \"pro\", \"email\": \"grace@shopstream.dev\"},\n    {\"customer_id\": 42, \"name\": \"Ada Lovelace\", \"plan\": \"pro\", \"email\": \"ada@shopstream.dev\"},\n    {\"customer_id\": 58, \"name\": \"Alan Turing\", \"plan\": \"free\", \"email\": \"alan@shopstream.dev\"},\n]\n\ndef orders_for(day: date, count: int) -> list[dict]:\n    rows = []\n    for i in range(count):\n        rows.append({\n            \"order_id\": 10000 + day.toordinal() % 1000 * 100 + i,\n            \"customer_id\": [17, 42, 58][i % 3],\n            \"order_date\": day.isoformat(),\n            \"amount\": f\"{random.uniform(5, 400):.2f}\",\n            \"status\": random.choice([\"paid\", \"paid\", \"pending\", \"refunded\"]),\n            \"updated_at\": f\"{day.isoformat()}T{random.randint(0, 23):02d}:{random.randint(0, 59):02d}:00Z\",\n        })\n    return rows\n\nrows = orders_for(date(2026, 12, 16), 40) + orders_for(date(2026, 12, 17), 50)\n# One row points at a customer that does not exist, so quarantine_orders gets a real case\nrows[5][\"customer_id\"] = 99\n# A corrected copy of the first order: same order_id, newer updated_at\nrows.append({**rows[0], \"amount\": \"999.00\", \"updated_at\": \"2026-12-17T23:59:00Z\"})\n\nwith open(RAW / \"orders_2026-12-17.csv\", \"w\", newline=\"\", encoding=\"utf-8\") as f:\n    writer = csv.DictWriter(f, fieldnames=list(rows[0].keys()))\n    writer.writeheader()\n    writer.writerows(rows)\n\nwith open(RAW / \"customers.json\", \"w\", encoding=\"utf-8\") as f:\n    json.dump(CUSTOMERS, f, indent=2)\n\nprint(f\"wrote {len(rows)} order rows to {RAW / 'orders_2026-12-17.csv'}\")\nprint(f\"wrote {len(CUSTOMERS)} customers to {RAW / 'customers.json'}\")"
+        }
+      ],
+      "terminal": {
+        "welcome": "Generate the sample raw files.",
+        "cwd": {
+          "linux": "~/shopstream",
+          "windows": "C:\\Users\\learner\\shopstream"
+        },
+        "commands": [
+          {
+            "name": "python3 seed.py",
+            "description": "Write the sample orders CSV and customers JSON.",
+            "linux": "python3 seed.py",
+            "windows": "py seed.py",
+            "output": "wrote 91 order rows to data/raw/orders_2026-12-17.csv\nwrote 3 customers to data/raw/customers.json"
+          },
+          {
+            "name": "head -n 3",
+            "description": "Show the CSV header and first rows.",
+            "linux": "head -n 3 data/raw/orders_2026-12-17.csv",
+            "windows": "Get-Content data/raw/orders_2026-12-17.csv -TotalCount 3",
+            "output": "order_id,customer_id,order_date,amount,status,updated_at\n106600,17,2026-12-16,132.91,paid,2026-12-16T12:41:00Z\n106601,42,2026-12-16,24.07,paid,2026-12-16T11:37:00Z"
+          }
+        ]
+      }
+    },
+    {
+      "n": 3,
+      "title": "Extract rows into a landed Parquet area",
+      "explain": "The extract step reads only orders newer than the saved watermark and writes them as Parquet with _source and _ingested_at columns. The CSV is read with all_varchar = true so the extract copies values as text and the transform step does the casting. Customers are small, so they are fully reloaded each run. The watermark moves only after the Parquet write succeeds, so a crash does not skip rows.",
+      "commands": [
+        {
+          "label": "Run the extract",
+          "linux": "python3 extract.py",
+          "windows": "py extract.py",
+          "output": "orders: 91 rows landed, watermark advanced to 2026-12-17T23:59:00Z\ncustomers: 3 rows landed"
+        },
+        {
+          "label": "Run it again",
+          "linux": "python3 extract.py",
+          "windows": "py extract.py",
+          "output": "orders: 0 rows landed, watermark unchanged\ncustomers: 3 rows landed"
+        }
+      ],
+      "files": [
+        {
+          "path": "extract.py",
+          "lang": "python",
+          "code": "import json\nimport os\nfrom datetime import datetime, timezone\nfrom pathlib import Path\n\nimport duckdb\n\nRAW = Path(os.environ.get(\"SHOPSTREAM_RAW\", \"data/raw\"))\nLANDED = Path(\"data/landed\")\nWATERMARK_FILE = Path(\"meta/watermarks.json\")\n\ndef read_watermark() -> str:\n    if WATERMARK_FILE.exists():\n        return json.loads(WATERMARK_FILE.read_text())[\"orders\"]\n    return \"1970-01-01T00:00:00Z\"\n\ndef write_watermark(value: str) -> None:\n    WATERMARK_FILE.parent.mkdir(parents=True, exist_ok=True)\n    WATERMARK_FILE.write_text(json.dumps({\"orders\": value}))\n\ndef extract_orders(con: duckdb.DuckDBPyConnection) -> int:\n    since = read_watermark()\n    ingested_at = datetime.now(timezone.utc).strftime(\"%Y-%m-%dT%H:%M:%SZ\")\n    # filename = true adds the source path, so every row can be traced to its file\n    con.sql(f\"\"\"\n        CREATE OR REPLACE TEMP TABLE new_orders AS\n        SELECT *, '{ingested_at}' AS _ingested_at, filename AS _source\n        FROM read_csv_auto('{RAW}/orders_*.csv', filename = true, union_by_name = true, all_varchar = true)\n        WHERE updated_at > '{since}'\n    \"\"\")\n    count = con.sql(\"SELECT count(*) FROM new_orders\").fetchall()[0][0]\n    if count == 0:\n        print(\"orders: 0 rows landed, watermark unchanged\")\n        return 0\n    day = datetime.now(timezone.utc).date().isoformat()\n    target = LANDED / \"orders\" / f\"ingest_date={day}\" / \"orders.parquet\"\n    target.parent.mkdir(parents=True, exist_ok=True)\n    if target.exists():\n        target.unlink()          # same-day rerun replaces the landed file\n    con.sql(f\"COPY new_orders TO '{target}' (FORMAT PARQUET)\")\n    highest = con.sql(\"SELECT max(updated_at) FROM new_orders\").fetchall()[0][0]\n    write_watermark(highest)\n    print(f\"orders: {count} rows landed, watermark advanced to {highest}\")\n    return count\n\ndef extract_customers(con: duckdb.DuckDBPyConnection) -> None:\n    target = LANDED / \"customers\" / \"customers.parquet\"\n    target.parent.mkdir(parents=True, exist_ok=True)\n    con.sql(f\"\"\"\n        COPY (SELECT *, 'customers.json' AS _source FROM read_json_auto('{RAW}/customers.json'))\n        TO '{target}' (FORMAT PARQUET)\n    \"\"\")\n    count = con.sql(f\"SELECT count(*) FROM read_parquet('{target}')\").fetchall()[0][0]\n    print(f\"customers: {count} rows landed\")\n\ndef main() -> None:\n    con = duckdb.connect()\n    extract_orders(con)\n    extract_customers(con)\n\nif __name__ == \"__main__\":\n    main()"
+        }
+      ],
+      "terminal": {
+        "welcome": "Run the extract twice: first with new data, then again with the saved watermark.",
+        "cwd": {
+          "linux": "~/shopstream",
+          "windows": "C:\\Users\\learner\\shopstream"
+        },
+        "commands": [
+          {
+            "name": "python3 extract.py",
+            "description": "Extract new rows and advance the watermark.",
+            "linux": "python3 extract.py",
+            "windows": "py extract.py",
+            "output": "orders: 91 rows landed, watermark advanced to 2026-12-17T23:59:00Z\ncustomers: 3 rows landed"
+          },
+          {
+            "name": "python3 extract.py (again)",
+            "description": "Run again: no rows pass the watermark.",
+            "linux": "python3 extract.py",
+            "windows": "py extract.py",
+            "output": "orders: 0 rows landed, watermark unchanged\ncustomers: 3 rows landed"
+          },
+          {
+            "name": "cat meta/watermarks.json",
+            "description": "Inspect the saved watermark.",
+            "linux": "cat meta/watermarks.json",
+            "windows": "Get-Content meta/watermarks.json",
+            "output": "{\"orders\": \"2026-12-17T23:59:00Z\"}"
+          }
+        ]
+      }
+    },
+    {
+      "n": 4,
+      "title": "Transform and load the star schema",
+      "explain": "pipeline.py builds clean staging rows, removes duplicates by keeping the newest updated_at, sends orders for unknown customers to quarantine_orders, and MERGEs everything inside one transaction. A crash rolls back and leaves the previous tables visible.",
+      "commands": [
+        {
+          "label": "Run the pipeline",
+          "linux": "python3 pipeline.py",
+          "windows": "py pipeline.py",
+          "output": "fact_orders: 89 rows, quarantine_orders: 1 rejected"
+        },
+        {
+          "label": "Check the facts",
+          "linux": "duckdb warehouse.duckdb -c \"SELECT status, count(*) FROM fact_orders GROUP BY status ORDER BY 1\"",
+          "windows": "duckdb warehouse.duckdb -c \"SELECT status, count(*) FROM fact_orders GROUP BY status ORDER BY 1\"",
+          "output": "paid     | 45\npending  | 23\nrefunded | 21"
+        }
+      ],
+      "files": [
+        {
+          "path": "pipeline.py",
+          "lang": "python",
+          "code": "import duckdb\n\ncon = duckdb.connect(\"warehouse.duckdb\")\n\ndef build_staging() -> None:\n    con.sql(\"\"\"\n        CREATE OR REPLACE TEMP TABLE stg_orders AS\n        WITH typed AS (\n            SELECT\n                TRY_CAST(order_id AS BIGINT) AS order_id,\n                TRY_CAST(customer_id AS INTEGER) AS customer_id,\n                TRY_CAST(order_date AS DATE) AS order_date,\n                TRY_CAST(amount AS DECIMAL(10, 2)) AS amount,\n                status,\n                TRY_CAST(updated_at AS TIMESTAMPTZ) AS updated_at\n            FROM read_parquet('data/landed/orders/*/*.parquet')\n        ),\n        ranked AS (\n            SELECT *, ROW_NUMBER() OVER (PARTITION BY order_id ORDER BY updated_at DESC) AS rn\n            FROM typed\n            WHERE order_id IS NOT NULL AND customer_id IS NOT NULL AND order_date IS NOT NULL\n        )\n        SELECT order_id, customer_id, order_date,\n               COALESCE(amount, 0) AS amount, status, updated_at\n        FROM ranked\n        WHERE rn = 1\n    \"\"\")\n\ndef load_dimensions() -> None:\n    con.sql(\"\"\"\n        CREATE TABLE IF NOT EXISTS dim_customers (\n            customer_id INTEGER PRIMARY KEY, name VARCHAR, plan VARCHAR, email VARCHAR\n        );\n        CREATE OR REPLACE TEMP TABLE stg_customers AS\n        SELECT customer_id, name, plan, email\n        FROM read_parquet('data/landed/customers/customers.parquet');\n        MERGE INTO dim_customers AS t USING stg_customers AS s\n            ON t.customer_id = s.customer_id\n        WHEN MATCHED THEN UPDATE SET name = s.name, plan = s.plan, email = s.email\n        WHEN NOT MATCHED THEN INSERT (customer_id, name, plan, email)\n            VALUES (s.customer_id, s.name, s.plan, s.email);\n    \"\"\")\n\ndef load_facts() -> None:\n    con.sql(\"\"\"\n        CREATE TABLE IF NOT EXISTS fact_orders (\n            order_id BIGINT PRIMARY KEY, customer_id INTEGER NOT NULL,\n            order_date DATE NOT NULL, amount DECIMAL(10, 2) NOT NULL,\n            status VARCHAR NOT NULL, updated_at TIMESTAMPTZ\n        );\n        -- Keep bad rows for review instead of deleting them silently\n        CREATE OR REPLACE TABLE quarantine_orders AS\n        SELECT *, 'unknown_customer' AS rule FROM stg_orders\n        WHERE customer_id NOT IN (SELECT customer_id FROM dim_customers);\n        DELETE FROM stg_orders\n        WHERE customer_id NOT IN (SELECT customer_id FROM dim_customers);\n        MERGE INTO fact_orders AS t USING stg_orders AS s\n            ON t.order_id = s.order_id\n        WHEN MATCHED THEN UPDATE SET\n            customer_id = s.customer_id, order_date = s.order_date,\n            amount = s.amount, status = s.status, updated_at = s.updated_at\n        WHEN NOT MATCHED THEN INSERT (order_id, customer_id, order_date, amount, status, updated_at)\n            VALUES (s.order_id, s.customer_id, s.order_date, s.amount, s.status, s.updated_at);\n    \"\"\")\n\ndef main() -> None:\n    con.sql(\"BEGIN TRANSACTION\")\n    try:\n        build_staging()\n        load_dimensions()\n        load_facts()\n        con.sql(\"COMMIT\")\n    except Exception:\n        con.sql(\"ROLLBACK\")   # readers keep the previous complete tables\n        raise\n    facts = con.sql(\"SELECT count(*) FROM fact_orders\").fetchall()[0][0]\n    rejected = con.sql(\"SELECT count(*) FROM quarantine_orders\").fetchall()[0][0]\n    print(f\"fact_orders: {facts} rows, quarantine_orders: {rejected} rejected\")\n\nif __name__ == \"__main__\":\n    main()"
+        }
+      ],
+      "terminal": {
+        "welcome": "Run the transactional load and inspect the result.",
+        "cwd": {
+          "linux": "~/shopstream",
+          "windows": "C:\\Users\\learner\\shopstream"
+        },
+        "commands": [
+          {
+            "name": "python3 pipeline.py",
+            "description": "Stage, deduplicate, and merge inside one transaction.",
+            "linux": "python3 pipeline.py",
+            "windows": "py pipeline.py",
+            "output": "fact_orders: 89 rows, quarantine_orders: 1 rejected"
+          },
+          {
+            "name": "duckdb warehouse.duckdb",
+            "description": "Count orders by status.",
+            "linux": "duckdb warehouse.duckdb -c \"SELECT status, count(*) FROM fact_orders GROUP BY status ORDER BY 1\"",
+            "windows": "duckdb warehouse.duckdb -c \"SELECT status, count(*) FROM fact_orders GROUP BY status ORDER BY 1\"",
+            "output": "paid     | 45\npending  | 23\nrefunded | 21"
+          },
+          {
+            "name": "python3 pipeline.py (again)",
+            "description": "Run again to confirm the merge changes nothing.",
+            "linux": "python3 pipeline.py",
+            "windows": "py pipeline.py",
+            "output": "fact_orders: 89 rows, quarantine_orders: 1 rejected"
+          },
+          {
+            "name": "duckdb warehouse.duckdb (quarantine)",
+            "description": "Look at the quarantined row.",
+            "linux": "duckdb warehouse.duckdb -c \"SELECT order_id, customer_id, rule FROM quarantine_orders\"",
+            "windows": "duckdb warehouse.duckdb -c \"SELECT order_id, customer_id, rule FROM quarantine_orders\"",
+            "output": "order_id | customer_id | rule\n106605   | 99          | unknown_customer"
+          }
+        ]
+      }
+    },
+    {
+      "n": 5,
+      "title": "Add data tests that gate the publish",
+      "explain": "Each rule is a SQL query that returns the rows breaking it. Zero rows means pass. The script exits with code 1 on any failure, so run.py and Airflow stop before anyone reads bad numbers.",
+      "commands": [
+        {
+          "label": "Run the tests",
+          "linux": "python3 tests.py",
+          "windows": "py tests.py",
+          "output": "PASS order_id_unique\nPASS customer_exists\nPASS amount_non_negative\nPASS status_accepted\nPASS freshness\n5 passed, 0 failed"
+        }
+      ],
+      "files": [
+        {
+          "path": "tests.py",
+          "lang": "python",
+          "code": "import sys\n\nimport duckdb\n\ncon = duckdb.connect(\"warehouse.duckdb\", read_only=True)\n\n# Each query returns rows that break the rule. Zero rows means the rule passed.\nCHECKS = {\n    \"order_id_unique\": \"\"\"\n        SELECT order_id FROM fact_orders\n        GROUP BY order_id HAVING count(*) > 1\n    \"\"\",\n    \"customer_exists\": \"\"\"\n        SELECT f.order_id FROM fact_orders AS f\n        LEFT JOIN dim_customers AS c ON c.customer_id = f.customer_id\n        WHERE c.customer_id IS NULL\n    \"\"\",\n    \"amount_non_negative\": \"SELECT order_id FROM fact_orders WHERE amount < 0\",\n    \"status_accepted\": \"\"\"\n        SELECT order_id FROM fact_orders\n        WHERE status NOT IN ('pending', 'paid', 'refunded', 'cancelled')\n    \"\"\",\n    \"freshness\": \"\"\"\n        SELECT max(order_date) AS warehouse_max FROM fact_orders\n        HAVING max(order_date) <\n               (SELECT max(TRY_CAST(order_date AS DATE))\n                FROM read_parquet('data/landed/orders/*/*.parquet'))\n    \"\"\",\n}\n\nfailed = 0\nfor name, query in CHECKS.items():\n    bad_rows = con.sql(query).fetchall()\n    if bad_rows:\n        failed += 1\n        print(f\"FAIL {name}: {len(bad_rows)} rows, first: {bad_rows[0]}\")\n    else:\n        print(f\"PASS {name}\")\n\nprint(f\"{len(CHECKS) - failed} passed, {failed} failed\")\nif failed:\n    sys.exit(1)   # stop the run before publish\n"
+        }
+      ],
+      "terminal": {
+        "welcome": "Run the five data tests.",
+        "cwd": {
+          "linux": "~/shopstream",
+          "windows": "C:\\Users\\learner\\shopstream"
+        },
+        "commands": [
+          {
+            "name": "python3 tests.py",
+            "description": "Run every rule and print pass or fail.",
+            "linux": "python3 tests.py",
+            "windows": "py tests.py",
+            "output": "PASS order_id_unique\nPASS customer_exists\nPASS amount_non_negative\nPASS status_accepted\nPASS freshness\n5 passed, 0 failed"
+          },
+          {
+            "name": "echo exit code",
+            "description": "Check the exit code of the last command in the simulator.",
+            "linux": "echo $?",
+            "windows": "echo $LASTEXITCODE",
+            "output": "0"
+          }
+        ]
+      }
+    },
+    {
+      "n": 6,
+      "title": "Orchestrate with one command and schedule it in Airflow",
+      "explain": "run.py runs extract, pipeline, and tests in order, writes one JSON log line per step with a run id, and stops on the first non-zero exit code. The Airflow DAG runs the same three steps on a daily schedule with two retries. Every step is idempotent, so a retry is safe.",
+      "commands": [
+        {
+          "label": "Run the whole pipeline",
+          "linux": "python3 run.py --run-id 2026-12-18T02",
+          "windows": "py run.py --run-id 2026-12-18T02",
+          "output": "{\"run_id\": \"2026-12-18T02\", \"step\": \"extract.py\", \"exit_code\": 0, \"duration_ms\": 2103}\n{\"run_id\": \"2026-12-18T02\", \"step\": \"pipeline.py\", \"exit_code\": 0, \"duration_ms\": 874}\n{\"run_id\": \"2026-12-18T02\", \"step\": \"tests.py\", \"exit_code\": 0, \"duration_ms\": 341}\n{\"run_id\": \"2026-12-18T02\", \"status\": \"success\"}"
+        },
+        {
+          "label": "Run it again",
+          "linux": "python3 run.py --run-id 2026-12-18T02-retry",
+          "windows": "py run.py --run-id 2026-12-18T02-retry",
+          "output": "{\"run_id\": \"2026-12-18T02-retry\", \"step\": \"extract.py\", \"exit_code\": 0, \"duration_ms\": 482}\n{\"run_id\": \"2026-12-18T02-retry\", \"step\": \"pipeline.py\", \"exit_code\": 0, \"duration_ms\": 611}\n{\"run_id\": \"2026-12-18T02-retry\", \"step\": \"tests.py\", \"exit_code\": 0, \"duration_ms\": 330}\n{\"run_id\": \"2026-12-18T02-retry\", \"status\": \"success\"}"
+        }
+      ],
+      "files": [
+        {
+          "path": "run.py",
+          "lang": "python",
+          "code": "import json\nimport logging\nimport subprocess\nimport sys\nimport time\nimport uuid\n\nSTEPS = [\"extract.py\", \"pipeline.py\", \"tests.py\"]\n\nrun_id = sys.argv[sys.argv.index(\"--run-id\") + 1] if \"--run-id\" in sys.argv else str(uuid.uuid4())\nlogging.basicConfig(level=logging.INFO, format=\"%(message)s\")\nlog = logging.getLogger(\"shopstream\")\n\nfor step in STEPS:\n    started = time.time()\n    result = subprocess.run([sys.executable, step])\n    log.info(json.dumps({\n        \"run_id\": run_id, \"step\": step,\n        \"exit_code\": result.returncode,\n        \"duration_ms\": int((time.time() - started) * 1000),\n    }))\n    if result.returncode != 0:\n        sys.exit(f\"run {run_id} failed at {step}\")\n\nlog.info(json.dumps({\"run_id\": run_id, \"status\": \"success\"}))"
+        },
+        {
+          "path": "dags/shopstream_daily.py",
+          "lang": "python",
+          "code": "from datetime import datetime, timedelta\n\nfrom airflow.providers.standard.operators.bash import BashOperator\nfrom airflow.sdk import dag, task\n\n@dag(\n    dag_id=\"shopstream_daily\",\n    start_date=datetime(2026, 12, 1),\n    schedule=\"0 2 * * *\",            # 02:00 UTC every day\n    catchup=False,\n    default_args={\"retries\": 2, \"retry_delay\": timedelta(minutes=5)},\n)\ndef shopstream_daily():\n    extract = BashOperator(task_id=\"extract\", bash_command=\"python extract.py\")\n    transform = BashOperator(task_id=\"transform\", bash_command=\"python pipeline.py\")\n\n    @task\n    def test():\n        import tests                 # exits non-zero when a rule fails\n\n    extract >> transform >> test()\n\nshopstream_daily()"
+        }
+      ],
+      "terminal": {
+        "welcome": "Run the full pipeline twice and inspect the DAG.",
+        "cwd": {
+          "linux": "~/shopstream",
+          "windows": "C:\\Users\\learner\\shopstream"
+        },
+        "commands": [
+          {
+            "name": "python3 run.py --run-id",
+            "description": "Run extract, pipeline, and tests with a known run id.",
+            "linux": "python3 run.py --run-id 2026-12-18T02",
+            "windows": "py run.py --run-id 2026-12-18T02",
+            "output": "{\"run_id\": \"2026-12-18T02\", \"step\": \"extract.py\", \"exit_code\": 0, \"duration_ms\": 2103}\n{\"run_id\": \"2026-12-18T02\", \"step\": \"pipeline.py\", \"exit_code\": 0, \"duration_ms\": 874}\n{\"run_id\": \"2026-12-18T02\", \"step\": \"tests.py\", \"exit_code\": 0, \"duration_ms\": 341}\n{\"run_id\": \"2026-12-18T02\", \"status\": \"success\"}"
+          },
+          {
+            "name": "airflow dags test",
+            "description": "Run the same steps once through the Airflow scheduler.",
+            "linux": "airflow dags test shopstream_daily 2026-12-18",
+            "windows": "docker compose exec airflow-worker airflow dags test shopstream_daily 2026-12-18",
+            "output": "Task extract ... state=success\nTask transform ... state=success\nTask test ... state=success"
+          }
+        ]
+      }
+    },
+    {
+      "n": 7,
+      "title": "Verify the finished pipeline",
+      "explain": "Check the three things that matter: the star schema answers a business question, a second run changes nothing, and the rejected rows are visible. These queries are the start of a small README for the next person.",
+      "commands": [
+        {
+          "label": "Daily revenue query",
+          "linux": "duckdb warehouse.duckdb -c \"SELECT order_date, count(*) AS orders, sum(amount) AS revenue FROM fact_orders GROUP BY order_date ORDER BY order_date\"",
+          "windows": "duckdb warehouse.duckdb -c \"SELECT order_date, count(*) AS orders, sum(amount) AS revenue FROM fact_orders GROUP BY order_date ORDER BY order_date\"",
+          "output": "2026-12-16 | 39 | 8395.08\n2026-12-17 | 50 | 9905.82"
+        },
+        {
+          "label": "Confirm idempotency",
+          "linux": "python3 run.py && duckdb warehouse.duckdb -c \"SELECT count(*) FROM fact_orders\"",
+          "windows": "py run.py; duckdb warehouse.duckdb -c \"SELECT count(*) FROM fact_orders\"",
+          "output": "89"
+        }
+      ],
+      "files": [
+        {
+          "path": "README.md",
+          "lang": "text",
+          "code": "# Shopstream orders pipeline\n\nDaily ETL from CSV and JSON sources into a DuckDB star schema.\n\n## Run locally\n\n1. Create and activate a virtual environment (see step 1 of the capstone).\n2. `python3 seed.py` once, to create sample source data.\n3. `python3 run.py` to extract, load, and test.\n4. `python3 run.py` again: the result must not change.\n\n## Outputs\n\n- `warehouse.duckdb`: tables `dim_customers`, `fact_orders`, and `quarantine_orders`.\n- `data/landed/`: Parquet files with `_source` and `_ingested_at` columns.\n- `meta/watermarks.json`: the highest processed `updated_at`.\n\n## Rules tested\n\nUnique order id, known customer, non-negative amount, accepted status values, and freshness against the landed files.\n"
+        }
+      ],
+      "terminal": {
+        "welcome": "Verify the outputs of the finished pipeline.",
+        "cwd": {
+          "linux": "~/shopstream",
+          "windows": "C:\\Users\\learner\\shopstream"
+        },
+        "commands": [
+          {
+            "name": "duckdb warehouse.duckdb -c",
+            "description": "Answer a daily revenue question from the star schema.",
+            "linux": "duckdb warehouse.duckdb -c \"SELECT order_date, count(*) AS orders, sum(amount) AS revenue FROM fact_orders GROUP BY order_date ORDER BY order_date\"",
+            "windows": "duckdb warehouse.duckdb -c \"SELECT order_date, count(*) AS orders, sum(amount) AS revenue FROM fact_orders GROUP BY order_date ORDER BY order_date\"",
+            "output": "2026-12-16 | 39 | 8395.08\n2026-12-17 | 50 | 9905.82"
+          },
+          {
+            "name": "duckdb warehouse.duckdb -c (quarantine)",
+            "description": "List quarantined rows with their rule name.",
+            "linux": "duckdb warehouse.duckdb -c \"SELECT order_id, customer_id, rule FROM quarantine_orders\"",
+            "windows": "duckdb warehouse.duckdb -c \"SELECT order_id, customer_id, rule FROM quarantine_orders\"",
+            "output": "order_id | customer_id | rule\n106605   | 99          | unknown_customer"
+          },
+          {
+            "name": "cat meta/watermarks.json",
+            "description": "Confirm the final watermark.",
+            "linux": "cat meta/watermarks.json",
+            "windows": "Get-Content meta/watermarks.json",
+            "output": "{\"orders\": \"2026-12-17T23:59:00Z\"}"
+          }
+        ]
+      }
+    }
+  ],
+  "tree": "shopstream/\n├── .env.example\n├── README.md\n├── requirements.txt\n├── seed.py                 # sample CSV and JSON sources\n├── extract.py              # watermark extract into Parquet\n├── pipeline.py             # staging, dedupe, MERGE in one transaction\n├── tests.py                # five SQL rules, exit 1 on failure\n├── run.py                  # run all steps, JSON logs with run_id\n├── dags/\n│   └── shopstream_daily.py # Airflow 3.4 DAG\n├── data/\n│   ├── raw/                # source files (generated by seed.py)\n│   └── landed/             # Parquet written by extract.py\n├── meta/\n│   └── watermarks.json     # highest processed updated_at\n└── warehouse.duckdb        # star schema and quarantine table",
+  "config": [
+    {
+      "path": ".env.example",
+      "lang": "bash",
+      "code": "# Copy to .env for local runs. Never commit real secrets.\nSHOPSTREAM_RAW=data/raw\nSHOPSTREAM_DB=warehouse.duckdb\n"
+    },
+    {
+      "path": "requirements.txt",
+      "lang": "text",
+      "code": "duckdb==2.0.1\n"
+    }
+  ],
+  "deploymentChecklist": [
+    "Pin dependencies in requirements.txt and install from it in every environment",
+    "Keep .env and any credentials out of git; add them to .gitignore",
+    "Run the pipeline twice before scheduling and confirm the row counts match",
+    "Schedule the DAG and set two retries with a short delay",
+    "Alert when data freshness lags more than two hours or any test fails",
+    "Keep quarantine_orders and review it weekly",
+    "Back up or snapshot warehouse.duckdb, or move the tables to a shared warehouse"
+  ],
+  "failures": [
+    {
+      "symptom": "Second run doubles the rows in fact_orders",
+      "cause": "The MERGE was replaced by a plain INSERT, or the staging table kept duplicate order_id values",
+      "fix": "Restore the MERGE on order_id and check the ROW_NUMBER dedupe in build_staging. The duplicate order_id from seed.py is there to test this."
+    },
+    {
+      "symptom": "extract.py lands 0 rows even though the source has new orders",
+      "cause": "The watermark is ahead of the source, or the source updated_at is older than the saved value",
+      "fix": "Read meta/watermarks.json, compare it with max(updated_at) in the raw file, and reset the watermark after a deliberate full reload. Add a small overlap window for late commits."
+    },
+    {
+      "symptom": "tests.py fails on customer_exists after a new customer order arrives",
+      "cause": "The order references a customer_id that is not in customers.json, so it was quarantined in an earlier step or came straight through",
+      "fix": "Check quarantine_orders for the row, fix the customer source or mapping, then rerun. Never delete rejections silently."
+    }
+  ],
+  "extensions": [
+    "Add a dim_products table and a product_id column to fact_orders",
+    "Replace the sample files with a PostgreSQL table and add log-based CDC with Debezium",
+    "Move the Airflow DAG to Docker Compose on Windows so the schedule runs unattended",
+    "Partition fact_orders by order_date as Parquet and add a compaction step",
+    "Emit an OpenLineage event from run.py with inputs and outputs for each step",
+    "Add a dbt project over the same DuckDB tables and compare its tests with tests.py"
+  ]
+}

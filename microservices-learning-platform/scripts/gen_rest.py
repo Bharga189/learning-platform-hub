@@ -1,0 +1,126 @@
+from helper import dump
+
+def Q(qid, typ, prompt, opts, ans, expl, diff, tags):
+    return {"id": qid, "type": typ, "prompt": prompt, "options": opts, "answerIndex": ans,
+            "explanation": expl, "difficulty": diff, "tags": tags}
+
+basic_ids = ["b1-what-a-microservice-is", "b2-how-services-talk", "b3-data-sql-and-nosql", "b4-podman-containers", "b5-first-service-health-config"]
+adv_ids = ["a1-design-principles-for-services", "a2-design-patterns-architecture", "a3-kafka-and-redis-locking", "a4-gateway-and-config-server", "a5-resilience-timeouts-retries"]
+deep_ids = ["d1-kubernetes-internals", "d2-consistency-and-data-deep", "d3-kafka-redis-internals", "d4-polyglot-services", "d5-failures-observability-drills"]
+
+quizzes = {"meta": {"topic": "Microservices", "slug": "microservices"}, "quizzes": [
+ {"id": "q-basic", "tier": "basic", "title": "Basic Tier Check", "moduleIds": basic_ids, "questions": [
+  Q("q-basic-1", "mcq", "What is the core rule of a microservice boundary?", ["One shared database for all services", "Each service owns its data and exposes a contract", "Each service is a separate programming language", "Each service runs on its own server"], 1, "Ownership is the boundary: one writer per dataset, others call the API or read events. Shared databases recreate a monolith with network latency.", "easy", ["foundations"]),
+  Q("q-basic-2", "mcq", "Which style fits a fact other services must react to later, such as OrderPlaced?", ["A synchronous HTTP chain", "A published event on Kafka", "A shared database table", "A cron job polling every minute"], 1, "Events are facts. Consumers react when ready, many can react, and history can be replayed. A synchronous call forces the caller to wait for every reactor.", "easy", ["communication"]),
+  Q("q-basic-3", "code-output", "A SQL schema has orders(id, total_cents) and order_lines(order_id, sku, qty). Which query returns order 42 with its lines in one answer?", ["select * from orders where id = 42", "select o.id, l.sku, l.qty from orders o join order_lines l on l.order_id = o.id where o.id = 42", "select sku from order_lines", "Two separate calls, no join needed"], 1, "The join combines parent and child rows. That is the relational strength: clean writes, combined reads at query time.", "easy", ["data"]),
+  Q("q-basic-4", "mcq", "Why does Podman run without a daemon matter?", ["It is faster than any daemon", "There is no central root-owned process to manage or secure", "Containers need no images", "It replaces Kubernetes"], 1, "Podman starts containers directly as your user (rootless by default). The security and footprint win is real; the image format remains OCI, so Kubernetes runs the same boxes.", "easy", ["runtime"]),
+  Q("q-basic-5", "scenario", "A checkout page calls orders, then stock, then payments, all synchronously. Payments gets slow. What breaks first?", ["Nothing, the chain is safe", "The browser waits on the slowest hop and times out", "Stock reserves twice", "Kafka loses the order"], 1, "Synchronous chains couple availability: the page is as slow and as available as its worst hop. Put a timeout on each hop and consider events for downstream reactions.", "medium", ["communication"]),
+  Q("q-basic-6", "mcq", "What is the difference between liveness and readiness probes?", ["No difference", "Liveness restarts a hung process; readiness only stops traffic to an unready pod", "Readiness restarts; liveness stops traffic", "Both check the database"], 1, "Liveness failure restarts. Readiness failure removes the pod from the Service. Dependency checks belong in readiness, never liveness, to avoid restart loops.", "medium", ["operations"]),
+  Q("q-basic-7", "mcq", "Where should configuration such as the database URL live?", ["Hard-coded in the image", "In source control beside the code", "In environment variables supplied per environment", "In a log file the service reads"], 1, "Build once, configure per environment. Env vars keep one image portable across laptop, staging, and production, and keep secrets out of the image.", "easy", ["config"]),
+  Q("q-basic-8", "scenario", "Stock counts must never go negative and totals must always add up. Which store pairing is safest for the orders service?", ["MongoDB documents with checks in application code only", "PostgreSQL with CHECK constraints and transactions", "Redis hashes with no persistence", "A flat file on disk"], 1, "Money and stock invariants belong where the database enforces them: SQL CHECK constraints, foreign keys, and one transaction. NoSQL can work, but you must rebuild these guarantees in code and tests.", "medium", ["data"]),
+ ]},
+ {"id": "q-advanced", "tier": "advanced", "title": "Advanced Tier Check", "moduleIds": adv_ids, "questions": [
+  Q("q-advanced-1", "mcq", "What is the transactional outbox pattern for?", ["Encrypting events", "Saving data and its event in one database commit so no event is lost", "Ordering Kafka partitions", "Locking a database row"], 1, "Dual writes (database, then broker) lose events when the broker fails between writes. The outbox row commits with the data; a relay publishes it later, at-least-once.", "medium", ["patterns"]),
+  Q("q-advanced-2", "scenario", "Stock reserves, then payments declines the card. What completes the saga?", ["Two-phase commit rolls everything back", "A compensating event (OrderCancelled) makes stock release the reservation", "Nothing; the reservation stays forever", "Retry payments until it succeeds"], 1, "Sagas undo with compensations in reverse: payments publishes PaymentFailed, orders publishes OrderCancelled, stock releases. Each step is a local commit.", "medium", ["saga"]),
+  Q("q-advanced-3", "mcq", "In Kafka, what makes per-order event order hold?", ["A single topic with one partition for everything", "Records with the same key route to the same partition", "Consumers sort by timestamp", "The broker rewrites order"], 1, "Key-based partitioning sends all order-42 records to one partition, which is append-ordered. Order is per key, never global across keys.", "medium", ["kafka"]),
+  Q("q-advanced-4", "code-output", "A consumer handles a record, commits the offset, then crashes during handling next time. With at-least-once delivery plus an idempotent handler, what is the outcome?", ["The record is lost", "The record redelivers and handling applies once, by event-id dedupe", "The topic is corrupted", "The consumer group disbands"], 1, "Handle-then-commit risks duplicates, never loss. The seen-event check absorbs the redelivery. Commit-then-handle would risk loss, which is worse.", "medium", ["kafka"]),
+  Q("q-advanced-5", "mcq", "Which Redis lock sequence is correct?", ["SET key val, then DEL when done", "SET key token NX PX ttl, renew while working, release by token compare-and-delete", "INCR a counter key as a lock", "Use a database row lock over the network"], 1, "NX makes acquisition atomic, PX bounds the lease, and the token-checked release prevents deleting someone else's lock after your lease expired.", "medium", ["redis"]),
+  Q("q-advanced-6", "scenario", "Users hammer the public API and exhaust the orders service. Which layer should shed the excess load?", ["The orders database", "The API gateway rate limiter, so excess fails fast at the door", "More Kafka partitions", "Retries from every client"], 1, "Rate limiting at the gateway rejects excess cheaply and fairly per client. Retries amplify load. Protect the service; shed at the edge.", "medium", ["gateway"]),
+  Q("q-advanced-7", "mcq", "When is a retry safe?", ["Always, networks are reliable", "Only for idempotent operations, with capped attempts and backoff plus jitter", "Only for POST payments", "Whenever the error is 500"], 1, "Retries help transient faults on idempotent work. Without idempotency (such as a payment idempotency key), a retry can duplicate effects.", "easy", ["resilience"]),
+  Q("q-advanced-8", "code-output", "A circuit breaker opens at a 50 percent failure rate over its window. What happens to calls while open?", ["They queue until recovery", "They fail fast immediately, giving the callee room to recover", "They retry ten times each", "They succeed from cache always"], 1, "Open means fail fast. After a wait, half-open admits a few trial calls. Fast failure protects both caller threads and the struggling callee.", "medium", ["resilience"]),
+ ]},
+ {"id": "q-deep", "tier": "deep", "title": "Deep Tier Check", "moduleIds": deep_ids, "questions": [
+  Q("q-deep-1", "mcq", "What does reconciliation mean in Kubernetes?", ["Pods restart hourly", "Controllers loop to close the gap between desired and actual state", "Nodes sync clocks", "Services vote on leaders"], 1, "Declare replicas: 3, and controllers keep creating and removing pods until reality matches, including after node failures.", "hard", ["kubernetes"]),
+  Q("q-deep-2", "scenario", "A repricing worker pauses past its Redis lease, then writes a price. A rival already repriced. What stops the stale write?", ["The lock deletion at the end", "A fencing token: the store rejects writes with an older token than the last seen", "The Kafka offset", "The readiness probe"], 1, "Leases alone cannot stop a paused holder. Fencing tokens issued per grant let the store refuse stale writers deterministically.", "hard", ["redis"]),
+  Q("q-deep-3", "mcq", "Why avoid two-phase commit across services?", ["It is too fast", "It blocks on coordinator failure and holds locks across the network", "It needs Kafka", "It stores events"], 1, "2PC couples availability to every participant and the coordinator. Sagas with compensations trade instant consistency for availability and local commits.", "hard", ["consistency"]),
+  Q("q-deep-4", "code-output", "A consumer group has 3 members but the topic has 2 partitions. How many members do useful work?", ["3", "2, the third member idles until partitions or members change", "1", "0"], 1, "A group assigns each partition to one member. Members beyond the partition count receive nothing. Parallelism is capped by partitions.", "hard", ["kafka"]),
+  Q("q-deep-5", "mcq", "In a polyglot system, what keeps Java, Go, and Python services consistent?", ["Using one language everywhere", "Shared contracts (proto/OpenAPI) plus shared observability and platform defaults", "A shared database", "Copy-pasting code"], 1, "The .proto or OpenAPI file is the score; templates provide health, metrics, tracing, and shutdown. Languages differ; contracts and signals do not.", "medium", ["polyglot"]),
+  Q("q-deep-6", "scenario", "During a drill you add 300 ms latency to payments. Checkout p99 jumps from 420 ms to 900 ms, errors stay near budget, and the breaker opens. The drill verdict is?", ["Failed; any degradation is failure", "Hypothesis holds: graceful degradation with fast failure and recovery room", "Inconclusive; drills prove nothing", "Stop all drills"], 1, "Drills test stated hypotheses against steady state. Bounded degradation with the breaker protecting the callee is the designed behaviour.", "hard", ["chaos"]),
+  Q("q-deep-7", "mcq", "What is the role of a version guard in an event consumer?", ["Encrypts payloads", "Ignores events older than current state, keeping state monotonic after replays", "Orders partitions", "Renews leases"], 1, "Replays and rebuilds can deliver old facts late. Comparing entity versions lets consumers drop stale events safely.", "hard", ["consistency"]),
+  Q("q-deep-8", "scenario", "Readiness fails for one of three Orders pods. What does Kubernetes do?", ["Restarts all three pods", "Removes that pod from the Service and keeps serving from the other two", "Deletes the Deployment", "Stops the cluster"], 1, "Readiness gates traffic per pod. The healthy pods keep serving while the failing pod is fixed or replaced by its controller.", "medium", ["kubernetes"]),
+ ]},
+]}
+
+dump("src/data/quizzes.json", quizzes)
+
+def QA(q, a, tags): return {"q": q, "a": a, "tags": tags}
+def CH(title, stmt, hints, sol, lang, cx): return {"title": title, "statement": stmt, "hints": hints, "solution": sol, "lang": lang, "complexity": cx}
+def SD(prompt, pts): return {"prompt": prompt, "talkingPoints": pts}
+
+interview = {"meta": {"topic": "Microservices", "slug": "microservices"}, "levels": [
+ {"id": "junior", "title": "Junior",
+  "summary": "Expected to explain services, sync versus async, SQL versus NoSQL, containers with Podman, and health checks in plain words, with one honest example each.",
+  "qa": [
+   QA("What is a microservice?", "A small, independently deployable program that owns one business capability and its data, and talks to others over a network. Caveat: small is about boundaries and deploys, not lines of code.", ["foundations"]),
+   QA("Monolith or microservices for a three-person team?", "Start with a modular monolith. Microservices add network failure modes, deploys, and observability cost that a small team pays without gaining independence.", ["tradeoffs"]),
+   QA("Synchronous versus asynchronous communication?", "Synchronous: the caller waits for a reply, simple to trace, fails with the callee. Asynchronous: publish an event, react later, resilient but eventually consistent.", ["communication"]),
+   QA("SQL or NoSQL for orders?", "PostgreSQL for orders: constraints, transactions, and joins match money and stock invariants. NoSQL fits whole-record reads with stable shapes, such as a catalogue.", ["data"]),
+   QA("What is a container image versus a running container?", "The image is the immutable snapshot (your jar plus runtime). A container is a running instance started from it. Many containers can run one image.", ["runtime"]),
+   QA("Why build with Podman in this course?", "Podman builds OCI-standard images rootlessly, with no daemon. The same image runs under Docker or Kubernetes, so the skill transfers.", ["runtime"]),
+   QA("What do liveness and readiness probes check?", "Liveness: the process is alive, restart it if not. Readiness: deps are OK and it can take traffic, otherwise remove it from the Service. Keep liveness cheap.", ["operations"]),
+   QA("What is an API gateway?", "One entry point handling TLS, auth, rate limiting, and routing to services. Business rules stay in services; the gateway owns cross-cutting entry concerns.", ["gateway"]),
+   QA("What belongs in environment variables versus code?", "Per-environment settings and secret references: ports, database URLs, flags. Code holds defaults and logic. One image, many environments.", ["config"]),
+   QA("What is Kafka in one sentence?", "A durable, partitioned log of facts that producers append to and consumer groups read at their own pace, with replay.", ["kafka"]),
+  ],
+  "challenges": [
+   CH("Timeouts on a chained call", "Checkout calls orders (50 ms), stock (80 ms), payments (200 ms, p99 900 ms). Add a safe timeout policy and justify each value.", ["Set each hop timeout below the caller's deadline", "Payments needs the largest budget; derive it from p99 plus headroom"], "orders: 1s, stock: 1s, payments: 3s; overall checkout deadline 5s. Propagate the deadline downstream so work stops when the caller has given up.", "text", "Time O(1) per call; space O(1)."),
+   CH("Pick the store", "Choose stores for: order ledger, product catalogue pages, session cache. Justify each in two lines.", ["Invariants first, then read shape, then speed"], "Ledger: PostgreSQL (constraints, transactions). Catalogue: MongoDB document (whole-product reads) or Postgres row. Sessions: Redis (fast, expiring, rebuildable).", "text", "Time O(1) design decision; space O(1)."),
+  ],
+  "systemDesign": [
+   SD("Design a small shop checkout", ["Orders service with its own Postgres tables", "Stock check synchronously with a timeout, or reserve via event", "Payment with an idempotency key", "OrderPlaced event for notifications; health and config per service"]),
+   SD("Design stock counters that three shops read", ["Single owning stock service, never shared tables", "Counts in Postgres with a check constraint", "Events publish count changes; readers cache with a short TTL"]),
+  ],
+  "redFlags": ["Calls microservices 'small functions' with no ownership or deploy story", "Shares one database between services and calls it microservices", "No timeouts on network calls"],
+  "proTips": ["Name the boundary by the reason to change, not by the table", "Say the caveat after the simple rule; interviewers probe the caveat"]},
+ {"id": "mid", "title": "Mid",
+  "summary": "Expected to design boundaries, sagas with outbox events, Kafka partitioning and idempotent consumers, gateway and config, and resilience policy with numbers.",
+  "qa": [
+   QA("How do you split a monolith safely?", "Strangler fig behind a facade: route one capability at a time to the new service, keep data ownership moving with it (change-data-capture or dual reads during transition), and roll back per route.", ["patterns"]),
+   QA("Outbox pattern: why and how?", "Dual writes lose events. Write the event row in the same transaction as the data; a relay (polling or CDC) publishes to Kafka at-least-once; consumers dedupe by event id.", ["patterns"]),
+   QA("Saga compensation example?", "Order flow: reserve stock, charge payment. Decline triggers OrderCancelled; stock releases on that event. Each step is a local commit with an idempotent handler.", ["saga"]),
+   QA("Kafka partitioning and ordering?", "Key hashes to a partition; per-key order holds inside a partition. Consumer groups split partitions among members. Global order would need one partition and kills parallelism.", ["kafka"]),
+   QA("Why idempotent consumers?", "At-least-once delivery redelivers after crashes and rebalances. Recording processed event ids in the handling transaction makes redelivery a no-op.", ["kafka"]),
+   QA("Redis lock done right?", "SET NX PX with a unique token, renew during long work, release by Lua token compare-and-delete. Inside the lock, still rely on DB constraints and idempotent work.", ["redis"]),
+   QA("Gateway versus service responsibilities?", "Gateway: TLS, coarse auth, rate limits, routing, request ids. Service: business authorisation and rules. Secrets never in the gateway or in Git.", ["gateway"]),
+   QA("Circuit breaker states and tuning?", "Closed counts failures; open fails fast for a wait; half-open admits a few trials. Tune the failure threshold and wait from measured error budgets, and pair with timeouts and bulkheads.", ["resilience"]),
+   QA("CQRS: when does it pay?", "When reads need joined views across services or a very different shape than writes. Cost: two models and eventual consistency in the read side.", ["patterns"]),
+   QA("Config server pitfalls?", "Secrets in Git history leak forever; a config outage must not stop running services (cache last-known-good). Refresh only keys designed to change live.", ["config"]),
+  ],
+  "challenges": [
+   CH("Design the repricing singleton", "Three instances of a nightly repricing job must run exactly once nightly. Combine a Redis lease, fencing, and idempotent writes.", ["Lease with token and renewal", "Fencing token checked by the store", "Unique nightly key in Postgres as the backstop"], "Acquire SET NX PX 60s with token, renew every 20s, carry fence=n from the grant into each price UPDATE ... WHERE fence < n. Postgres unique(night) stops duplicates if the lease is ever lost.", "java", "Time O(1) lock ops per run; space O(1)."),
+   CH("Make checkout resilient", "Payments p99 spikes to 4 s at peak. Protect checkout without losing orders.", ["Timeouts per hop", "Breaker plus bulkhead", "Queue the payment follow-up as an event"], "Orders saves PENDING with outbox event; payment call has a 3 s timeout, breaker opens at 50 percent failures, bulkhead pool of 20 isolates it. PaymentTaken event confirms; failures show pending, never lost.", "text", "Time O(1) per call; space O(pools)."),
+  ],
+  "systemDesign": [
+   SD("Design an order platform for three teams", ["Bounded contexts: orders, payments, stock; database per service", "Saga with outbox events; Kafka topics per domain", "Gateway for auth and rate limits; config server with secrets by reference", "Resilience defaults and SLO dashboards per service"]),
+   SD("Design a reporting view across five services", ["Read-model builder consuming domain events", "Replay from retention for rebuilds", "Version guards against stale events", "Show freshness timestamps in the UI"]),
+  ],
+  "redFlags": ["Proposes 2PC across services", "Retries non-idempotent payments", "Deletes a Redis lock without a token check"],
+  "proTips": ["State delivery semantics (at-least-once) before proposing dedupe", "Put numbers on timeouts and breaker thresholds"]},
+ {"id": "senior", "title": "Senior",
+  "summary": "Expected to reason about consistency trade-offs, lease and fencing correctness, Kubernetes reconciliation, polyglot governance, and failure drills with SLOs.",
+  "qa": [
+   QA("Eventual consistency: how do you design for it honestly?", "Name pending states in the UI, carry entity versions, make every handler idempotent, and keep views rebuildable from events. Convergence is a designed property, not a hope.", ["consistency"]),
+   QA("Why is a Redis lease not mutual exclusion?", "A paused holder can outlive its lease and write late. Token-checked release stops mis-deletion, but only fencing tokens at the store stop stale writes deterministically.", ["redis"]),
+   QA("Redlock controversy, in one breath?", "Multi-master lease algorithms can fail under clock jumps and pauses; the critique and the defence both exist. Practically: prefer one strong store, constraints, and idempotent jobs over clever lock clusters.", ["redis"]),
+   QA("Kafka exactly-once: scope and limits?", "Transactional producer plus read-committed consumers gives exactly-once effects inside Kafka-to-Kafka chains. It does not extend to databases or external APIs without idempotency throughout.", ["kafka"]),
+   QA("Kubernetes reconciliation failure you have seen?", "Readiness calling a slow dependency caused mass traffic loss; or a bad liveness probe caused restart loops. Diagnosis starts from probes, events, and rollout history, not pod logs alone.", ["kubernetes"]),
+   QA("Polyglot governance without a dictator?", "Paved-road templates per language, contract tests in CI, shared observability standards, and a platform team owning patch cadence. Teams pick languages; contracts and signals are shared.", ["polyglot"]),
+   QA("Schema evolution rules for events?", "Add fields with new ids, never reuse tags, keep old fields readable, version packages (shop.v1), and run consumer contract tests before publish.", ["contracts"]),
+   QA("SLO and error budget in practice?", "Pick a user-facing SLO (99.9 percent success under 300 ms), alert on burn rate, and spend budget deliberately: features when healthy, reliability work when burned.", ["operations"]),
+   QA("Chaos drill design?", "Hypothesis, steady-state baseline, one fault, small blast radius, written stop conditions, verdict ticketed into runbooks. Start staging, then low-traffic production.", ["chaos"]),
+   QA("When do you refuse microservices?", "One small team, one deploy, tight transactional invariants across the whole model: a modular monolith with clean internal boundaries wins on every axis that matters.", ["tradeoffs"]),
+  ],
+  "challenges": [
+   CH("Prove the lock safe under pause", "Show a GC pause breaking a naive repricing lock, then fix it with fencing and renewal.", ["Timeline the pause", "Token release before and after", "Store-side fence check"], "Naive: lease expires mid-pause, rival reprices, paused worker writes stale prices. Fix: watchdog renewal, token-checked release, and UPDATE guarded by fence > last_seen in Postgres.", "java", "Time O(1) per write; space O(1)."),
+   CH("Rebuild a read model under duplicates", "A dashboard view must rebuild from a retained topic while live consumers run. Handle duplicates, stale versions, and half-built state.", ["Version guard per entity", "Build into a shadow table, swap atomically", "Offsets recorded per partition"], "Consume from-beginning into view_v2 with (entity, version) checks and seen-event dedupe; record max offset; swap the read alias when lag hits zero; keep v1 until dashboards confirm.", "java", "Time O(n) in retained records; space O(entities)."),
+  ],
+  "systemDesign": [
+   SD("Design a multi-region order flow", ["Region-local writes with outbox events", "Per-region idempotency and dedupe keys", "Conflict policy per aggregate (last-writer by version, or single-writer per order home region)", "SLOs per region, drills for partition behaviour"]),
+   SD("Design the platform paved road for five languages", ["Templates: health, metrics, tracing, config, graceful shutdown, Containerfile", "Contract CI with proto/OpenAPI compatibility checks", "Scan and patch cadence owned centrally", "Golden dashboards and runbook library"]),
+  ],
+  "redFlags": ["Claims exactly-once end to end without naming idempotency", "Treats CAP as a slogan instead of a per-flow decision", "Drills with no hypothesis or stop conditions"],
+  "proTips": ["Lead with failure modes, then the mechanism that answers each", "Name the version of the platform your answer assumes"]},
+]}
+
+dump("src/data/interviewPrep.json", interview)
+print("ok")

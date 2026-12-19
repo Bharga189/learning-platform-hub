@@ -1,0 +1,475 @@
+{
+  "meta": {
+    "topic": "Rust",
+    "slug": "rust"
+  },
+  "quizzes": [
+    {
+      "id": "q-basic",
+      "tier": "basic",
+      "title": "Basic Tier Check",
+      "moduleIds": [
+        "b1-ownership-and-borrowing",
+        "b2-cargo-and-toolchain",
+        "b3-structs-enums-and-matching",
+        "b4-result-option-and-error-propagation"
+      ],
+      "questions": [
+        {
+          "id": "qb1",
+          "type": "mcq",
+          "prompt": "What happens when you write `let b = a;` where `a: String`?",
+          "options": [
+            "The heap buffer is copied and both values stay usable",
+            "Ownership moves to b and a can no longer be used",
+            "b becomes an alias of a and both are valid",
+            "The program panics at runtime"
+          ],
+          "answerIndex": 1,
+          "explanation": "String is not Copy, so assignment moves the pointer triple. The compiler rejects later use of a with E0382 rather than allowing a double free.",
+          "difficulty": "easy",
+          "tags": [
+            "ownership"
+          ]
+        },
+        {
+          "id": "qb2",
+          "type": "mcq",
+          "prompt": "How many mutable references to the same value may be alive at one time in safe Rust?",
+          "options": [
+            "Any number",
+            "Exactly one",
+            "Up to two",
+            "As many as there are threads"
+          ],
+          "answerIndex": 1,
+          "explanation": "The aliasing rule allows either any number of shared references or exactly one mutable reference. That exclusivity is what makes data races impossible in safe code.",
+          "difficulty": "easy",
+          "tags": [
+            "borrowing"
+          ]
+        },
+        {
+          "id": "qb3",
+          "type": "code-output",
+          "prompt": "Which of these types implements Copy?",
+          "options": [
+            "String",
+            "Vec<u8>",
+            "u32",
+            "Box<str>"
+          ],
+          "answerIndex": 2,
+          "explanation": "u32 is a plain integer with no heap allocation, so it is Copy. String, Vec, and Box own heap memory and are move-only to prevent duplicate owners.",
+          "difficulty": "easy",
+          "tags": [
+            "ownership"
+          ]
+        },
+        {
+          "id": "qb4",
+          "type": "mcq",
+          "prompt": "What does the `?` operator do when the value is `Err(e)`?",
+          "options": [
+            "Panics with the error message",
+            "Returns Err(e) from the enclosing function, converting with From if needed",
+            "Logs the error and continues",
+            "Converts the error into a panic payload"
+          ],
+          "answerIndex": 1,
+          "explanation": "`?` desugars to a match that returns early on Err, applying From when the function's error type differs. It only works in functions returning a compatible type.",
+          "difficulty": "medium",
+          "tags": [
+            "errors"
+          ]
+        },
+        {
+          "id": "qb5",
+          "type": "scenario",
+          "prompt": "You are shipping a binary crate to production. What should you do with Cargo.lock?",
+          "options": [
+            "Ignore it in git so versions stay fresh",
+            "Commit it and build with --locked in CI",
+            "Delete it before every release",
+            "Commit it but never let CI read it"
+          ],
+          "answerIndex": 1,
+          "explanation": "Committing the lockfile pins exact dependency versions. `--locked` makes CI fail rather than silently resolving something different from what was reviewed.",
+          "difficulty": "medium",
+          "tags": [
+            "cargo"
+          ]
+        },
+        {
+          "id": "qb6",
+          "type": "mcq",
+          "prompt": "Why is a `_ => {}` arm risky in a match over a domain enum?",
+          "options": [
+            "It compiles slower",
+            "It disables exhaustiveness checking, so new variants are silently ignored",
+            "It requires the enum to be Copy",
+            "It prevents the match from returning a value"
+          ],
+          "answerIndex": 1,
+          "explanation": "A catch-all means adding a variant produces no compiler error anywhere. You lose the refactor safety that motivated using an enum in the first place.",
+          "difficulty": "medium",
+          "tags": [
+            "matching"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "q-advanced",
+      "tier": "advanced",
+      "title": "Advanced Tier Check",
+      "moduleIds": [
+        "a1-traits-generics-and-dispatch",
+        "a2-lifetimes-in-practice",
+        "a3-concurrency-send-and-sync",
+        "a4-async-runtime-and-tokio"
+      ],
+      "questions": [
+        {
+          "id": "qa1",
+          "type": "mcq",
+          "prompt": "How is a `&dyn Parser` represented at runtime?",
+          "options": [
+            "A single pointer to the data",
+            "A data pointer plus a vtable pointer",
+            "A copied copy of the concrete parser",
+            "A pointer to a heap-allocated closure"
+          ],
+          "answerIndex": 1,
+          "explanation": "A trait object is a fat pointer: one word for the data and one for the vtable holding the method addresses. Calls go through the vtable, which blocks inlining.",
+          "difficulty": "medium",
+          "tags": [
+            "dispatch"
+          ]
+        },
+        {
+          "id": "qa2",
+          "type": "mcq",
+          "prompt": "Which trait method prevents a trait from being object-safe?",
+          "options": [
+            "`fn name(&self) -> &'static str`",
+            "`fn parse(&self, line: &str) -> Result<Record, ParseError>`",
+            "`fn build<T>(&self) -> T`",
+            "`fn reset(&mut self)`"
+          ],
+          "answerIndex": 2,
+          "explanation": "Generic methods cannot be dispatched through a vtable because each type parameter would need a separate slot. `where Self: Sized` on that method restores object safety for the rest.",
+          "difficulty": "medium",
+          "tags": [
+            "dispatch",
+            "traits"
+          ]
+        },
+        {
+          "id": "qa3",
+          "type": "code-output",
+          "prompt": "Under non-lexical lifetimes, when does a borrow end?",
+          "options": [
+            "At the end of the enclosing block",
+            "At the last use of the reference",
+            "When the referenced value is dropped",
+            "At the next function call"
+          ],
+          "answerIndex": 1,
+          "explanation": "NLL computes liveness, so the borrow ends where the reference is last used. That is why taking a mutable borrow after a shared borrow's last use compiles.",
+          "difficulty": "hard",
+          "tags": [
+            "lifetimes"
+          ]
+        },
+        {
+          "id": "qa4",
+          "type": "mcq",
+          "prompt": "What does `Sync` mean for a type `T`?",
+          "options": [
+            "T can be moved between threads",
+            "&T can be shared between threads safely",
+            "T is safe to construct in a static",
+            "T has no interior mutability"
+          ],
+          "answerIndex": 1,
+          "explanation": "Send is about moving values across threads; Sync is about sharing references. `&T: Send` requires `T: Sync`, which is why the two are usually mentioned together.",
+          "difficulty": "medium",
+          "tags": [
+            "concurrency"
+          ]
+        },
+        {
+          "id": "qa5",
+          "type": "scenario",
+          "prompt": "An async handler calls `std::fs::read_to_string` directly. What happens under Tokio?",
+          "options": [
+            "It runs on a blocking pool automatically",
+            "It blocks a runtime worker thread and can starve other tasks",
+            "It fails to compile with a Send error",
+            "It panics at runtime"
+          ],
+          "answerIndex": 1,
+          "explanation": "Nothing prevents the call; it just blocks whichever worker runs it. Under load this stalls every task scheduled on that thread, so use `spawn_blocking` or the async equivalent.",
+          "difficulty": "hard",
+          "tags": [
+            "async"
+          ]
+        },
+        {
+          "id": "qa6",
+          "type": "mcq",
+          "prompt": "Holding a `std::sync::MutexGuard` across an `.await` fails to compile in a spawned task. Why?",
+          "options": [
+            "MutexGuard is not Send, so the future is not Send",
+            "The mutex cannot be locked twice",
+            "Tokio forbids std locks entirely",
+            "The guard borrows the future's stack frame"
+          ],
+          "answerIndex": 0,
+          "explanation": "MutexGuard is !Send because releasing a lock on a different thread is unsound on many platforms. Since spawn requires a Send future, the guard across an await is rejected — use tokio::sync::Mutex when it must span one.",
+          "difficulty": "hard",
+          "tags": [
+            "async",
+            "concurrency"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "q-deep",
+      "tier": "deep",
+      "title": "Deep Tier Check",
+      "moduleIds": [
+        "d1-monomorphization-and-codegen",
+        "d2-drop-order-and-pin",
+        "d3-unsafe-and-memory-layout",
+        "d4-macros"
+      ],
+      "questions": [
+        {
+          "id": "qd1",
+          "type": "mcq",
+          "prompt": "What does monomorphization produce for a generic function used with three distinct types?",
+          "options": [
+            "One function with runtime type tags",
+            "Three specialised copies with separate symbols",
+            "One copy plus a vtable per call",
+            "Nothing until the function is called from a test"
+          ],
+          "answerIndex": 1,
+          "explanation": "Each concrete instantiation yields its own MIR body and machine-code symbol, which enables inlining and costs binary size. That is the mechanism behind both the performance and the bloat.",
+          "difficulty": "medium",
+          "tags": [
+            "codegen"
+          ]
+        },
+        {
+          "id": "qd2",
+          "type": "mcq",
+          "prompt": "Which guarantee does `#[repr(C)]` provide that `repr(Rust)` does not?",
+          "options": [
+            "Faster field access",
+            "Defined field order and offsets for FFI",
+            "Automatic Send and Sync",
+            "No padding ever"
+          ],
+          "answerIndex": 1,
+          "explanation": "repr(C) fixes declaration order and layout so a C compiler sees the same offsets. repr(Rust) may reorder fields to reduce padding and makes no stability promise across compilations.",
+          "difficulty": "medium",
+          "tags": [
+            "layout",
+            "unsafe"
+          ]
+        },
+        {
+          "id": "qd3",
+          "type": "mcq",
+          "prompt": "Why do async futures need `Pin` before being polled?",
+          "options": [
+            "To guarantee they run on one thread",
+            "Because they may hold self-references that would break if the future moved",
+            "To prevent them from being dropped twice",
+            "Because polling requires a heap allocation"
+          ],
+          "answerIndex": 1,
+          "explanation": "The generated state machine can reference its own fields. Moving it after polling starts would invalidate those references, so Pin guarantees the address stays fixed.",
+          "difficulty": "hard",
+          "tags": [
+            "pin",
+            "async"
+          ]
+        },
+        {
+          "id": "qd4",
+          "type": "code-output",
+          "prompt": "In what order do these locals drop at the end of `main`? `let _a = ...; let _b = ...;` then a nested block with `_c`.",
+          "options": [
+            "a, b, c",
+            "c (at block end), then b, then a",
+            "a, then c, then b",
+            "Order is unspecified"
+          ],
+          "answerIndex": 1,
+          "explanation": "Locals drop in reverse declaration order, and the nested block's value drops when that block ends — so c first, then b, then a when main returns.",
+          "difficulty": "medium",
+          "tags": [
+            "drop"
+          ]
+        },
+        {
+          "id": "qd5",
+          "type": "mcq",
+          "prompt": "Which operation is NOT enabled by an `unsafe` block?",
+          "options": [
+            "Dereferencing a raw pointer",
+            "Calling an unsafe function",
+            "Bypassing the borrow checker's rules",
+            "Implementing an unsafe trait"
+          ],
+          "answerIndex": 2,
+          "explanation": "unsafe grants five specific abilities; it does not disable borrow checking or type checking. Violating the aliasing rules inside unsafe code is undefined behaviour, not permitted.",
+          "difficulty": "medium",
+          "tags": [
+            "unsafe"
+          ]
+        },
+        {
+          "id": "qd6",
+          "type": "mcq",
+          "prompt": "What does macro hygiene guarantee for identifiers a macro introduces?",
+          "options": [
+            "They are always public",
+            "They cannot accidentally capture or shadow call-site identifiers",
+            "They are evaluated at runtime",
+            "They are renamed to __macro_internal"
+          ],
+          "answerIndex": 1,
+          "explanation": "Hygiene gives macro-introduced identifiers a distinct syntax context, so a temporary named tmp inside the macro cannot collide with the caller's tmp.",
+          "difficulty": "hard",
+          "tags": [
+            "macros"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "q-tokio",
+      "tier": "tokio",
+      "title": "Tokio Track Check",
+      "moduleIds": [
+        "t1-runtime-and-scheduling",
+        "t2-tasks-and-structured-concurrency",
+        "t3-channels-and-backpressure",
+        "t4-select-timeouts-and-cancellation",
+        "t5-testing-and-observability"
+      ],
+      "questions": [
+        {
+          "id": "qt1",
+          "type": "mcq",
+          "prompt": "What does `#[tokio::main]` build by default?",
+          "options": [
+            "A current-thread runtime",
+            "A multi-thread runtime with one worker per available core",
+            "A blocking pool with no scheduler",
+            "A runtime per spawned task"
+          ],
+          "answerIndex": 1,
+          "explanation": "The macro expands to a multi-thread Builder with enable_all and block_on. Use flavor = \"current_thread\" when you want determinism or a single-threaded process.",
+          "difficulty": "easy",
+          "tags": [
+            "runtime"
+          ]
+        },
+        {
+          "id": "qt2",
+          "type": "mcq",
+          "prompt": "A task runs a 500 ms CPU loop with no awaits. What happens to other tasks on the same worker?",
+          "options": [
+            "They are preempted by the scheduler",
+            "They are starved until the loop yields or finishes",
+            "They move to another worker automatically",
+            "The runtime panics"
+          ],
+          "answerIndex": 1,
+          "explanation": "Tokio is cooperative: a task only yields at await points. A CPU loop pins its worker, so the work belongs in spawn_blocking or a separate thread pool.",
+          "difficulty": "medium",
+          "tags": [
+            "runtime",
+            "scheduling"
+          ]
+        },
+        {
+          "id": "qt3",
+          "type": "mcq",
+          "prompt": "Why prefer JoinSet over detached tokio::spawn for a fan-out?",
+          "options": [
+            "It is faster",
+            "It owns its tasks, surfaces panics, and aborts the rest when dropped",
+            "It allows non-Send futures",
+            "It avoids the runtime entirely"
+          ],
+          "answerIndex": 1,
+          "explanation": "JoinSet gives structured concurrency: results and panics are collected, and dropping the set cancels outstanding work instead of leaking it.",
+          "difficulty": "medium",
+          "tags": [
+            "tasks"
+          ]
+        },
+        {
+          "id": "qt4",
+          "type": "scenario",
+          "prompt": "A service uses an unbounded mpsc channel between a fast producer and a slow consumer. What is the likely failure?",
+          "options": [
+            "Deadlock on send",
+            "Unbounded memory growth until the process is killed",
+            "The consumer panics with a lag error",
+            "The runtime refuses to start"
+          ],
+          "answerIndex": 1,
+          "explanation": "An unbounded channel never applies backpressure, so the queue absorbs the entire production rate. A bounded channel parks the producer instead.",
+          "difficulty": "medium",
+          "tags": [
+            "channels",
+            "backpressure"
+          ]
+        },
+        {
+          "id": "qt5",
+          "type": "mcq",
+          "prompt": "Which operation is NOT cancellation-safe when dropped mid-flight?",
+          "options": [
+            "tokio::time::sleep",
+            "mpsc::Receiver::recv",
+            "A partially completed write_all",
+            "TcpListener::accept"
+          ],
+          "answerIndex": 2,
+          "explanation": "Dropping a write_all loses track of bytes already written, so a retry can duplicate or corrupt the stream. Sleep, recv, and accept either complete or do nothing.",
+          "difficulty": "hard",
+          "tags": [
+            "cancellation"
+          ]
+        },
+        {
+          "id": "qt6",
+          "type": "code-output",
+          "prompt": "What does `#[tokio::test(start_paused = true)]` change about a test that sleeps for 30 seconds?",
+          "options": [
+            "It skips the sleep entirely, so the code after it never runs",
+            "It uses a virtual clock that advances instantly when all tasks are idle",
+            "It runs the test on a background thread",
+            "It reduces the sleep to 1 ms"
+          ],
+          "answerIndex": 1,
+          "explanation": "Paused time replaces the clock: the runtime jumps to the next timer deadline when nothing else is runnable, so the sleep completes immediately and deterministically.",
+          "difficulty": "medium",
+          "tags": [
+            "testing"
+          ]
+        }
+      ]
+    }
+  ]
+}

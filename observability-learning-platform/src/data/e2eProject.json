@@ -1,0 +1,454 @@
+{
+  "meta": {
+    "topic": "Microservices Observability and Logging",
+    "slug": "observability",
+    "title": "Capstone: pick, build, and prove an observability stack for a polyglot shop by context"
+  },
+  "overview": "Start from measured context, not fashion. Instrument a small shop (Java orders/payments, Go stock, Node notify) with JSON logs, RED metrics, and OpenTelemetry traces. Run a collector that enriches, samples, and scrubs, then ship to Prometheus, Loki, and Tempo. Finish with linked alerts and a timed incident drill. The same app emit contract lets you swap to managed logs, OpenSearch, or an APM vendor by config when context changes.",
+  "architecture": {
+    "engine": "animated-svg",
+    "title": "Capstone architecture",
+    "steps": [
+      {
+        "label": "Emit",
+        "detail": "Services write JSON logs to stdout and OTLP spans/metrics to the collector. Trace ids ride on every signal."
+      },
+      {
+        "label": "Collect",
+        "detail": "Collector batches, adds version, tail-samples traces, and scrubs secrets. It never blocks user requests."
+      },
+      {
+        "label": "Store",
+        "detail": "Prometheus holds metrics, Loki holds label-indexed logs, Tempo holds sampled traces in object storage."
+      },
+      {
+        "label": "Correlate",
+        "detail": "Alert exemplar opens a trace; log derived field opens the same trace; waterfall names the slow hop."
+      },
+      {
+        "label": "Prove",
+        "detail": "A latency drill measures detect, locate, mitigate, and verify on the same queries that paged."
+      }
+    ],
+    "staticFrame": "Apps -> OTel collector -> Prometheus, Loki, Tempo -> Grafana with linked alert, trace, and logs."
+  },
+  "prerequisites": [
+    "Podman 5 or Docker with Compose; Prometheus 2.x, Loki 3.x, Tempo 2.x images",
+    "OpenTelemetry SDK or agent for Java, Go, Node",
+    "toxiproxy-cli for the latency drill",
+    "A small polyglot shop or the microservices capstone services to instrument"
+  ],
+  "steps": [
+    {
+      "n": 1,
+      "title": "Score your context and pick the stack",
+      "explain": "Measure log volume, query style, team size, retention law, and budget shape. Write the choice and the revisit trigger down. Example context here: a growing shop, 40 GB/day, label-led queries, no audit law yet.",
+      "commands": [
+        {
+          "label": "Measure one day of logs",
+          "linux": "du -sh /var/log/shop/ && wc -l /var/log/shop/*.log",
+          "windows": "Get-ChildItem C:\\shop\\*.log | Measure-Object Length -Sum"
+        }
+      ],
+      "files": [
+        {
+          "path": "docs/observability-choice.md",
+          "lang": "text",
+          "code": "# Context choice\n\nVolume: 40 GB/day, forecast 400 GB/day at 10x.\nQueries: label-led (service, level, trace_id), rare free text.\nTeam: 5 engineers, no dedicated platform person.\nLaw: none yet; revisit if payments rules apply.\nChoice: Prometheus + Loki + Tempo + Grafana, OpenTelemetry in apps.\nDay-one contract: JSON logs, shared fields, trace_id everywhere.\nRevisit trigger: 10x volume or first audit duty.\n"
+        },
+        {
+          "path": "README.md",
+          "lang": "text",
+          "code": "# Observability capstone\n\nSmall shop services emit JSON logs, Prometheus metrics, and OTel traces.\nA collector enriches and samples, then ships to Loki and Tempo.\nGrafana links metric alert -> trace exemplar -> log lines by trace_id.\n"
+        }
+      ],
+      "terminal": {
+        "welcome": "Measure volume in the simulator.",
+        "commands": [
+          {
+            "name": "Count log size",
+            "description": "Count log size",
+            "linux": "du -sh /var/log/shop/orders.log",
+            "windows": "Get-ChildItem C:\\shop\\orders.log | Select-Object Length",
+            "output": "4.2 GB/day projected"
+          },
+          {
+            "name": "Record the choice",
+            "description": "Record the choice",
+            "linux": "echo '40 GB/day, label-led -> Loki/Tempo/Prometheus'",
+            "windows": "echo '40 GB/day, label-led -> Loki/Tempo/Prometheus'",
+            "output": "choice recorded with revisit trigger"
+          }
+        ]
+      }
+    },
+    {
+      "n": 2,
+      "title": "Emit structured JSON logs with a shared field contract",
+      "explain": "Every service writes one JSON object per event to stdout. Shared fields: time, level, service, version, trace_id, span_id, outcome, duration_ms, domain ids. No secrets, no full bodies.",
+      "commands": [
+        {
+          "label": "Check JSON shape",
+          "linux": "jq -c . orders.json.log | head -3",
+          "windows": "Get-Content orders.json.log | Select-Object -First 3"
+        }
+      ],
+      "files": [
+        {
+          "path": "services/orders/log-fields.md",
+          "lang": "text",
+          "code": "# Shared log fields (all services, all languages)\n\ntime (RFC3339 UTC), level, service, version,\ntrace_id, span_id, outcome, duration_ms,\norder_id / customer_id when relevant.\nNever: passwords, tokens, Authorization header, card numbers, emails.\n"
+        },
+        {
+          "path": "services/orders/main.go",
+          "lang": "go",
+          "code": "package main\n\nimport \"log/slog\"\n\n// One JSON line per event. Ids come from request context.\nfunc logDone(r *Request, ms int64) {\n    slog.Info(\"order_done\", \"service\", \"orders\", \"version\", \"1.4.2\",\n        \"trace_id\", r.TraceID, \"order\", r.OrderID, \"outcome\", \"ok\", \"duration_ms\", ms)\n}\n"
+        },
+        {
+          "path": "services/payments/OrderDone.java",
+          "lang": "java",
+          "code": "// Java twin: same field names, same JSON shape.\nlog.info(\"payment_done\", kv(\"service\", \"payments\"),\n    kv(\"trace_id\", traceId), kv(\"order\", orderId), kv(\"outcome\", \"ok\"));\n"
+        }
+      ],
+      "terminal": {
+        "welcome": "Inspect JSON logs in the simulator.",
+        "commands": [
+          {
+            "name": "Sample lines",
+            "description": "Sample lines",
+            "linux": "head -3 orders.json.log",
+            "windows": "Get-Content orders.json.log | Select-Object -First 3",
+            "output": "{\"service\":\"orders\",\"outcome\":\"ok\",\"trace_id\":\"4f2a\"}"
+          },
+          {
+            "name": "Distinct traces",
+            "description": "Distinct traces",
+            "linux": "jq -r .trace_id orders.json.log | sort -u | head",
+            "windows": "(Get-Content orders.json.log | ConvertFrom-Json).trace_id | Sort-Object -Unique | Select-Object -First 5",
+            "output": "4f2a\n9c11"
+          }
+        ]
+      }
+    },
+    {
+      "n": 3,
+      "title": "Add RED metrics and a burn alert",
+      "explain": "Metrics answer how much and how fast. Add rate, errors, duration histograms, and saturation. Alert on error burn rate, not CPU. Link the alert to a dashboard and a log query.",
+      "commands": [
+        {
+          "label": "Read the error counter",
+          "linux": "curl -s localhost:9090/metrics | grep http_requests_total",
+          "windows": "curl.exe -s http://localhost:9090/metrics | Select-String http_requests_total"
+        }
+      ],
+      "files": [
+        {
+          "path": "prometheus/alerts.yml",
+          "lang": "yaml",
+          "code": "groups:\n  - name: shop-burn\n    rules:\n      - alert: FastBurn\n        expr: |\n          sum(rate(http_errors_total{service=\"orders\"}[5m]))\n          / sum(rate(http_requests_total{service=\"orders\"}[5m])) > 0.02\n        for: 5m\n        labels: {severity: page}\n        annotations:\n          runbook: \"docs/runbook.md#first-15-minutes\"\n          dashboard: \"grafana/shop-orders\"\n"
+        },
+        {
+          "path": "services/orders/metrics.md",
+          "lang": "text",
+          "code": "# RED per service\nRate: http_requests_total{service,status}\nErrors: same counter status=5xx, burn alert above\nDuration: http_duration_seconds histogram -> p95\nSaturation: queue depth gauge, DB pool waiting gauge\nLabels allowed: service, route, status. No user ids, no request ids.\n"
+        }
+      ],
+      "terminal": {
+        "welcome": "Query metrics in the simulator.",
+        "commands": [
+          {
+            "name": "Error ratio now",
+            "description": "Error ratio now",
+            "linux": "curl -s 'localhost:9090/api/v1/query?query=rate(http_errors_total[5m])'",
+            "windows": "curl.exe -s 'localhost:9090/api/v1/query?query=rate(http_errors_total[5m])'",
+            "output": "0.003 (normal under 0.005)"
+          },
+          {
+            "name": "p95 latency",
+            "description": "p95 latency",
+            "linux": "echo 'histogram_quantile(0.95, rate(http_duration_bucket[5m]))'",
+            "windows": "echo 'histogram_quantile(0.95, rate(http_duration_bucket[5m]))'",
+            "output": "p95 = 0.42s"
+          }
+        ]
+      }
+    },
+    {
+      "n": 4,
+      "title": "Instrument traces end to end with OpenTelemetry",
+      "explain": "Auto-instrument HTTP, DB, and Kafka libraries. Add manual spans for business steps. Propagate traceparent on every hop, including async consumers. Logs carry the same trace_id.",
+      "commands": [
+        {
+          "label": "Validate trace propagation",
+          "linux": "grep -h traceparent /var/log/shop/*.log | head",
+          "windows": "Select-String -Path C:\\shop\\*.log -Pattern traceparent | Select-Object -First 5"
+        }
+      ],
+      "files": [
+        {
+          "path": "services/orders/trace.md",
+          "lang": "text",
+          "code": "# Trace rules\n\nGateway mints trace_id. Every hop reads and writes traceparent.\nManual spans: place_order, reserve_stock, charge_payment.\nKafka producers inject context; consumers extract before handling.\nIf a hop drops propagation, add a test that fails the build.\n"
+        },
+        {
+          "path": "services/stock/reserve.go",
+          "lang": "go",
+          "code": "package main\n\n// Business step gets its own span under the handler span.\nctx, span := tracer.Start(ctx, \"reserve_stock\")\ndefer span.End()\nspan.SetAttributes(attribute.String(\"sku\", req.Sku))\n"
+        }
+      ],
+      "terminal": {
+        "welcome": "Follow one trace in the simulator.",
+        "commands": [
+          {
+            "name": "List spans of one trace",
+            "description": "List spans of one trace",
+            "linux": "grep 4f2a spans.log",
+            "windows": "Select-String 4f2a spans.log",
+            "output": "checkout 0ms, orders 10ms, payments 40ms, bank ERROR"
+          },
+          {
+            "name": "Name the slow hop",
+            "description": "Name the slow hop",
+            "linux": "echo 'payments owns 900 of 950ms'",
+            "windows": "echo 'payments owns 900 of 950ms'",
+            "output": "start at payments; bank timed out"
+          }
+        ]
+      }
+    },
+    {
+      "n": 5,
+      "title": "Run the collector pipeline to Loki and Tempo",
+      "explain": "Apps send OTLP to a local collector. It batches, adds service and version, scrubs secrets, and exports logs to Loki and traces to Tempo. Backends swap by config, not code.",
+      "commands": [
+        {
+          "label": "Validate collector config",
+          "linux": "otelcol-contrib validate --config collector.yaml",
+          "windows": "otelcol-contrib validate --config collector.yaml"
+        }
+      ],
+      "files": [
+        {
+          "path": "collector.yaml",
+          "lang": "yaml",
+          "code": "receivers:\n  otlp:\n    protocols: {grpc: {endpoint: 0.0.0.0:4317}, http: {endpoint: 0.0.0.0:4318}}\nprocessors:\n  - batch\n  - attributes:\n      actions:\n        - {key: service.version, value: \"1.4.2\", action: upsert}\n  - redaction:\n      blocked_values: [\"password\", \"authorization\", \"token\"]\nexporters:\n  otlp/tempo: {endpoint: tempo:4317}\n  loki: {endpoint: http://loki:3100/loki/api/v1/push}\nservice:\n  pipelines:\n    traces: {receivers: [otlp], processors: [batch], exporters: [otlp/tempo]}\n    logs: {receivers: [otlp], processors: [batch, redaction], exporters: [loki]}\n"
+        },
+        {
+          "path": "compose.yaml",
+          "lang": "yaml",
+          "code": "services:\n  collector: {image: otel/opentelemetry-collector-contrib:0.110.0, ports: [\"4317:4317\", \"4318:4318\"]}\n  loki: {image: grafana/loki:3.2.0, ports: [\"3100:3100\"]}\n  tempo: {image: grafana/tempo:2.6.0, ports: [\"3200:3200\"]}\n  prometheus: {image: prom/prometheus:v2.54.0, ports: [\"9090:9090\"]}\n  grafana: {image: grafana/grafana:11.2.0, ports: [\"3000:3000\"]}\n"
+        }
+      ],
+      "terminal": {
+        "welcome": "Validate and watch the collector in the simulator.",
+        "commands": [
+          {
+            "name": "Validate config",
+            "description": "Validate config",
+            "linux": "otelcol-contrib validate --config collector.yaml",
+            "windows": "otelcol-contrib validate --config collector.yaml",
+            "output": "config accepted: 2 pipelines"
+          },
+          {
+            "name": "Receiver counters",
+            "description": "Receiver counters",
+            "linux": "curl -s localhost:8888/metrics | grep otelcol_receiver_accepted",
+            "windows": "curl.exe -s http://localhost:8888/metrics | Select-String otelcol_receiver",
+            "output": "accepted_spans rising, no drops"
+          }
+        ]
+      }
+    },
+    {
+      "n": 6,
+      "title": "Query by labels, then link logs to traces",
+      "explain": "In Loki, filter by labels first (service, level), then by text. Add a Grafana derived field so a log trace_id becomes a link to the Tempo trace. Verify one request across three services.",
+      "commands": [
+        {
+          "label": "Label query in Loki",
+          "linux": "curl -G -s localhost:3100/loki/api/v1/query_range --data-urlencode 'query={service=\"orders\",level=\"ERROR\"}'",
+          "windows": "curl.exe -G -s http://localhost:3100/loki/api/v1/query_range --data-urlencode 'query={service=\"orders\",level=\"ERROR\"}'"
+        }
+      ],
+      "files": [
+        {
+          "path": "grafana/derived-fields.yaml",
+          "lang": "yaml",
+          "code": "# Loki datasource derived field: log text -> trace link\nderivedFields:\n  - name: TraceId\n    matcher: {regex: '\"trace_id\":\"([a-f0-9]+)\"'}\n    url: \"http://localhost:3000/a/grafana-exemplars-app/explore?traceId=$${1}\"\n"
+        },
+        {
+          "path": "docs/queries.md",
+          "lang": "text",
+          "code": "# Day-one queries\n\nErrors last hour: {service=\"orders\",level=\"ERROR\"}\nOne request: |= \"4f2a\"  (trace_id text)\nSlow calls: metrics p95 alert -> exemplar trace -> traces above\nFree text (rare): keep fields flat so label queries suffice\n"
+        }
+      ],
+      "terminal": {
+        "welcome": "Run label queries in the simulator.",
+        "commands": [
+          {
+            "name": "Errors by label",
+            "description": "Errors by label",
+            "linux": "curl -G -s localhost:3100/loki/api/v1/query_range --data-urlencode 'query={service=\"orders\"} |= \"payment_failed\"'",
+            "windows": "curl.exe -G -s http://localhost:3100/loki/api/v1/query_range --data-urlencode 'query={service=\"orders\"} |= \"payment_failed\"'",
+            "output": "3 lines with trace_id 4f2a"
+          },
+          {
+            "name": "Open linked trace",
+            "description": "Open linked trace",
+            "linux": "tempo-cli query trace-id 4f2a",
+            "windows": "tempo-cli query trace-id 4f2a",
+            "output": "3 spans, bank span ERROR timeout"
+          }
+        ]
+      }
+    },
+    {
+      "n": 7,
+      "title": "Sample traces, scrub secrets, tier retention",
+      "explain": "Tail-sample in the collector: keep errors and slow traces 100%, baseline 5%. Scrub at source and collector, prove with canary secrets in CI. Tier retention: logs 7d hot, traces 30d, metrics dual retention.",
+      "commands": [
+        {
+          "label": "Check sampling counters",
+          "linux": "curl -s localhost:8888/metrics | grep tail_sampling",
+          "windows": "curl.exe -s http://localhost:8888/metrics | Select-String tail_sampling"
+        }
+      ],
+      "files": [
+        {
+          "path": "collector-sampling.yaml",
+          "lang": "yaml",
+          "code": "processors:\n  tail_sampling:\n    policies:\n      - {name: errors, type: status_code, status_codes: [ERROR]}\n      - {name: slow, type: latency, threshold_ms: 500}\n      - {name: baseline, type: probabilistic, sampling_percentage: 5}\n# Shed order under load: debug logs first, info next, errors last. Never block requests.\n"
+        },
+        {
+          "path": "retention.md",
+          "lang": "text",
+          "code": "# Retention and cost tiers\n\nLogs: 7 days hot in Loki, then drop (debug 1 day).\nTraces: 30 days in Tempo object storage, tail-sampled.\nMetrics: 15s resolution 14 days, 5m downsampled 90 days.\nWatch weekly: series count, GB/day, top talker services.\nLabels allowed on metrics: service, route, status only.\n"
+        },
+        {
+          "path": "ci/canary-scan.sh",
+          "lang": "bash",
+          "code": "#!/bin/sh\n# Planted canary must never reach log files or indexes.\ngrep -R \"CANARY_SECRET\" logs/ && exit 1 || echo \"canary clean\"\n"
+        }
+      ],
+      "terminal": {
+        "welcome": "Prove sampling and scrubbing in the simulator.",
+        "commands": [
+          {
+            "name": "Sampling counters",
+            "description": "Sampling counters",
+            "linux": "curl -s localhost:8888/metrics | grep tail_sampling",
+            "windows": "curl.exe -s http://localhost:8888/metrics | Select-String tail_sampling",
+            "output": "kept_error=812 kept_slow=301 baseline=420 dropped=91k"
+          },
+          {
+            "name": "Canary scan",
+            "description": "Canary scan",
+            "linux": "grep -R CANARY_SECRET logs/ || echo clean",
+            "windows": "Select-String -Path logs\\* -Pattern CANARY_SECRET; echo clean",
+            "output": "canary clean"
+          }
+        ]
+      }
+    },
+    {
+      "n": 8,
+      "title": "Dashboards, alerts, and an incident drill",
+      "explain": "Link every alert to dashboard, log query, runbook, and recent deploys. Run a drill: inject bank latency, time detect/locate/mitigate, verify on the same query that paged. Update the runbook the same day.",
+      "commands": [
+        {
+          "label": "Inject bank latency for the drill",
+          "linux": "toxiproxy-cli toxic add bank -t latency -a latency=800",
+          "windows": "toxiproxy-cli toxic add bank -t latency -a latency=800"
+        }
+      ],
+      "files": [
+        {
+          "path": "docs/runbook.md",
+          "lang": "text",
+          "code": "# First 15 minutes\n\n1. Confirm: error burn ratio and saturation on dashboard.\n2. Scope: service, version, region fields in logs.\n3. Locate: exemplar trace -> waterfall -> slow/error span.\n4. Mitigate: rollback bad version, shed retries, lower rate limit.\n5. Verify: burn ratio under 0.5% for 10 minutes, same query.\n\n## Drill notes\nInject latency with toxiproxy. Record detect/locate/mitigate times.\nFix one finding into the runbook before closing the drill.\n"
+        },
+        {
+          "path": "grafana/shop-orders.md",
+          "lang": "text",
+          "code": "# Dashboard panels per service\nRate, error ratio, p95 duration, saturation (queue + pool).\nEach panel links: exemplar trace, Loki query outcome=payment_failed,\nrunbook anchor, deploy markers (version field).\n"
+        }
+      ],
+      "terminal": {
+        "welcome": "Run the drill in the simulator.",
+        "commands": [
+          {
+            "name": "Arm latency toxic",
+            "description": "Arm latency toxic",
+            "linux": "toxiproxy-cli toxic add bank -t latency -a latency=800",
+            "windows": "toxiproxy-cli toxic add bank -t latency -a latency=800",
+            "output": "bank proxy: latency 800ms armed"
+          },
+          {
+            "name": "Watch burn query",
+            "description": "Watch burn query",
+            "linux": "curl -s 'localhost:9090/api/v1/query?query=rate(http_errors_total[5m])'",
+            "windows": "curl.exe -s 'localhost:9090/api/v1/query?query=rate(http_errors_total[5m])'",
+            "output": "spike during drill, then green after fix"
+          },
+          {
+            "name": "Remove fault and verify",
+            "description": "Remove fault and verify",
+            "linux": "toxiproxy-cli toxic remove bank latency",
+            "windows": "toxiproxy-cli toxic remove bank latency",
+            "output": "removed; burn back under 0.5% for 10m"
+          }
+        ]
+      }
+    }
+  ],
+  "tree": "shop-observability/\n├── docs/ (observability-choice.md, queries.md, runbook.md, retention.md)\n├── collector.yaml + collector-sampling.yaml\n├── compose.yaml (collector, loki, tempo, prometheus, grafana)\n├── services/ (orders Java, stock Go, notify Node)\n├── prometheus/alerts.yml\n├── grafana/derived-fields.yaml\n└── ci/canary-scan.sh",
+  "config": [
+    {
+      "path": ".env.example",
+      "lang": "bash",
+      "code": "# Copy per environment. Real secrets never enter source control.\nOTEL_EXPORTER_OTLP_ENDPOINT=http://collector:4318\nLOKI_URL=http://loki:3100\nTEMPO_URL=http://tempo:3200\nPROMETHEUS_URL=http://prometheus:9090\n"
+    },
+    {
+      "path": "compose.yaml",
+      "lang": "yaml",
+      "code": "services:\n  collector: {image: otel/opentelemetry-collector-contrib:0.110.0, ports: [\"4317:4317\", \"4318:4318\"]}\n  loki: {image: grafana/loki:3.2.0, ports: [\"3100:3100\"]}\n  tempo: {image: grafana/tempo:2.6.0, ports: [\"3200:3200\"]}\n  prometheus: {image: prom/prometheus:v2.54.0, ports: [\"9090:9090\"]}\n  grafana: {image: grafana/grafana:11.2.0, ports: [\"3000:3000\"]}\n"
+    }
+  ],
+  "deploymentChecklist": [
+    "Context scored: GB/day, query style, team, law, revisit trigger written down",
+    "JSON field contract and allowed metric labels enforced in CI",
+    "Trace propagation tests pass for sync and async hops",
+    "Collector tail-sampling keeps errors/slow; shed order documented",
+    "Canary secret scan clean in logs and indexes",
+    "Alerts link dashboard, log query, runbook, recent deploys",
+    "Retention tiers and weekly series/GB review scheduled"
+  ],
+  "failures": [
+    {
+      "symptom": "Alert fires but no trace opens",
+      "cause": "One hop drops traceparent, or exemplars are off on the histogram",
+      "fix": "Check propagation per hop with a failing build test; enable exemplars on the key histogram; fall back to log search by trace_id."
+    },
+    {
+      "symptom": "Log bill triples overnight",
+      "cause": "Debug leak in production or a new high-cardinality field indexed as a label",
+      "fix": "Rank services by GB/day, kill the debug leak, un-label the field, tier retention. Add a GB/day alert."
+    },
+    {
+      "symptom": "Error traces missing during an incident",
+      "cause": "Head sampling dropped the rare error traces",
+      "fix": "Switch to collector tail sampling: status_code ERROR policy plus latency policy, baseline 5%."
+    },
+    {
+      "symptom": "Secret appears in indexed logs",
+      "cause": "Mask only in the UI; a header or SQL param carried it",
+      "fix": "Mask at source, add collector redaction, rerun canary scan until clean, review access roles."
+    }
+  ],
+  "extensions": [
+    "Swap Loki exporters to managed cloud logs by collector config only, and compare cost at 10x volume",
+    "Add an OpenSearch tier for analyst free-text questions behind the same field contract",
+    "Add audit logging as a separate locked pipeline for payment actions",
+    "Run monthly game days: latency, pod kill, and a cardinality drill with timed first 15 minutes"
+  ]
+}

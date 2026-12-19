@@ -1,0 +1,21 @@
+{
+  "name": "design-patterns-learning-platform",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "description": "Three-tier interactive learning platform for design patterns and design principles in Java: SOLID, classic patterns, framework sources, refactoring, and anti-patterns.",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "build:standalone": "node scripts/build-standalone.mjs",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-react": "^4.3.4",
+    "vite": "^5.4.11"
+  }
+}

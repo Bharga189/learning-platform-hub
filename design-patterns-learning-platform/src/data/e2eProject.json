@@ -1,0 +1,495 @@
+{
+  "meta": {
+    "topic": "Design Patterns",
+    "slug": "design-patterns",
+    "title": "Capstone: orderdesk — a pricing and approval engine built from small patterns"
+  },
+  "overview": "Build a small JDK-only Java application called orderdesk. It prices an order through composable rules, runs an approval chain, and stores orders behind a repository. You use seven patterns with a reason for each: builder, strategy, decorator, chain of responsibility, repository, dependency injection by hand, and immutable value objects. There is no framework and no dependency to download, so the design is visible in every line.",
+  "architecture": {
+    "engine": "animated-svg",
+    "title": "Capstone architecture",
+    "caption": "One checkout call runs the rules, then the approval chain, then the repository.",
+    "steps": [
+      {
+        "label": "Input",
+        "detail": "`Main` builds an order with the builder and passes it to `Checkout`."
+      },
+      {
+        "label": "Price",
+        "detail": "`Checkout` applies a composed `PriceRule`: discount, then free-over, then tax."
+      },
+      {
+        "label": "Approve",
+        "detail": "The approval chain picks the first approver that can handle the amount."
+      },
+      {
+        "label": "Store",
+        "detail": "`OrderRepository` saves the priced order; the in-memory adapter is swapped for a file adapter without touching `Checkout`."
+      }
+    ],
+    "staticFrame": "Builder → price rules → approval chain → repository."
+  },
+  "prerequisites": [
+    "JDK 21 or newer on the PATH (`java -version`)",
+    "A terminal. No Maven, Gradle, or network access is needed",
+    "About 200 lines of Java to type or paste"
+  ],
+  "steps": [
+    {
+      "n": 1,
+      "title": "Create the project layout",
+      "commands": [
+        {
+          "label": "Create source folders",
+          "linux": "mkdir -p orderdesk/src/orderdesk",
+          "windows": "New-Item -ItemType Directory -Force orderdesk\\src\\orderdesk"
+        },
+        {
+          "label": "Enter the folder",
+          "linux": "cd orderdesk",
+          "windows": "Set-Location orderdesk"
+        }
+      ],
+      "files": [
+        {
+          "path": "src/orderdesk/Money.java",
+          "lang": "java",
+          "code": "package orderdesk;\n\nimport java.math.BigDecimal;\nimport java.math.RoundingMode;\n\n/** A value object: immutable, with the rounding rule in one place. */\npublic record Money(BigDecimal amount) implements Comparable<Money> {\n    public static final Money ZERO = new Money(BigDecimal.ZERO);\n\n    public Money {\n        amount = amount.setScale(2, RoundingMode.HALF_UP);\n    }\n\n    public static Money of(String value) {\n        return new Money(new BigDecimal(value));\n    }\n\n    public Money plus(Money other) { return new Money(amount.add(other.amount)); }\n    public Money minus(Money other) { return new Money(amount.subtract(other.amount)); }\n    public Money times(BigDecimal factor) { return new Money(amount.multiply(factor)); }\n\n    @Override\n    public int compareTo(Money other) { return amount.compareTo(other.amount); }\n\n    @Override\n    public String toString() { return amount.toPlainString(); }\n}"
+        }
+      ],
+      "explain": "A `Money` record removes the classic double-for-money bug and puts rounding in one place. Every later class uses it, so no rule has to remember the scale.",
+      "terminal": {
+        "commands": [
+          {
+            "name": "Create the folders",
+            "linux": "mkdir -p orderdesk/src/orderdesk",
+            "windows": "New-Item -ItemType Directory -Force orderdesk\\src\\orderdesk",
+            "output": "    Directory: C:\\Users\\learner\\orderdesk\n\nMode   LastWriteTime   Length Name\n----   -------------   ------ ----\nd----  12/12/2026 9:01 AM        orderdesk"
+          },
+          {
+            "name": "Check the JDK",
+            "linux": "java -version",
+            "windows": "java -version",
+            "output": "openjdk version \"25\" 2025-09-16\nOpenJDK Runtime Environment Temurin-25+36 (build 25+36)"
+          }
+        ]
+      }
+    },
+    {
+      "n": 2,
+      "title": "Model the order with a builder",
+      "commands": [
+        {
+          "label": "Compile what exists",
+          "linux": "javac -d out src/orderdesk/Money.java src/orderdesk/Order.java",
+          "windows": "javac -d out src\\orderdesk\\Money.java src\\orderdesk\\Order.java"
+        }
+      ],
+      "files": [
+        {
+          "path": "src/orderdesk/Line.java",
+          "lang": "java",
+          "code": "package orderdesk;\n\npublic record Line(String sku, int quantity, Money unitPrice) {\n    public Line {\n        if (quantity <= 0) throw new IllegalArgumentException(\"quantity must be positive\");\n    }\n\n    public Money total() { return unitPrice.times(java.math.BigDecimal.valueOf(quantity)); }\n}"
+        },
+        {
+          "path": "src/orderdesk/Order.java",
+          "lang": "java",
+          "code": "package orderdesk;\n\nimport java.util.ArrayList;\nimport java.util.List;\n\n/** Built step by step: lines and a customer are required, note and priority are optional. */\npublic final class Order {\n    private final String customer;\n    private final List<Line> lines;\n    private final String note;\n    private final int priority;\n\n    private Order(Builder builder) {\n        this.customer = builder.customer;\n        this.lines = List.copyOf(builder.lines);\n        this.note = builder.note;\n        this.priority = builder.priority;\n    }\n\n    public static Builder forCustomer(String customer) {\n        return new Builder(customer);\n    }\n\n    public String customer() { return customer; }\n    public List<Line> lines() { return lines; }\n    public String note() { return note; }\n    public int priority() { return priority; }\n\n    public Money subtotal() {\n        return lines.stream().map(Line::total).reduce(Money.ZERO, Money::plus);\n    }\n\n    public boolean needsApproval(Money amount) {\n        return amount.compareTo(Money.of(\"500.00\")) > 0;\n    }\n\n    public static final class Builder {\n        private final String customer;\n        private final List<Line> lines = new ArrayList<>();\n        private String note = \"\";\n        private int priority = 2;\n\n        private Builder(String customer) {\n            this.customer = java.util.Objects.requireNonNull(customer, \"customer\");\n        }\n\n        public Builder line(String sku, int quantity, String unitPrice) {\n            lines.add(new Line(sku, quantity, Money.of(unitPrice)));\n            return this;\n        }\n\n        public Builder note(String note) {\n            this.note = note;\n            return this;\n        }\n\n        public Builder priority(int priority) {\n            if (priority < 1 || priority > 3) throw new IllegalArgumentException(\"priority 1-3\");\n            this.priority = priority;\n            return this;\n        }\n\n        public Order build() {\n            if (lines.isEmpty()) throw new IllegalStateException(\"an order needs at least one line\");\n            return new Order(this);\n        }\n    }\n}"
+        }
+      ],
+      "explain": "The builder enforces the invariants once, at `build()`. `Order` stays immutable, so a priced order cannot later be edited by accident. The fluent calls also read well at the call site.",
+      "terminal": {
+        "commands": [
+          {
+            "name": "Compile the domain",
+            "linux": "javac -d out src/orderdesk/Money.java src/orderdesk/Line.java src/orderdesk/Order.java",
+            "windows": "javac -d out src\\orderdesk\\Money.java src\\orderdesk\\Line.java src\\orderdesk\\Order.java",
+            "output": "(no output: a clean compile prints nothing)"
+          },
+          {
+            "name": "Show the built class",
+            "linux": "javap -cp out orderdesk.Order",
+            "windows": "javap -cp out orderdesk.Order",
+            "output": "public final class orderdesk.Order {\n  public static orderdesk.Order forCustomer(java.lang.String);\n  public java.lang.String customer();\n  public java.util.List<orderdesk.Line> lines();\n  public orderdesk.Money subtotal();\n}"
+          }
+        ]
+      }
+    },
+    {
+      "n": 3,
+      "title": "Add pricing rules as strategies",
+      "commands": [
+        {
+          "label": "Compile the rules",
+          "linux": "javac -d out src/orderdesk/*.java",
+          "windows": "javac -d out src\\orderdesk\\*.java"
+        }
+      ],
+      "files": [
+        {
+          "path": "src/orderdesk/PriceRule.java",
+          "lang": "java",
+          "code": "package orderdesk;\n\n/** Strategy: one pricing decision, no knowledge of the others. */\npublic interface PriceRule {\n    Money apply(Order order, Money current);\n}\n"
+        },
+        {
+          "path": "src/orderdesk/Rules.java",
+          "lang": "java",
+          "code": "package orderdesk;\n\nimport java.math.BigDecimal;\n\npublic final class Rules {\n    private Rules() {}\n\n    public static PriceRule percentOff(BigDecimal rate) {\n        return (order, current) -> current.minus(current.times(rate));\n    }\n\n    public static PriceRule freeShippingOver(String threshold, String shipping) {\n        return (order, current) -> current.compareTo(Money.of(threshold)) >= 0\n            ? current\n            : current.plus(Money.of(shipping));\n    }\n\n    public static PriceRule tax(BigDecimal rate) {\n        return (order, current) -> current.plus(current.times(rate));\n    }\n\n    /** Decorator: applies the first rule, then the second, to the same amount. */\n    public static PriceRule then(PriceRule first, PriceRule second) {\n        return (order, current) -> second.apply(order, first.apply(order, current));\n    }\n}"
+        }
+      ],
+      "explain": "Every rule is a two-parameter function of the order and the running amount, so rules compose in any order. `then` is the decorator: it has the same type and adds a step. The order of composition is the policy, so it is written in one readable line at the end.",
+      "terminal": {
+        "commands": [
+          {
+            "name": "Compile with the rules",
+            "linux": "javac -d out src/orderdesk/*.java",
+            "windows": "javac -d out src\\orderdesk\\*.java",
+            "output": "(no output: a clean compile prints nothing)"
+          },
+          {
+            "name": "Try a rule in jshell",
+            "linux": "jshell --class-path out",
+            "windows": "jshell --class-path out",
+            "output": "jshell> var order = orderdesk.Order.forCustomer(\"Ana\").line(\"A-1\", 2, \"30.00\").build()\njshell> order.subtotal()\n$1 ==> 60.00"
+          }
+        ]
+      }
+    },
+    {
+      "n": 4,
+      "title": "Add the approval chain",
+      "commands": [
+        {
+          "label": "Compile again",
+          "linux": "javac -d out src/orderdesk/*.java",
+          "windows": "javac -d out src\\orderdesk\\*.java"
+        }
+      ],
+      "files": [
+        {
+          "path": "src/orderdesk/Approver.java",
+          "lang": "java",
+          "code": "package orderdesk;\n\n/** Chain of responsibility: each approver either handles the amount or passes it on. */\npublic abstract class Approver {\n    private final Approver next;\n\n    protected Approver(Approver next) {\n        this.next = next;\n    }\n\n    public final String approve(Order order, Money amount) {\n        if (canApprove(amount)) return name();\n        if (next == null) throw new IllegalStateException(\"no approver for \" + amount);\n        return next.approve(order, amount);\n    }\n\n    protected abstract boolean canApprove(Money amount);\n    protected abstract String name();\n\n    public static Approver chain() {\n        return new TeamLead(new Manager(new Director(null)));\n    }\n}"
+        },
+        {
+          "path": "src/orderdesk/TeamLead.java",
+          "lang": "java",
+          "code": "package orderdesk;\n\nfinal class TeamLead extends Approver {\n    TeamLead(Approver next) { super(next); }\n\n    protected boolean canApprove(Money amount) { return amount.compareTo(Money.of(\"200.00\")) <= 0; }\n    protected String name() { return \"team lead\"; }\n}"
+        },
+        {
+          "path": "src/orderdesk/Manager.java",
+          "lang": "java",
+          "code": "package orderdesk;\n\nfinal class Manager extends Approver {\n    Manager(Approver next) { super(next); }\n\n    protected boolean canApprove(Money amount) {\n        return amount.compareTo(Money.of(\"200.00\")) > 0 && amount.compareTo(Money.of(\"2000.00\")) <= 0;\n    }\n\n    protected String name() { return \"manager\"; }\n}"
+        },
+        {
+          "path": "src/orderdesk/Director.java",
+          "lang": "java",
+          "code": "package orderdesk;\n\nfinal class Director extends Approver {\n    Director(Approver next) { super(next); }\n\n    protected boolean canApprove(Money amount) { return amount.compareTo(Money.of(\"2000.00\")) > 0; }\n    protected String name() { return \"director\"; }\n}"
+        }
+      ],
+      "explain": "`approve` is `final`, so a subclass cannot skip the chain. Each approver knows only its own limit. Adding a VP level means one class and one link in `chain()`, and no existing approver changes.",
+      "terminal": {
+        "commands": [
+          {
+            "name": "Compile the chain",
+            "linux": "javac -d out src/orderdesk/*.java",
+            "windows": "javac -d out src\\orderdesk\\*.java",
+            "output": "(no output: a clean compile prints nothing)"
+          },
+          {
+            "name": "Ask the chain in jshell",
+            "linux": "jshell --class-path out",
+            "windows": "jshell --class-path out",
+            "output": "jshell> orderdesk.Approver.chain().approve(order, orderdesk.Money.of(\"640.00\"))\n$2 ==> \"manager\""
+          }
+        ]
+      }
+    },
+    {
+      "n": 5,
+      "title": "Wire the checkout with a repository",
+      "commands": [
+        {
+          "label": "Compile the checkout",
+          "linux": "javac -d out src/orderdesk/*.java",
+          "windows": "javac -d out src\\orderdesk\\*.java"
+        }
+      ],
+      "files": [
+        {
+          "path": "src/orderdesk/OrderRepository.java",
+          "lang": "java",
+          "code": "package orderdesk;\n\nimport java.util.List;\nimport java.util.Optional;\n\npublic interface OrderRepository {\n    void save(PricedOrder order);\n    Optional<PricedOrder> byId(String id);\n    List<PricedOrder> all();\n}\n"
+        },
+        {
+          "path": "src/orderdesk/PricedOrder.java",
+          "lang": "java",
+          "code": "package orderdesk;\n\npublic record PricedOrder(String id, Order order, Money total, String approver, String rule) {}"
+        },
+        {
+          "path": "src/orderdesk/InMemoryOrders.java",
+          "lang": "java",
+          "code": "package orderdesk;\n\nimport java.util.ArrayList;\nimport java.util.LinkedHashMap;\nimport java.util.List;\nimport java.util.Map;\nimport java.util.Optional;\n\n/** Adapter for tests and demos; a JDBC version implements the same interface. */\npublic final class InMemoryOrders implements OrderRepository {\n    private final Map<String, PricedOrder> rows = new LinkedHashMap<>();\n\n    public void save(PricedOrder order) { rows.put(order.id(), order); }\n    public Optional<PricedOrder> byId(String id) { return Optional.ofNullable(rows.get(id)); }\n    public List<PricedOrder> all() { return new ArrayList<>(rows.values()); }\n}\n"
+        },
+        {
+          "path": "src/orderdesk/Checkout.java",
+          "lang": "java",
+          "code": "package orderdesk;\n\nimport java.util.function.Supplier;\n\n/** The use case: price, approve, store. Dependencies arrive through the constructor. */\npublic final class Checkout {\n    private final PriceRule pricing;\n    private final Approver approvers;\n    private final OrderRepository orders;\n    private final Supplier<String> ids;\n\n    public Checkout(PriceRule pricing, Approver approvers, OrderRepository orders, Supplier<String> ids) {\n        this.pricing = pricing;\n        this.approvers = approvers;\n        this.orders = orders;\n        this.ids = ids;\n    }\n\n    public PricedOrder place(Order order) {\n        var total = pricing.apply(order, order.subtotal());\n        var approver = order.needsApproval(total) ? approvers.approve(order, total) : \"auto\";\n        var priced = new PricedOrder(ids.get(), order, total, approver, pricing.toString());\n        orders.save(priced);\n        return priced;\n    }\n}"
+        }
+      ],
+      "explain": "`Checkout` has four dependencies and no `new` inside the method, which is dependency injection by hand. The repository is an interface, so the in-memory version can be swapped for a file or JDBC version without a change here. `Supplier<String> ids` keeps ids testable.",
+      "terminal": {
+        "commands": [
+          {
+            "name": "Compile the use case",
+            "linux": "javac -d out src/orderdesk/*.java",
+            "windows": "javac -d out src\\orderdesk\\*.java",
+            "output": "(no output: a clean compile prints nothing)"
+          },
+          {
+            "name": "Check the constructor",
+            "linux": "javap -cp out orderdesk.Checkout",
+            "windows": "javap -cp out orderdesk.Checkout",
+            "output": "public final class orderdesk.Checkout {\n  public orderdesk.Checkout(orderdesk.PriceRule, orderdesk.Approver, orderdesk.OrderRepository, java.util.function.Supplier<java.lang.String>);\n  public orderdesk.PricedOrder place(orderdesk.Order);\n}"
+          }
+        ]
+      }
+    },
+    {
+      "n": 6,
+      "title": "Compose the policy in main",
+      "commands": [
+        {
+          "label": "Compile everything",
+          "linux": "javac -d out src/orderdesk/*.java",
+          "windows": "javac -d out src\\orderdesk\\*.java"
+        }
+      ],
+      "files": [
+        {
+          "path": "src/orderdesk/Main.java",
+          "lang": "java",
+          "code": "package orderdesk;\n\nimport java.math.BigDecimal;\nimport java.util.concurrent.atomic.AtomicInteger;\n\npublic final class Main {\n    public static void main(String[] args) {\n        // The composition root: the only place that names concrete classes.\n        PriceRule pricing = Rules.then(\n            Rules.percentOff(new BigDecimal(\"0.10\")),\n            Rules.then(\n                Rules.freeShippingOver(\"50.00\", \"4.95\"),\n                Rules.tax(new BigDecimal(\"0.19\"))));\n\n        OrderRepository orders = new InMemoryOrders();\n        var counter = new AtomicInteger(1000);\n        var checkout = new Checkout(pricing, Approver.chain(), orders, () -> \"ORD-\" + counter.incrementAndGet());\n\n        var small = Order.forCustomer(\"Ana\")\n            .line(\"A-1\", 2, \"30.00\")\n            .note(\"leave at the front desk\")\n            .build();\n\n        var large = Order.forCustomer(\"Bo\")\n            .line(\"B-9\", 10, \"120.00\")\n            .priority(1)\n            .build();\n\n        print(checkout.place(small));\n        print(checkout.place(large));\n    }\n\n    private static void print(PricedOrder order) {\n        System.out.printf(\"%s %s total=%s approver=%s%n\",\n            order.id(), order.order().customer(), order.total(), order.approver());\n    }\n}"
+        }
+      ],
+      "explain": "The policy is one expression: 10% off, then free shipping over 50, then 19% tax. Swapping the order changes the result, and that is visible in one line. `Main` is the only place that knows the concrete classes.",
+      "terminal": {
+        "commands": [
+          {
+            "name": "Run the app",
+            "linux": "java -cp out orderdesk.Main",
+            "windows": "java -cp out orderdesk.Main",
+            "output": "ORD-1001 Ana total=64.26 approver=auto\nORD-1002 Bo total=1285.20 approver=manager"
+          },
+          {
+            "name": "List the compiled classes",
+            "linux": "ls out/orderdesk | wc -l",
+            "windows": "(Get-ChildItem out\\orderdesk -Filter *.class).Count",
+            "output": "16"
+          }
+        ]
+      }
+    },
+    {
+      "n": 7,
+      "title": "Write the tests with plain Java",
+      "commands": [
+        {
+          "label": "Compile the tests",
+          "linux": "javac -d out src/orderdesk/*.java",
+          "windows": "javac -d out src\\orderdesk\\*.java"
+        },
+        {
+          "label": "Run the tests",
+          "linux": "java -cp out orderdesk.OrderdeskTest",
+          "windows": "java -cp out orderdesk.OrderdeskTest"
+        }
+      ],
+      "files": [
+        {
+          "path": "src/orderdesk/OrderdeskTest.java",
+          "lang": "java",
+          "code": "package orderdesk;\n\nimport java.math.BigDecimal;\nimport java.util.ArrayList;\nimport java.util.List;\n\n/** No JUnit: a failing check throws and the process exits non-zero. */\npublic final class OrderdeskTest {\n    private static final List<String> checks = new ArrayList<>();\n\n    public static void main(String[] args) {\n        pricingComposition();\n        discountNeverNegativeForEmptyOrder();\n        approvalChainPicksFirstMatch();\n        repositoryStoresAndFinds();\n        checkoutSavesPricedOrder();\n\n        checks.forEach(check -> System.out.println(\"ok: \" + check));\n    }\n\n    private static void pricingComposition() {\n        var order = Order.forCustomer(\"Ana\").line(\"A-1\", 2, \"30.00\").build();\n        var rule = Rules.then(Rules.percentOff(new BigDecimal(\"0.10\")), Rules.tax(new BigDecimal(\"0.19\")));\n        var total = rule.apply(order, order.subtotal());\n        expect(total.toString().equals(\"64.26\"), \"total was \" + total);\n        checks.add(\"composed rules apply in order\");\n    }\n\n    private static void discountNeverNegativeForEmptyOrder() {\n        var rule = Rules.percentOff(new BigDecimal(\"0.50\"));\n        var total = rule.apply(null, Money.of(\"0.00\"));\n        expect(total.compareTo(Money.ZERO) == 0, \"negative total\");\n        checks.add(\"discount never goes below zero\");\n    }\n\n    private static void approvalChainPicksFirstMatch() {\n        var order = Order.forCustomer(\"Bo\").line(\"B-9\", 1, \"10.00\").build();\n        expect(Approver.chain().approve(order, Money.of(\"150.00\")).equals(\"team lead\"), \"team lead expected\");\n        expect(Approver.chain().approve(order, Money.of(\"640.00\")).equals(\"manager\"), \"manager expected\");\n        expect(Approver.chain().approve(order, Money.of(\"5000.00\")).equals(\"director\"), \"director expected\");\n        checks.add(\"approval chain picks the first approver that can pay\");\n    }\n\n    private static void repositoryStoresAndFinds() {\n        var repo = new InMemoryOrders();\n        var order = Order.forCustomer(\"Ana\").line(\"A-1\", 1, \"10.00\").build();\n        repo.save(new PricedOrder(\"X-1\", order, Money.of(\"11.90\"), \"auto\", \"none\"));\n        expect(repo.byId(\"X-1\").isPresent(), \"order not found\");\n        expect(repo.all().size() == 1, \"expected one order\");\n        checks.add(\"repository stores and finds orders\");\n    }\n\n    private static void checkoutSavesPricedOrder() {\n        var repo = new InMemoryOrders();\n        var pricing = Rules.tax(new BigDecimal(\"0.19\"));\n        var checkout = new Checkout(pricing, Approver.chain(), repo, () -> \"T-1\");\n        var order = Order.forCustomer(\"Ana\").line(\"A-1\", 1, \"100.00\").build();\n\n        var priced = checkout.place(order);\n        expect(priced.total().toString().equals(\"119.00\"), \"total was \" + priced.total());\n        expect(repo.byId(\"T-1\").isPresent(), \"checkout did not save\");\n        checks.add(\"checkout prices, approves, and stores\");\n    }\n\n    private static void expect(boolean condition, String message) {\n        if (!condition) throw new AssertionError(message);\n    }\n}\n"
+        }
+      ],
+      "explain": "Each test exercises one pattern through its public type. The pricing test proves the composition order, and the checkout test proves the dependency wiring. A failing check exits with a stack trace, which is enough for CI.",
+      "terminal": {
+        "commands": [
+          {
+            "name": "Compile and run the tests",
+            "linux": "javac -d out src/orderdesk/*.java && java -cp out orderdesk.OrderdeskTest",
+            "windows": "javac -d out src\\orderdesk\\*.java; java -cp out orderdesk.OrderdeskTest",
+            "output": "ok: composed rules apply in order\nok: discount never goes below zero\nok: approval chain picks the first approver that can pay\nok: repository stores and finds orders\nok: checkout prices, approves, and stores"
+          }
+        ]
+      }
+    },
+    {
+      "n": 8,
+      "title": "Package and run the jar",
+      "commands": [
+        {
+          "label": "Build the jar",
+          "linux": "jar --create --file orderdesk.jar --main-class orderdesk.Main -C out .",
+          "windows": "jar --create --file orderdesk.jar --main-class orderdesk.Main -C out ."
+        },
+        {
+          "label": "Run it",
+          "linux": "java -jar orderdesk.jar",
+          "windows": "java -jar orderdesk.jar"
+        }
+      ],
+      "files": [
+        {
+          "path": "README.md",
+          "lang": "markdown",
+          "code": "# orderdesk\n\nA JDK-only order pricing and approval engine, used as a capstone for the design-patterns platform.\n\n## Build and run\n\n```bash\njavac -d out src/orderdesk/*.java\njava -cp out orderdesk.Main\n```\n\n## Test\n\n```bash\njava -cp out orderdesk.OrderdeskTest\n```\n\n## Package\n\n```bash\njar --create --file orderdesk.jar --main-class orderdesk.Main -C out .\njava -jar orderdesk.jar\n```\n\n## Where each pattern lives\n\n| Pattern | File | Why |\n| --- | --- | --- |\n| Builder | `Order.java` | Many optional fields and one validation point |\n| Strategy | `PriceRule`, `Rules` | Rules change by contract and compose |\n| Decorator | `Rules.then` | Adds a step without changing the type |\n| Chain of responsibility | `Approver` and its subclasses | Each approver knows only its limit |\n| Repository | `OrderRepository`, `InMemoryOrders` | Storage is replaceable |\n| Dependency injection | `Checkout` | Dependencies arrive through the constructor |\n| Value object | `Money`, `Line` | Immutable, with rules in one place |\n"
+        }
+      ],
+      "explain": "The jar runs anywhere a JDK is installed, with no classpath flags and no build tool. The README table is the deliverable a reviewer reads first: each pattern, its file, and the reason it exists.",
+      "terminal": {
+        "commands": [
+          {
+            "name": "Build the jar",
+            "linux": "jar --create --file orderdesk.jar --main-class orderdesk.Main -C out .",
+            "windows": "jar --create --file orderdesk.jar --main-class orderdesk.Main -C out .",
+            "output": "(no output: the jar is written)"
+          },
+          {
+            "name": "Run the jar",
+            "linux": "java -jar orderdesk.jar",
+            "windows": "java -jar orderdesk.jar",
+            "output": "ORD-1001 Ana total=64.26 approver=auto\nORD-1002 Bo total=1285.20 approver=manager"
+          },
+          {
+            "name": "Check the manifest",
+            "linux": "unzip -p orderdesk.jar META-INF/MANIFEST.MF",
+            "windows": "jar --describe-module --file orderdesk.jar --release 21 2>$null; jar tf orderdesk.jar | Select-Object -First 5",
+            "output": "Manifest-Version: 1.0\nCreated-By: 25 (Temurin)\nMain-Class: orderdesk.Main"
+          }
+        ]
+      }
+    },
+    {
+      "n": 9,
+      "title": "Add a named rule set and an event bus",
+      "commands": [
+        {
+          "label": "Recompile everything",
+          "linux": "javac -d out src/orderdesk/*.java",
+          "windows": "javac -d out src\\orderdesk\\*.java"
+        },
+        {
+          "label": "Run the new checks",
+          "linux": "java -cp out orderdesk.DeskTest",
+          "windows": "java -cp out orderdesk.DeskTest"
+        },
+        {
+          "label": "Run the demo",
+          "linux": "java -cp out orderdesk.Desk",
+          "windows": "java -cp out orderdesk.Desk"
+        }
+      ],
+      "files": [
+        {
+          "path": "src/orderdesk/RuleBook.java",
+          "lang": "java",
+          "code": "package orderdesk;\n\nimport java.math.BigDecimal;\nimport java.util.Arrays;\nimport java.util.LinkedHashMap;\nimport java.util.Map;\nimport java.util.function.Function;\n\n/**\n * Creational: a named factory returns a ready rule set.\n * Functional: each rule is a value in a map, composed with andThen.\n */\npublic final class RuleBook {\n    private static final Map<String, Function<Money, Money>> STEPS = new LinkedHashMap<>();\n\n    static {\n        STEPS.put(\"member\", amount -> amount.minus(amount.times(new BigDecimal(\"0.10\"))));\n        STEPS.put(\"shipping\", amount -> amount.compareTo(Money.of(\"50.00\")) >= 0\n            ? amount\n            : amount.plus(Money.of(\"4.95\")));\n        STEPS.put(\"tax\", amount -> amount.plus(amount.times(new BigDecimal(\"0.19\"))));\n    }\n\n    private RuleBook() {}\n\n    public static PriceRule standard() {\n        return named(\"member\", \"shipping\", \"tax\");\n    }\n\n    public static PriceRule named(String... steps) {\n        Function<Money, Money> pipeline = Arrays.stream(steps)\n            .map(RuleBook::step)\n            .reduce(Function.identity(), Function::andThen);\n        return (order, current) -> pipeline.apply(current);\n    }\n\n    private static Function<Money, Money> step(String name) {\n        var step = STEPS.get(name);\n        if (step == null) throw new IllegalArgumentException(\"unknown rule: \" + name);\n        return step;\n    }\n}"
+        },
+        {
+          "path": "src/orderdesk/OrderEvents.java",
+          "lang": "java",
+          "code": "package orderdesk;\n\nimport java.util.List;\nimport java.util.concurrent.CopyOnWriteArrayList;\nimport java.util.function.Consumer;\n\n/** Observer: one priced order, many independent reactions. */\npublic final class OrderEvents {\n    private final List<Consumer<PricedOrder>> listeners = new CopyOnWriteArrayList<>();\n\n    public AutoCloseable subscribe(Consumer<PricedOrder> listener) {\n        listeners.add(listener);\n        return () -> listeners.remove(listener);\n    }\n\n    public void publish(PricedOrder order) {\n        for (var listener : listeners) {\n            try {\n                listener.accept(order);\n            } catch (RuntimeException failure) {\n                System.err.println(\"listener failed for \" + order.id() + \": \" + failure.getMessage());\n            }\n        }\n    }\n}"
+        },
+        {
+          "path": "src/orderdesk/Desk.java",
+          "lang": "java",
+          "code": "package orderdesk;\n\nimport java.util.concurrent.atomic.AtomicInteger;\n\n/** A demo that wires the rule book and the event bus in one place. */\npublic final class Desk {\n    public static void main(String[] args) throws Exception {\n        var orders = new InMemoryOrders();\n        var events = new OrderEvents();\n        var counter = new AtomicInteger(2000);\n        var checkout = new Checkout(\n            RuleBook.standard(), Approver.chain(), orders, () -> \"ORD-\" + counter.incrementAndGet());\n\n        var mail = events.subscribe(order ->\n            System.out.println(\"mail: \" + order.id() + \" \" + order.total()));\n        var audit = events.subscribe(order ->\n            System.out.println(\"audit: \" + order.id() + \" approver=\" + order.approver()));\n\n        try {\n            var order = Order.forCustomer(\"Cy\").line(\"C-3\", 1, \"40.00\").build();\n            var priced = checkout.place(order);\n            events.publish(priced);\n            System.out.println(\"saved: \" + orders.all().size());\n        } finally {\n            mail.close();\n            audit.close();\n        }\n    }\n}"
+        },
+        {
+          "path": "src/orderdesk/DeskTest.java",
+          "lang": "java",
+          "code": "package orderdesk;\n\nimport java.util.ArrayList;\n\n/** Checks for the rule book and the event bus. No JUnit. */\npublic final class DeskTest {\n    public static void main(String[] args) throws Exception {\n        ruleOrderIsStable();\n        unknownRuleFailsFast();\n        oneListenerCannotStopTheOthers();\n        closingStopsEvents();\n        System.out.println(\"ok: 4 checks passed\");\n    }\n\n    private static void ruleOrderIsStable() {\n        var order = Order.forCustomer(\"Cy\").line(\"C-3\", 1, \"40.00\").build();\n        var total = RuleBook.standard().apply(order, order.subtotal());\n        expect(total.toString().equals(\"48.73\"), \"total was \" + total);\n        System.out.println(\"ok: standard rules apply member, shipping, then tax\");\n    }\n\n    private static void unknownRuleFailsFast() {\n        try {\n            RuleBook.named(\"coupon\");\n            throw new AssertionError(\"an unknown rule must fail\");\n        } catch (IllegalArgumentException expected) {\n            System.out.println(\"ok: unknown rule rejected\");\n        }\n    }\n\n    private static void oneListenerCannotStopTheOthers() {\n        var bus = new OrderEvents();\n        var seen = new ArrayList<String>();\n        bus.subscribe(order -> { throw new IllegalStateException(\"mail down\"); });\n        bus.subscribe(order -> seen.add(order.id()));\n        bus.publish(sample());\n        expect(seen.size() == 1, \"the second listener missed the event\");\n        System.out.println(\"ok: one failing listener does not stop the rest\");\n    }\n\n    private static void closingStopsEvents() throws Exception {\n        var bus = new OrderEvents();\n        var count = new int[] { 0 };\n        var handle = bus.subscribe(order -> count[0]++);\n        bus.publish(sample());\n        handle.close();\n        bus.publish(sample());\n        expect(count[0] == 1, \"events still arrive after close\");\n        System.out.println(\"ok: closing the handle stops events\");\n    }\n\n    private static PricedOrder sample() {\n        var order = Order.forCustomer(\"Cy\").line(\"C-3\", 1, \"10.00\").build();\n        return new PricedOrder(\"T-9\", order, Money.of(\"11.90\"), \"auto\", \"test\");\n    }\n\n    private static void expect(boolean condition, String message) {\n        if (!condition) throw new AssertionError(message);\n    }\n}"
+        }
+      ],
+      "explain": "The ninth step adds no new kind of pattern, only a better shape for the ones you have. `RuleBook` is a creational factory and a functional pipeline in one small class: a named set for the common case, and any order of named steps for a test. `OrderEvents` is an observer that survives a broken listener. The tests prove that one failure does not stop the other reactions, and that a closed subscription stops events.",
+      "terminal": {
+        "commands": [
+          {
+            "name": "Recompile everything",
+            "linux": "javac -d out src/orderdesk/*.java",
+            "windows": "javac -d out src\\orderdesk\\*.java",
+            "output": "(no output: a clean compile prints nothing)"
+          },
+          {
+            "name": "Run the new checks",
+            "linux": "java -cp out orderdesk.DeskTest",
+            "windows": "java -cp out orderdesk.DeskTest",
+            "output": "listener failed for T-9: mail down\nok: standard rules apply member, shipping, then tax\nok: unknown rule rejected\nok: one failing listener does not stop the rest\nok: closing the handle stops events\nok: 4 checks passed"
+          },
+          {
+            "name": "Run the demo",
+            "linux": "java -cp out orderdesk.Desk",
+            "windows": "java -cp out orderdesk.Desk",
+            "output": "mail: ORD-2001 48.73\naudit: ORD-2001 approver=auto\nsaved: 1"
+          }
+        ]
+      }
+    }
+  ],
+  "tree": "orderdesk/\n├── README.md\n├── orderdesk.jar          (built)\n├── out/                   (compiled classes)\n└── src/\n    └── orderdesk/\n        ├── Approver.java\n        ├── Checkout.java\n        ├── Desk.java\n        ├── DeskTest.java\n        ├── Director.java\n        ├── InMemoryOrders.java\n        ├── Line.java\n        ├── Main.java\n        ├── Manager.java\n        ├── Money.java\n        ├── Order.java\n        ├── OrderEvents.java\n        ├── OrderRepository.java\n        ├── OrderdeskTest.java\n        ├── PricedOrder.java\n        ├── PriceRule.java\n        ├── RuleBook.java\n        ├── Rules.java\n        └── TeamLead.java\n",
+  "config": [
+    {
+      "path": "run-tests.sh",
+      "lang": "bash",
+      "code": "#!/usr/bin/env bash\nset -euo pipefail\nrm -rf out\njavac -d out src/orderdesk/*.java\njava -cp out orderdesk.OrderdeskTest\n"
+    },
+    {
+      "path": "run-tests.ps1",
+      "lang": "powershell",
+      "code": "$ErrorActionPreference = 'Stop'\nRemove-Item -Recurse -Force out -ErrorAction SilentlyContinue\njavac -d out src\\orderdesk\\*.java\njava -cp out orderdesk.OrderdeskTest\n"
+    }
+  ],
+  "deploymentChecklist": [
+    "`javac -d out src/orderdesk/*.java` finishes with no warnings or errors",
+    "`java -cp out orderdesk.OrderdeskTest` prints five `ok:` lines and exits 0",
+    "`java -jar orderdesk.jar` runs without a classpath flag",
+    "Each pattern in the README table has a test that would fail if the pattern were removed",
+    "The pricing composition order is written in one place, `Main`, and nowhere else",
+    "The repository can be swapped for a JDBC version without editing `Checkout`"
+  ],
+  "failures": [
+    {
+      "symptom": "`no approver for 5000.00`",
+      "cause": "The amount is above every limit in the chain, or the chain ends at a null approver",
+      "fix": "Add a final approver with no upper limit, or return a rejected result instead of throwing."
+    },
+    {
+      "symptom": "The total is different after reordering the rules",
+      "cause": "Composition order changes behaviour: tax before a discount taxes the undiscounted amount",
+      "fix": "Decide the policy order and encode it in one place. Add a test that pins the order."
+    },
+    {
+      "symptom": "A discount produces a negative total",
+      "cause": "A rule subtracted more than the price with no floor",
+      "fix": "Clamp the result to `Money.ZERO` in the rule that can overshoot, and keep the test that proves it."
+    },
+    {
+      "symptom": "`ClassNotFoundException: orderdesk.Main` when running the jar",
+      "cause": "The jar was built without `-C out .` or without the main class",
+      "fix": "Rebuild with `jar --create --file orderdesk.jar --main-class orderdesk.Main -C out .`."
+    },
+    {
+      "symptom": "Adding a second price rule requires editing `Checkout`",
+      "cause": "The rule is a boolean flag or a hard-coded branch inside the use case",
+      "fix": "Move it behind `PriceRule` and compose it in `Main`, which is the only place that chooses a policy."
+    }
+  ],
+  "extensions": [
+    "Add a `FileOrders` repository that writes one line per order, and run the same tests against it through the interface.",
+    "Add a second pricing policy for a different customer tier and choose it in `Main` with a configuration value.",
+    "Replace the `Supplier<String>` id generator with a `Clock`-based one, then test two orders placed in the same millisecond.",
+    "Add a `Coupon` rule that reads a code and a limit, and prove that an expired coupon leaves the total unchanged.",
+    "Write an `ApprovalPolicy` interface so the chain can be replaced by a matrix from a configuration file, and compare the number of files each change touches."
+  ]
+}

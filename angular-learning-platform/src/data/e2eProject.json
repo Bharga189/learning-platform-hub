@@ -1,0 +1,290 @@
+{
+  "meta": {
+    "topic": "Angular",
+    "slug": "angular",
+    "title": "Capstone: pulse — an issue tracker with signals, resources, and Signal Forms"
+  },
+  "overview": "Build a small but complete Angular 22 app called pulse. It lists issues, filters them, shows a detail page from the URL, creates new issues through a Signal Form, and runs on a local API that you also write. Every feature uses the default modern stack: standalone components, signals, `httpResource`, zoneless change detection with OnPush, and Vitest. The result builds to static files that you can deploy to GitHub Pages.",
+  "architecture": {
+    "engine": "animated-svg",
+    "title": "Capstone architecture",
+    "caption": "The router mounts a route component, the component reads the store, the store fetches from the API, and signals carry the result back to the DOM.",
+    "steps": [
+      {
+        "label": "Route",
+        "detail": "A `loadComponent` route resolves /issues or /issues/:id into a separate chunk."
+      },
+      {
+        "label": "Component",
+        "detail": "The page injects IssueStore and reads signals in the template. No subscriptions."
+      },
+      {
+        "label": "Store",
+        "detail": "The store owns filter state and a resource per endpoint, so every page sees the same data."
+      },
+      {
+        "label": "API",
+        "detail": "`node api/server.mjs` serves JSON on port 3000; the dev server proxies /api to it."
+      },
+      {
+        "label": "Render",
+        "detail": "A new value marks the views that read it, and one render pass updates the list."
+      }
+    ],
+    "staticFrame": "URL → route chunk → component → store signals → API → rendered list."
+  },
+  "prerequisites": [
+    "Node 20.19 or newer, and npm",
+    "Angular CLI 22: `npx @angular/cli@22 version`",
+    "A terminal, and a browser with DevTools",
+    "No database and no API keys; the API is a local Node script"
+  ],
+  "steps": [
+    {
+      "n": 1,
+      "title": "Create the workspace",
+      "commands": [
+        { "label": "Create the app", "linux": "npx @angular/cli@22 new pulse --style=css --ssr=false --skip-git", "windows": "npx @angular/cli@22 new pulse --style=css --ssr=false --skip-git" },
+        { "label": "Enter the folder", "linux": "cd pulse", "windows": "Set-Location pulse" }
+      ],
+      "files": [
+        {
+          "path": "src/app/app.config.ts",
+          "lang": "typescript",
+          "code": "import { ApplicationConfig, provideBrowserGlobalErrorListeners } from '@angular/core';\nimport { provideRouter, withComponentInputBinding } from '@angular/router';\nimport { provideHttpClient, withFetch } from '@angular/common/http';\nimport { routes } from './app.routes';\n\nexport const appConfig: ApplicationConfig = {\n  providers: [\n    provideBrowserGlobalErrorListeners(),\n    // withComponentInputBinding binds route params straight to component inputs.\n    provideRouter(routes, withComponentInputBinding()),\n    provideHttpClient(withFetch()),\n  ],\n};"
+        }
+      ],
+      "explain": "The generated workspace is already zoneless and OnPush by default in Angular 21 and later, so there is no Zone.js provider to remove. `withComponentInputBinding()` lets the detail page receive `id` as an input instead of subscribing to the route.",
+      "terminal": {
+        "commands": [
+          { "name": "Create the app", "linux": "npx @angular/cli@22 new pulse --style=css --ssr=false --skip-git", "windows": "npx @angular/cli@22 new pulse --style=css --ssr=false --skip-git", "output": "✔ Which zoneless change detection? Yes\n✔ Packages installed successfully.\nCREATE pulse/src/app/app.ts\nCREATE pulse/src/app/app.config.ts\nCREATE pulse/src/app/app.routes.ts" },
+          { "name": "Enter the folder", "linux": "cd pulse", "windows": "Set-Location pulse", "output": "(no output: pulse is now the working directory)" }
+        ]
+      }
+    },
+    {
+      "n": 2,
+      "title": "Write the local API",
+      "commands": [
+        { "label": "Create the api folder", "linux": "mkdir -p api", "windows": "New-Item -ItemType Directory api" }
+      ],
+      "files": [
+        {
+          "path": "api/server.mjs",
+          "lang": "javascript",
+          "code": "import { createServer } from 'node:http';\n\nlet nextId = 4;\nconst issues = [\n  { id: 1, title: 'Login button is too small on phones', state: 'open', priority: 2 },\n  { id: 2, title: 'Export ignores the active filter', state: 'open', priority: 3 },\n  { id: 3, title: 'Add a keyboard shortcut for search', state: 'closed', priority: 1 },\n];\n\nconst json = (res, status, body) => {\n  res.writeHead(status, { 'content-type': 'application/json' });\n  res.end(JSON.stringify(body));\n};\n\nconst readBody = async (req) => {\n  let raw = '';\n  for await (const chunk of req) raw += chunk;\n  return raw ? JSON.parse(raw) : {};\n};\n\ncreateServer(async (req, res) => {\n  const url = new URL(req.url, 'http://localhost');\n\n  if (req.method === 'GET' && url.pathname === '/api/issues') {\n    const state = url.searchParams.get('state') ?? 'all';\n    return json(res, 200, state === 'all' ? issues : issues.filter((i) => i.state === state));\n  }\n\n  const match = url.pathname.match(/^\\/api\\/issues\\/(\\d+)$/);\n  if (match) {\n    const issue = issues.find((i) => i.id === Number(match[1]));\n    if (!issue) return json(res, 404, { message: 'not found' });\n    if (req.method === 'GET') return json(res, 200, issue);\n    if (req.method === 'PATCH') {\n      Object.assign(issue, await readBody(req));\n      return json(res, 200, issue);\n    }\n  }\n\n  if (req.method === 'POST' && url.pathname === '/api/issues') {\n    const body = await readBody(req);\n    if (!body.title || String(body.title).length < 4) {\n      return json(res, 422, { message: 'title must be at least 4 characters' });\n    }\n    const issue = { id: nextId++, state: 'open', priority: 2, ...body };\n    issues.unshift(issue);\n    return json(res, 201, issue);\n  }\n\n  json(res, 404, { message: 'no route' });\n}).listen(3000, () => console.log('API on http://localhost:3000'));"
+        },
+        {
+          "path": "proxy.conf.json",
+          "lang": "json",
+          "code": "{\n  \"/api\": {\n    \"target\": \"http://localhost:3000\",\n    \"secure\": false\n  }\n}"
+        }
+      ],
+      "explain": "The API is a single Node script with no dependencies, so nothing to install and no database. The proxy entry means the app can call `/api/...` on the dev server and the request lands on port 3000, which avoids CORS during development.",
+      "terminal": {
+        "commands": [
+          { "name": "Start the API", "linux": "node api/server.mjs", "linuxNote": "Run this in a second terminal.", "windows": "node api/server.mjs", "output": "API on http://localhost:3000" },
+          { "name": "Check one issue", "linux": "curl -s localhost:3000/api/issues/1", "windows": "Invoke-RestMethod http://localhost:3000/api/issues/1", "output": "{\"id\":1,\"title\":\"Login button is too small on phones\",\"state\":\"open\",\"priority\":2}" }
+        ]
+      }
+    },
+    {
+      "n": 3,
+      "title": "Build the store",
+      "commands": [
+        { "label": "Generate the store", "linux": "ng generate service issues/issue-store", "windows": "ng generate service issues/issue-store" }
+      ],
+      "files": [
+        {
+          "path": "src/app/issues/issue.ts",
+          "lang": "typescript",
+          "code": "export interface Issue {\n  id: number;\n  title: string;\n  state: 'open' | 'closed';\n  priority: 1 | 2 | 3;\n}\n\nexport type IssueState = 'all' | 'open' | 'closed';"
+        },
+        {
+          "path": "src/app/issues/issue-store.ts",
+          "lang": "typescript",
+          "code": "import { Service, computed, inject, signal } from '@angular/core';\nimport { HttpClient, httpResource } from '@angular/common/http';\nimport { firstValueFrom } from 'rxjs';\nimport { Issue, IssueState } from './issue';\n\n@Service()\nexport class IssueStore {\n  private readonly http = inject(HttpClient);\n\n  readonly state = signal<IssueState>('all');\n  readonly query = signal('');\n\n  // One resource for the list. A change to state() cancels the old request.\n  readonly all = httpResource<Issue[]>(() => `/api/issues?state=${this.state()}`, {\n    defaultValue: [],\n  });\n\n  readonly visible = computed(() => {\n    const term = this.query().trim().toLowerCase();\n    const list = this.all.value();\n    return term ? list.filter((i) => i.title.toLowerCase().includes(term)) : list;\n  });\n\n  async create(title: string, priority: Issue['priority']): Promise<Issue> {\n    const issue = await firstValueFrom(\n      this.http.post<Issue>('/api/issues', { title, priority })\n    );\n    this.all.reload(); // the server assigned the id, so refetch\n    return issue;\n  }\n\n  async toggle(issue: Issue): Promise<void> {\n    const next = issue.state === 'open' ? 'closed' : 'open';\n    this.all.update((list) => list.map((i) => (i.id === issue.id ? { ...i, state: next } : i)));\n    try {\n      await firstValueFrom(\n        this.http.patch(`/api/issues/${issue.id}`, { state: next })\n      );\n    } catch {\n      this.all.reload(); // roll back to the server truth\n    }\n  }\n}"
+        }
+      ],
+      "explain": "The store owns the filter and the list. `visible` is a computed value, so the filter runs once per change. `toggle` updates the list before the request returns and reloads on failure, which keeps the UI honest without a spinner on every row.",
+      "terminal": {
+        "commands": [
+          { "name": "Generate the store", "linux": "ng generate service issues/issue-store", "windows": "ng generate service issues/issue-store", "output": "CREATE src/app/issues/issue-store.ts (196 bytes)" },
+          { "name": "Type-check the app", "linux": "ng build", "windows": "ng build", "output": "Application bundle generation complete. [1.922 seconds]\nInitial total | 232.10 kB" }
+        ]
+      }
+    },
+    {
+      "n": 4,
+      "title": "Build the list page",
+      "commands": [
+        { "label": "Generate the list", "linux": "ng generate component issues/issue-list", "windows": "ng generate component issues/issue-list" }
+      ],
+      "files": [
+        {
+          "path": "src/app/issues/issue-list.ts",
+          "lang": "typescript",
+          "code": "import { Component, inject } from '@angular/core';\nimport { RouterLink } from '@angular/router';\nimport { IssueStore } from './issue-store';\n\n@Component({\n  selector: 'app-issue-list',\n  imports: [RouterLink],\n  template: `\n    <header>\n      <h1>Issues</h1>\n      <a routerLink=\"/issues/new\">New issue</a>\n    </header>\n\n    <div class=\"toolbar\">\n      <label for=\"search\">Search</label>\n      <input\n        id=\"search\"\n        type=\"search\"\n        [value]=\"store.query()\"\n        (input)=\"onSearch($event)\"\n      />\n\n      @for (option of states; track option) {\n        <button\n          type=\"button\"\n          [class.active]=\"store.state() === option\"\n          (click)=\"store.state.set(option)\"\n        >\n          {{ option }}\n        </button>\n      }\n    </div>\n\n    @if (store.all.isLoading()) {\n      <p>Loading issues…</p>\n    } @else if (store.all.error()) {\n      <p role=\"alert\">Could not load issues. Is the API running?</p>\n    } @else if (store.visible().length === 0) {\n      <p>No issues match this filter.</p>\n    } @else {\n      <ul>\n        @for (issue of store.visible(); track issue.id) {\n          <li>\n            <a [routerLink]=\"['/issues', issue.id]\">{{ issue.title }}</a>\n            <span class=\"pill\">{{ issue.state }}</span>\n            <button type=\"button\" (click)=\"store.toggle(issue)\">\n              {{ issue.state === 'open' ? 'Close' : 'Reopen' }}\n            </button>\n          </li>\n        }\n      </ul>\n    }\n  `,\n})\nexport class IssueList {\n  readonly store = inject(IssueStore);\n  readonly states = ['all', 'open', 'closed'] as const;\n\n  onSearch(event: Event): void {\n    this.store.query.set((event.target as HTMLInputElement).value);\n  }\n}"
+        }
+      ],
+      "explain": "The template reads signals directly, so every state it shows is a signal: `visible()`, `isLoading()`, `error()`. `track issue.id` keeps rows alive when the filter changes, so the search input keeps its caret.",
+      "terminal": {
+        "commands": [
+          { "name": "Generate the list", "linux": "ng generate component issues/issue-list", "windows": "ng generate component issues/issue-list", "output": "CREATE src/app/issues/issue-list/issue-list.ts\nCREATE src/app/issues/issue-list/issue-list.html\nCREATE src/app/issues/issue-list/issue-list.css" },
+          { "name": "Run the app with the proxy", "linux": "ng serve --proxy-config proxy.conf.json", "windows": "ng serve --proxy-config proxy.conf.json", "output": "Application bundle generation complete. [1.402 seconds]\nProxy created: /api -> http://localhost:3000\nLocal: http://localhost:4200/" }
+        ]
+      }
+    },
+    {
+      "n": 5,
+      "title": "Add the detail route and the router table",
+      "commands": [
+        { "label": "Generate the detail page", "linux": "ng generate component issues/issue-detail", "windows": "ng generate component issues/issue-detail" }
+      ],
+      "files": [
+        {
+          "path": "src/app/app.routes.ts",
+          "lang": "typescript",
+          "code": "import { Routes } from '@angular/router';\n\nexport const routes: Routes = [\n  { path: '', pathMatch: 'full', redirectTo: 'issues' },\n  {\n    path: 'issues',\n    title: 'Issues',\n    loadComponent: () => import('./issues/issue-list/issue-list').then((m) => m.IssueList),\n  },\n  {\n    path: 'issues/new',\n    title: 'New issue',\n    loadComponent: () => import('./issues/issue-form/issue-form').then((m) => m.IssueForm),\n  },\n  {\n    path: 'issues/:id',\n    title: 'Issue',\n    loadComponent: () => import('./issues/issue-detail/issue-detail').then((m) => m.IssueDetail),\n  },\n  {\n    path: '**',\n    loadComponent: () => import('./not-found/not-found').then((m) => m.NotFound),\n  },\n];"
+        },
+        {
+          "path": "src/app/issues/issue-detail.ts",
+          "lang": "typescript",
+          "code": "import { Component, computed, input } from '@angular/core';\nimport { httpResource } from '@angular/common/http';\nimport { RouterLink } from '@angular/router';\nimport { Issue } from './issue';\n\n@Component({\n  selector: 'app-issue-detail',\n  imports: [RouterLink],\n  template: `\n    <a routerLink=\"/issues\">Back</a>\n\n    @if (issue.isLoading()) {\n      <p>Loading…</p>\n    } @else if (issue.error()) {\n      <p role=\"alert\">Issue {{ id() }} does not exist.</p>\n    } @else if (issue.hasValue()) {\n      <h1>{{ issue.value().title }}</h1>\n      <p>State: {{ issue.value().state }}</p>\n      <p>Priority: {{ label() }}</p>\n    }\n  `,\n})\nexport class IssueDetail {\n  // withComponentInputBinding() passes :id here as a string.\n  readonly id = input.required<string>();\n  readonly issue = httpResource<Issue>(() => `/api/issues/${this.id()}`);\n\n  readonly label = computed(() => {\n    const priority = this.issue.value()?.priority ?? 2;\n    return priority === 1 ? 'low' : priority === 3 ? 'high' : 'normal';\n  });\n}"
+        }
+      ],
+      "explain": "The id comes from the URL as an input. Moving from /issues/1 to /issues/2 reuses the component but updates the input, which updates the resource, which fetches the new issue. Nothing is captured once and left stale.",
+      "terminal": {
+        "commands": [
+          { "name": "Open a detail URL", "linux": "curl -s localhost:4200/issues/2 | head -5", "windows": "Invoke-WebRequest http://localhost:4200/issues/2 -UseBasicParsing | Select-Object -ExpandProperty Content", "output": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <title>Issue</title>" },
+          { "name": "Confirm the detail chunk is separate", "linux": "ng build && ls dist/pulse/browser", "windows": "ng build; Get-ChildItem dist\\pulse\\browser", "output": "chunk-ISSUE_DETAIL.js | 12.44 kB\nmain-XXXX.js | 198.02 kB" }
+        ]
+      }
+    },
+    {
+      "n": 6,
+      "title": "Create the Signal Form",
+      "commands": [
+        { "label": "Generate the form", "linux": "ng generate component issues/issue-form", "windows": "ng generate component issues/issue-form" }
+      ],
+      "files": [
+        {
+          "path": "src/app/issues/issue-form.ts",
+          "lang": "typescript",
+          "code": "import { Component, inject, signal } from '@angular/core';\nimport { Router, RouterLink } from '@angular/router';\nimport { FormField, form, minLength, required } from '@angular/forms/signals';\nimport { IssueStore } from './issue-store';\n\n@Component({\n  selector: 'app-issue-form',\n  imports: [FormField, RouterLink],\n  template: `\n    <a routerLink=\"/issues\">Back</a>\n    <h1>New issue</h1>\n\n    <form (submit)=\"save($event)\" novalidate>\n      <label for=\"title\">Title</label>\n      <input id=\"title\" [formField]=\"f.title\" />\n      @if (f.title().invalid() && f.title().touched()) {\n        @for (error of f.title().errors(); track error.kind) {\n          <p class=\"error\">{{ error.message }}</p>\n        }\n      }\n\n      <label for=\"priority\">Priority</label>\n      <select id=\"priority\" [formField]=\"f.priority\">\n        <option value=\"1\">Low</option>\n        <option value=\"2\">Normal</option>\n        <option value=\"3\">High</option>\n      </select>\n\n      @if (serverError()) {\n        <p class=\"error\" role=\"alert\">{{ serverError() }}</p>\n      }\n\n      <button type=\"submit\" [disabled]=\"f().invalid() || saving()\">\n        {{ saving() ? 'Saving…' : 'Create issue' }}\n      </button>\n    </form>\n  `,\n})\nexport class IssueForm {\n  private readonly store = inject(IssueStore);\n  private readonly router = inject(Router);\n\n  readonly model = signal({ title: '', priority: 2 as 1 | 2 | 3 });\n  readonly f = form(this.model, (path) => {\n    required(path.title, { message: 'A title is required' });\n    minLength(path.title, 4, { message: 'Use at least 4 characters' });\n  });\n\n  readonly saving = signal(false);\n  readonly serverError = signal('');\n\n  async save(event: Event): Promise<void> {\n    event.preventDefault();\n    if (this.f().invalid() || this.saving()) return;\n\n    this.saving.set(true);\n    this.serverError.set('');\n    try {\n      const issue = await this.store.create(this.model().title, this.model().priority);\n      await this.router.navigate(['/issues', issue.id]);\n    } catch {\n      this.serverError.set('The server rejected this issue. Try again.');\n    } finally {\n      this.saving.set(false);\n    }\n  }\n}"
+        }
+      ],
+      "explain": "The model signal is the form state. The schema holds the rules, the template binds fields with `[formField]`, and the submit handler checks the same rules before the request. The button also binds `saving()`, so a slow network cannot cause two issues.",
+      "terminal": {
+        "commands": [
+          { "name": "Generate the form", "linux": "ng generate component issues/issue-form", "windows": "ng generate component issues/issue-form", "output": "CREATE src/app/issues/issue-form/issue-form.ts\nCREATE src/app/issues/issue-form/issue-form.html" },
+          { "name": "Post an invalid title", "linux": "curl -si -X POST localhost:3000/api/issues -H 'content-type: application/json' -d '{\"title\":\"ab\"}' | head -1", "windows": "$body = '{\"title\":\"ab\"}'; (Invoke-WebRequest -Method Post -Uri http://localhost:3000/api/issues -Body $body -ContentType 'application/json').StatusCode", "output": "HTTP/1.1 422 Unprocessable Entity" }
+        ]
+      }
+    },
+    {
+      "n": 7,
+      "title": "Write the tests",
+      "commands": [
+        { "label": "Run the suite", "linux": "ng test --watch=false", "windows": "ng test --watch=false" }
+      ],
+      "files": [
+        {
+          "path": "src/app/issues/issue-list.spec.ts",
+          "lang": "typescript",
+          "code": "import { TestBed } from '@angular/core/testing';\nimport { provideRouter } from '@angular/router';\nimport { describe, expect, it, beforeEach } from 'vitest';\nimport { IssueList } from './issue-list';\nimport { IssueStore } from './issue-store';\n\nconst fakeStore = {\n  state: () => 'all' as const,\n  query: () => '',\n  visible: () => [{ id: 1, title: 'Small button', state: 'open' as const, priority: 2 as const }],\n  all: { isLoading: () => false, error: () => null, value: () => [] },\n  toggle: () => undefined,\n};\n\ndescribe('IssueList', () => {\n  beforeEach(async () => {\n    await TestBed.configureTestingModule({\n      imports: [IssueList],\n      providers: [{ provide: IssueStore, useValue: fakeStore }, provideRouter([])],\n    }).compileComponents();\n  });\n\n  it('renders one row per visible issue', async () => {\n    const fixture = TestBed.createComponent(IssueList);\n    await fixture.whenStable();\n\n    const rows = fixture.nativeElement.querySelectorAll('li');\n    expect(rows.length).toBe(1);\n    expect(rows[0].textContent).toContain('Small button');\n  });\n});"
+        },
+        {
+          "path": "src/app/issues/issue-store.spec.ts",
+          "lang": "typescript",
+          "code": "import { TestBed } from '@angular/core/testing';\nimport { provideHttpClient } from '@angular/common/http';\nimport { provideHttpClientTesting } from '@angular/common/http/testing';\nimport { describe, expect, it, beforeEach } from 'vitest';\nimport { IssueStore } from './issue-store';\n\ndescribe('IssueStore', () => {\n  let store: IssueStore;\n\n  beforeEach(() => {\n    TestBed.configureTestingModule({\n      providers: [provideHttpClient(), provideHttpClientTesting()],\n    });\n    store = TestBed.inject(IssueStore);\n  });\n\n  it('filters the list by the query signal', () => {\n    store.all.set([\n      { id: 1, title: 'Small button', state: 'open', priority: 2 },\n      { id: 2, title: 'Export ignores filter', state: 'open', priority: 3 },\n    ]);\n    store.query.set('export');\n    expect(store.visible().length).toBe(1);\n    expect(store.visible()[0].id).toBe(2);\n  });\n});"
+        }
+      ],
+      "explain": "The list test replaces the store with a small object, so it tests rendering only. The store test checks the derived filter without a DOM. Both wait with `whenStable()` instead of calling `detectChanges()` a fixed number of times.",
+      "terminal": {
+        "commands": [
+          { "name": "Run all tests", "linux": "ng test --watch=false", "windows": "ng test --watch=false", "output": " ✓ src/app/issues/issue-store.spec.ts (1 test) 12ms\n ✓ src/app/issues/issue-list.spec.ts (1 test) 38ms\n\n Test Files  2 passed (2)\n      Tests  2 passed (2)" },
+          { "name": "Run one file", "linux": "ng test --include='**/issue-store*'", "windows": "ng test --include=\"**/issue-store*\"", "output": " ✓ src/app/issues/issue-store.spec.ts (1 test) 11ms" }
+        ]
+      }
+    },
+    {
+      "n": 8,
+      "title": "Build and deploy to GitHub Pages",
+      "commands": [
+        { "label": "Build with the repository name as base", "linux": "ng build --base-href /pulse/", "windows": "ng build --base-href /pulse/" },
+        { "label": "Copy the Pages redirect file", "linux": "cp dist/pulse/browser/index.html dist/pulse/browser/404.html", "windows": "Copy-Item dist\\pulse\\browser\\index.html dist\\pulse\\browser\\404.html" }
+      ],
+      "files": [
+        {
+          "path": ".github/workflows/deploy.yml",
+          "lang": "yaml",
+          "code": "name: Deploy to GitHub Pages\n\non:\n  push:\n    branches: [main]\n  workflow_dispatch:\n\npermissions:\n  contents: read\n  pages: write\n  id-token: write\n\nconcurrency:\n  group: pages\n  cancel-in-progress: true\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - uses: actions/setup-node@v4\n        with:\n          node-version: 24\n          cache: npm\n      - run: npm ci\n      - run: npm test -- --watch=false\n      - run: npx ng build --base-href /${{ github.event.repository.name }}/\n      - run: cp dist/pulse/browser/index.html dist/pulse/browser/404.html\n      - uses: actions/upload-pages-artifact@v3\n        with:\n          path: dist/pulse/browser\n\n  deploy:\n    needs: build\n    runs-on: ubuntu-latest\n    environment:\n      name: github-pages\n      url: ${{ steps.deployment.outputs.page_url }}\n    steps:\n      - id: deployment\n        uses: actions/deploy-pages@v4"
+        }
+      ],
+      "explain": "A static host has no server rewrite, so a deep link such as /pulse/issues/2 returns 404. Copying `index.html` to `404.html` makes GitHub Pages serve the app, and the hash-free router takes over. Angular's router uses the history API, so `base-href` must match the folder the site is served from.",
+      "terminal": {
+        "commands": [
+          { "name": "Build for a sub-path", "linux": "ng build --base-href /pulse/", "windows": "ng build --base-href /pulse/", "output": "Application bundle generation complete. [3.001 seconds]\nInitial total | 231.44 kB\nOutput location: dist/pulse/browser" },
+          { "name": "Serve the build locally", "linux": "npx http-server dist/pulse/browser -p 8080", "windows": "npx http-server dist/pulse/browser -p 8080", "output": "Starting up http-server, serving dist/pulse/browser\nAvailable on:\n  http://127.0.0.1:8080" }
+        ]
+      }
+    }
+  ],
+  "tree": "pulse/\n├── .github/\n│   └── workflows/\n│       └── deploy.yml\n├── api/\n│   └── server.mjs\n├── proxy.conf.json\n├── src/\n│   ├── app/\n│   │   ├── app.config.ts\n│   │   ├── app.routes.ts\n│   │   ├── app.ts\n│   │   └── issues/\n│   │       ├── issue.ts\n│   │       ├── issue-store.ts\n│   │       ├── issue-store.spec.ts\n│   │       ├── issue-list.ts\n│   │       ├── issue-list.spec.ts\n│   │       ├── issue-detail.ts\n│   │       └── issue-form.ts\n│   ├── main.ts\n│   └── styles.css\n├── angular.json\n├── package.json\n└── tsconfig.json\n",
+  "config": [
+    {
+      "path": "tsconfig.json",
+      "lang": "json",
+      "code": "{\n  \"compileOnSave\": false,\n  \"compilerOptions\": {\n    \"strict\": true,\n    \"noImplicitOverride\": true,\n    \"noPropertyAccessFromIndexSignature\": true,\n    \"noImplicitReturns\": true,\n    \"noFallthroughCasesInSwitch\": true,\n    \"skipLibCheck\": true,\n    \"isolatedModules\": true,\n    \"experimentalDecorators\": true,\n    \"moduleResolution\": \"bundler\",\n    \"importHelpers\": true,\n    \"target\": \"ES2022\",\n    \"module\": \"preserve\"\n  },\n  \"angularCompilerOptions\": {\n    \"strictInjectionParameters\": true,\n    \"strictInputAccessModifiers\": true,\n    \"strictTemplates\": true\n  }\n}"
+    },
+    {
+      "path": "angular.json budgets",
+      "lang": "json",
+      "code": "{\n  \"budgets\": [\n    { \"type\": \"initial\", \"maximumWarning\": \"400kB\", \"maximumError\": \"500kB\" },\n    { \"type\": \"anyComponentStyle\", \"maximumWarning\": \"4kB\", \"maximumError\": \"8kB\" }\n  ]\n}"
+    }
+  ],
+  "deploymentChecklist": [
+    "`ng build --base-href /pulse/` finishes with no budget errors",
+    "`ng test --watch=false` passes in CI",
+    "The API is reachable at `/api` in the deployed environment, or the app uses a hosted mock",
+    "The site is served over HTTPS: the service worker, if added later, requires it",
+    "Deep links work on the host: verify `404.html` exists in the deployed folder",
+    "The bundle size is checked after the first deploy and the budget is set just above it",
+    "A slow 3G profile in DevTools shows the list within two seconds"
+  ],
+  "failures": [
+    {
+      "symptom": "The list is always empty and the console shows 504 for /api",
+      "cause": "The dev server has no proxy entry, so /api hits the Angular dev server",
+      "fix": "Start with `ng serve --proxy-config proxy.conf.json` and confirm the API process is running on port 3000."
+    },
+    {
+      "symptom": "Clicking Close changes the row, then it flips back",
+      "cause": "The PATCH failed and the store reloaded the server state",
+      "fix": "Check the API logs and the request body. The rollback is correct behaviour; the bug is the request."
+    },
+    {
+      "symptom": "The form shows no validation messages",
+      "cause": "`FormField` is missing from the component `imports`, or the fields are not bound with `[formField]`",
+      "fix": "Import `FormField`, bind each control, and check that the schema attaches rules to the same paths."
+    },
+    {
+      "symptom": "A deep link returns 404 on GitHub Pages",
+      "cause": "The static host has no rewrite rule",
+      "fix": "Copy `index.html` to `404.html` after the build, and keep `base-href` equal to the repository name."
+    },
+    {
+      "symptom": "The detail page keeps showing the first issue after navigation",
+      "cause": "The id was read once into a plain field",
+      "fix": "Use the `input.required<string>()` signal, or read the parameter stream. The component instance is reused between ids."
+    }
+  ],
+  "extensions": [
+    "Add a `@defer (on viewport)` section that loads a comment list only when it scrolls into view, and compare the initial bundle with `ng build --stats-json`.",
+    "Add an HTTP interceptor that retries a 503 twice with a short delay, and test it with `provideHttpClientTesting()`.",
+    "Add server rendering with `ng add @angular/ssr` and prerender the issues list; move any `localStorage` use behind `afterNextRender`.",
+    "Replace the fetch-based API with a hosted mock, and add CORS handling or a rewrite proxy for the deployed site.",
+    "Add a route-scoped draft store so a half-written issue survives a navigation within the feature and resets on exit."
+  ]
+}

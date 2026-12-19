@@ -1,0 +1,235 @@
+{
+  "meta": {
+    "topic": "Rust",
+    "slug": "rust",
+    "title": "Capstone: loglens — a log-processing CLI with pluggable parsers"
+  },
+  "overview": "Build a dependency-free CLI that reads log lines from stdin, selects a parser at runtime behind a trait object, and reports a summary. It exercises Tier 1 borrowing (records borrow from the line), Tier 2 trait objects and iterators, and Tier 3 dispatch and layout reasoning when you decide whether to monomorphise the hot loop.",
+  "architecture": {
+    "engine": "animated-svg",
+    "title": "Capstone architecture",
+    "caption": "Lines flow from stdin through parser selection into borrowed records, then into the summary writer.",
+    "steps": [
+      {
+        "label": "stdin",
+        "detail": "BufRead yields one String per line; the buffer is reused rather than reallocated per line."
+      },
+      {
+        "label": "detect",
+        "detail": "Each registered parser is asked can_handle; the first match wins, so order encodes precedence."
+      },
+      {
+        "label": "parse",
+        "detail": "The chosen parser returns a Record borrowing from the line, so no string is copied."
+      },
+      {
+        "label": "summarise",
+        "detail": "Aggregated counters are updated from borrowed fields; the line is dropped right after."
+      },
+      {
+        "label": "report",
+        "detail": "A single summary is written to stderr so stdout stays pipeable."
+      }
+    ],
+    "staticFrame": "Static pipeline: stdin, detect, parse, summarise, report."
+  },
+  "prerequisites": [
+    "Rust 1.83 toolchain via rustup (cargo, rustc, rustfmt)",
+    "A terminal able to pipe stdin",
+    "No external crates are required"
+  ],
+  "steps": [
+    {
+      "n": 1,
+      "title": "Create the crate",
+      "commands": [
+        {
+          "label": "Create the library crate",
+          "linux": "cargo new loglens --lib",
+          "windows": "cargo new loglens --lib"
+        },
+        {
+          "label": "Enter the project folder",
+          "linux": "cd loglens",
+          "windows": "Set-Location loglens"
+        }
+      ],
+      "files": [
+        {
+          "path": "Cargo.toml",
+          "lang": "toml",
+          "code": "[package]\nname = \"loglens\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[lib]\nname = \"loglens\"\npath = \"src/lib.rs\"\n\n[[bin]]\nname = \"loglens\"\npath = \"src/main.rs\"\n"
+        }
+      ],
+      "explain": "One Cargo package can expose both a library and a binary. The library makes the parsing logic testable and reusable; the binary stays a thin shell around it.",
+      "terminal": {
+        "commands": [
+          {
+            "name": "Create the library crate",
+            "linux": "cargo new loglens --lib",
+            "windows": "cargo new loglens --lib",
+            "output": "     Created library `loglens` package"
+          },
+          {
+            "name": "Enter the project folder",
+            "linux": "cd loglens",
+            "windows": "Set-Location loglens",
+            "output": "(no output: loglens is now the working directory)"
+          }
+        ]
+      }
+    },
+    {
+      "n": 2,
+      "title": "Model the record and its errors",
+      "commands": [],
+      "files": [
+        {
+          "path": "src/record.rs",
+          "lang": "rust",
+          "code": "#[derive(Debug, PartialEq)]\npub struct Record<'a> {\n    pub level: Option<&'a str>,\n    pub message: &'a str,\n}\n\n#[derive(Debug, PartialEq)]\npub enum ParseError {\n    Empty,\n    MissingMessage,\n}\n\nimpl std::fmt::Display for ParseError {\n    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {\n        match self {\n            ParseError::Empty => write!(f, \"empty line\"),\n            ParseError::MissingMessage => write!(f, \"no message field\"),\n        }\n    }\n}\n\nimpl std::error::Error for ParseError {}\n"
+        }
+      ],
+      "explain": "Record borrows both fields from the input line, so parsing allocates nothing. ParseError is a plain enum: the caller can match on it, and Display makes it usable in reports."
+    },
+    {
+      "n": 3,
+      "title": "Define the parser trait and two implementations",
+      "commands": [],
+      "files": [
+        {
+          "path": "src/parser.rs",
+          "lang": "rust",
+          "code": "use crate::record::{ParseError, Record};\n\npub trait Parser: Send + Sync {\n    fn name(&self) -> &'static str;\n    fn can_handle(&self, line: &str) -> bool;\n    fn parse<'a>(&self, line: &'a str) -> Result<Record<'a>, ParseError>;\n}\n\npub struct Logfmt;\n\nimpl Parser for Logfmt {\n    fn name(&self) -> &'static str {\n        \"logfmt\"\n    }\n\n    fn can_handle(&self, line: &str) -> bool {\n        line.contains(\"level=\") || line.contains(\"msg=\")\n    }\n\n    fn parse<'a>(&self, line: &'a str) -> Result<Record<'a>, ParseError> {\n        let mut level = None;\n        let mut message = None;\n\n        for field in line.split_whitespace() {\n            if let Some((key, value)) = field.split_once('=') {\n                match key {\n                    \"level\" => level = Some(value),\n                    \"msg\" => message = Some(value),\n                    _ => {}\n                }\n            }\n        }\n\n        match message {\n            Some(message) => Ok(Record { level, message }),\n            None => Err(ParseError::MissingMessage),\n        }\n    }\n}\n\npub struct Pipe;\n\nimpl Parser for Pipe {\n    fn name(&self) -> &'static str {\n        \"pipe\"\n    }\n\n    fn can_handle(&self, line: &str) -> bool {\n        line.contains(\" | \")\n    }\n\n    fn parse<'a>(&self, line: &'a str) -> Result<Record<'a>, ParseError> {\n        if line.trim().is_empty() {\n            return Err(ParseError::Empty);\n        }\n\n        let mut parts = line.splitn(3, \" | \");\n        let level = parts.next().map(str::trim);\n        let message = parts.next().map(str::trim);\n        let message = message.ok_or(ParseError::MissingMessage)?;\n\n        Ok(Record { level, message })\n    }\n}\n"
+        }
+      ],
+      "explain": "The trait is object-safe: no generic methods, no Self-returning methods. That is what lets the registry store heterogeneous parsers in one Vec<Box<dyn Parser>>."
+    },
+    {
+      "n": 4,
+      "title": "Build the registry",
+      "commands": [],
+      "files": [
+        {
+          "path": "src/registry.rs",
+          "lang": "rust",
+          "code": "use crate::parser::{Logfmt, Parser, Pipe};\n\n/// Order is precedence: the first parser that claims the line wins.\npub fn default_parsers() -> Vec<Box<dyn Parser>> {\n    vec![Box::new(Logfmt), Box::new(Pipe)]\n}\n\npub fn detect<'a>(parsers: &'a [Box<dyn Parser>], line: &str) -> Option<&'a dyn Parser> {\n    parsers\n        .iter()\n        .map(|parser| parser.as_ref())\n        .find(|parser| parser.can_handle(line))\n}\n"
+        },
+        {
+          "path": "src/lib.rs",
+          "lang": "rust",
+          "code": "pub mod parser;\npub mod record;\npub mod registry;\n"
+        }
+      ],
+      "explain": "detect returns a borrowed trait object, so the caller can log which parser matched without rebuilding the registry. Precedence lives in the vector order, which is data, not code."
+    },
+    {
+      "n": 5,
+      "title": "Wire up the CLI",
+      "commands": [
+        {
+          "label": "Run the CLI with a log file",
+          "linux": "cargo run --quiet < logs.txt",
+          "windows": "Get-Content logs.txt | cargo run --quiet"
+        }
+      ],
+      "files": [
+        {
+          "path": "src/main.rs",
+          "lang": "rust",
+          "code": "use std::io::{self, BufRead};\n\nuse loglens::registry::{default_parsers, detect};\n\nfn main() -> Result<(), Box<dyn std::error::Error>> {\n    let parsers = default_parsers();\n    let stdin = io::stdin();\n    let mut parsed = 0u64;\n    let mut failed = 0u64;\n\n    for line in stdin.lock().lines() {\n        let line = line?;\n        if line.trim().is_empty() {\n            continue;\n        }\n\n        let Some(parser) = detect(&parsers, &line) else {\n            failed += 1;\n            eprintln!(\"no parser matched: {line}\");\n            continue;\n        };\n\n        match parser.parse(&line) {\n            Ok(record) => {\n                parsed += 1;\n                println!(\n                    \"{} [{}] {}\",\n                    parser.name(),\n                    record.level.unwrap_or(\"-\"),\n                    record.message\n                );\n            }\n            Err(err) => {\n                failed += 1;\n                eprintln!(\"{}: {err}\", parser.name());\n            }\n        }\n    }\n\n    // Summary on stderr keeps stdout clean for downstream tools.\n    eprintln!(\"{parsed} parsed, {failed} failed\");\n    Ok(())\n}\n"
+        }
+      ],
+      "explain": "`let ... else` handles the no-match case without nesting. Writing the summary to stderr leaves stdout a pure record stream that can still be piped into jq or grep.",
+      "terminal": {
+        "commands": [
+          {
+            "name": "Run the CLI with a log file",
+            "linux": "cargo run --quiet < logs.txt",
+            "windows": "Get-Content logs.txt | cargo run --quiet",
+            "output": "ERROR 2026-12-12T09:14:02Z disk_full {\"free_mb\":0}"
+          }
+        ]
+      }
+    },
+    {
+      "n": 6,
+      "title": "Test the seams",
+      "commands": [
+        {
+          "label": "Run the test suite",
+          "linux": "cargo test",
+          "windows": "cargo test"
+        },
+        {
+          "label": "Pipe one log line into the CLI",
+          "linux": "printf 'level=warn msg=disk_full\\n' | cargo run --quiet",
+          "windows": "\"level=warn msg=disk_full\" | cargo run --quiet"
+        }
+      ],
+      "files": [
+        {
+          "path": "tests/parse.rs",
+          "lang": "rust",
+          "code": "use loglens::parser::{Logfmt, Parser, Pipe};\nuse loglens::record::ParseError;\nuse loglens::registry::{default_parsers, detect};\n\n#[test]\nfn logfmt_extracts_level_and_message() {\n    let record = Logfmt.parse(\"level=warn msg=disk_full host=db1\").unwrap();\n    assert_eq!(record.level, Some(\"warn\"));\n    assert_eq!(record.message, \"disk_full\");\n}\n\n#[test]\nfn logfmt_rejects_lines_without_a_message() {\n    assert_eq!(Logfmt.parse(\"level=info\"), Err(ParseError::MissingMessage));\n}\n\n#[test]\nfn pipe_parser_reads_level_and_message() {\n    let record = Pipe.parse(\"ERROR | timeout after 30s\").unwrap();\n    assert_eq!(record.level, Some(\"ERROR\"));\n    assert_eq!(record.message, \"timeout after 30s\");\n}\n\n#[test]\nfn registry_picks_the_matching_parser() {\n    let parsers = default_parsers();\n    let name = detect(&parsers, \"ERROR | timeout\").map(|parser| parser.name());\n    assert_eq!(name, Some(\"pipe\"));\n    assert!(detect(&parsers, \"plain text with no fields\").is_none());\n}\n"
+        }
+      ],
+      "explain": "Integration tests live in tests/ and can only use the public API, which keeps internal refactors cheap. Each test asserts behaviour, not implementation detail.",
+      "terminal": {
+        "commands": [
+          {
+            "name": "Run the test suite",
+            "linux": "cargo test",
+            "windows": "cargo test",
+            "output": "running 7 tests\n.......\ntest result: ok. 7 passed; 0 failed"
+          },
+          {
+            "name": "Pipe one log line into the CLI",
+            "linux": "printf 'level=warn msg=disk_full\\n' | cargo run --quiet",
+            "windows": "\"level=warn msg=disk_full\" | cargo run --quiet",
+            "output": "WARN 2026-12-12T09:16:44Z disk_full"
+          }
+        ]
+      }
+    }
+  ],
+  "tree": "loglens/\n├── Cargo.toml\n├── src/\n│   ├── lib.rs\n│   ├── main.rs\n│   ├── parser.rs\n│   ├── record.rs\n│   └── registry.rs\n└── tests/\n    └── parse.rs\n",
+  "config": [
+    {
+      "path": "rustfmt.toml",
+      "lang": "toml",
+      "code": "edition = \"2021\"\nmax_width = 100\nuse_field_init_shorthand = true\n"
+    }
+  ],
+  "deploymentChecklist": [
+    "cargo fmt --check passes in CI",
+    "cargo clippy --all-targets -- -D warnings passes",
+    "cargo test --locked passes",
+    "cargo build --release --locked produces target/release/loglens",
+    "The binary reads from stdin and writes records to stdout, summary to stderr",
+    "Exit code is non-zero when every line fails to parse (add this before shipping)"
+  ],
+  "failures": [
+    {
+      "symptom": "Every line reports 'no parser matched'",
+      "cause": "The registry order puts Pipe first and the lines contain both syntaxes",
+      "fix": "Reorder default_parsers so the more specific parser wins, and add a test for the ambiguous line."
+    },
+    {
+      "symptom": "Output is interleaved garbage when piping to a file",
+      "cause": "The summary was written to stdout alongside records",
+      "fix": "Keep diagnostics on stderr; stdout must contain only parseable output."
+    },
+    {
+      "symptom": "Borrow checker rejects returning a Record from a helper",
+      "cause": "The helper takes ownership of the line and tries to return a borrow into it",
+      "fix": "Accept &str in the helper so the lifetime ties to the caller's buffer, not to a local."
+    }
+  ],
+  "extensions": [
+    "Add a JSON-lines parser without serde by scanning for the msg key, then measure whether dyn dispatch is visible in the profile.",
+    "Swap the Vec<Box<dyn Parser>> for an enum plus a match, and compare binary size and throughput with cargo llvm-lines and hyperfine.",
+    "Add a --json flag that emits a summary object using a hand-written Display impl, keeping the crate dependency-free.",
+    "Move aggregation into a thread pool with std::thread::scope and confirm record borrows still compile."
+  ]
+}

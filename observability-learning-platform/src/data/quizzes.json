@@ -1,0 +1,458 @@
+{
+  "meta": {
+    "topic": "Microservices Observability and Logging",
+    "slug": "observability"
+  },
+  "quizzes": [
+    {
+      "id": "q-basic",
+      "tier": "basic",
+      "title": "Basic Tier Check",
+      "moduleIds": [
+        "b1-what-observability-means",
+        "b2-your-first-log-lines",
+        "b3-structured-json-logging",
+        "b4-metrics-that-warn-you",
+        "b5-traces-follow-one-request"
+      ],
+      "questions": [
+        {
+          "id": "q-basic-1",
+          "type": "mcq",
+          "prompt": "What is observability in one line?",
+          "options": [
+            "More dashboards",
+            "Answer new fault questions from emitted data without code changes",
+            "Longer log files",
+            "Bigger servers"
+          ],
+          "answerIndex": 1,
+          "explanation": "Observability answers unplanned questions from data already sent out.",
+          "difficulty": "medium",
+          "tags": [
+            "foundations"
+          ]
+        },
+        {
+          "id": "q-basic-2",
+          "type": "mcq",
+          "prompt": "Metrics jump but logs are silent. Best next signal?",
+          "options": [
+            "Restart everything",
+            "Traces with trace_id from the alert's exemplar",
+            "Print more banners",
+            "Ignore metrics"
+          ],
+          "answerIndex": 1,
+          "explanation": "A trace locates the slow or failing hop.",
+          "difficulty": "medium",
+          "tags": [
+            "signals"
+          ]
+        },
+        {
+          "id": "q-basic-3",
+          "type": "mcq",
+          "prompt": "Best default level for a handled retry that later succeeded?",
+          "options": [
+            "ERROR",
+            "DEBUG in prod always",
+            "WARN",
+            "TRACE"
+          ],
+          "answerIndex": 2,
+          "explanation": "WARN: odd but handled.",
+          "difficulty": "medium",
+          "tags": [
+            "logging"
+          ]
+        },
+        {
+          "id": "q-basic-4",
+          "type": "mcq",
+          "prompt": "Why print logs to stdout in containers?",
+          "options": [
+            "Faster disk",
+            "Platform collects stdout and survives restarts",
+            "Pretty colours",
+            "No files at all"
+          ],
+          "answerIndex": 1,
+          "explanation": "Container files vanish; stdout is the collection path.",
+          "difficulty": "medium",
+          "tags": [
+            "logging"
+          ]
+        },
+        {
+          "id": "q-basic-5",
+          "type": "mcq",
+          "prompt": "Structured JSON beats text because?",
+          "options": [
+            "Shorter",
+            "Fields are filterable (level, outcome, trace_id)",
+            "No parser ever",
+            "Prettier fonts"
+          ],
+          "answerIndex": 1,
+          "explanation": "Labelled fields support exact filters.",
+          "difficulty": "medium",
+          "tags": [
+            "logging"
+          ]
+        },
+        {
+          "id": "q-basic-6",
+          "type": "mcq",
+          "prompt": "A counter vs a gauge?",
+          "options": [
+            "Counter up/down, gauge only up",
+            "Counter only up (totals), gauge up/down (current)",
+            "Same thing",
+            "Gauge counts requests"
+          ],
+          "answerIndex": 1,
+          "explanation": "Queue depth is a gauge; total errors a counter.",
+          "difficulty": "medium",
+          "tags": [
+            "metrics"
+          ]
+        },
+        {
+          "id": "q-basic-7",
+          "type": "mcq",
+          "prompt": "p95 latency 0.42s means?",
+          "options": [
+            "All calls 0.42s",
+            "95% of calls finished by 0.42s",
+            "Average is 0.42s",
+            "Max is 0.42s"
+          ],
+          "answerIndex": 1,
+          "explanation": "Percentile, not average or max.",
+          "difficulty": "medium",
+          "tags": [
+            "metrics"
+          ]
+        },
+        {
+          "id": "q-basic-8",
+          "type": "mcq",
+          "prompt": "Broken trace chain usually means?",
+          "options": [
+            "Fast system",
+            "One hop drops trace propagation",
+            "Too many spans",
+            "Sampling off"
+          ],
+          "answerIndex": 1,
+          "explanation": "Each service must pass traceparent onward.",
+          "difficulty": "medium",
+          "tags": [
+            "tracing"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "q-advanced",
+      "tier": "advanced",
+      "title": "Advanced Tier Check",
+      "moduleIds": [
+        "a1-logging-approaches-compared",
+        "a2-log-pipelines-and-stores",
+        "a3-metrics-and-tracing-tooling",
+        "a4-opentelemetry-standard",
+        "a5-choose-by-context"
+      ],
+      "questions": [
+        {
+          "id": "q-advanced-1",
+          "type": "mcq",
+          "prompt": "Audit logs must never be?",
+          "options": [
+            "Encrypted",
+            "Sampled or dropped",
+            "Indexed",
+            "Hashed"
+          ],
+          "answerIndex": 1,
+          "explanation": "Sampling audit records breaks legal proof.",
+          "difficulty": "medium",
+          "tags": [
+            "logging"
+          ]
+        },
+        {
+          "id": "q-advanced-2",
+          "type": "mcq",
+          "prompt": "Domain events differ from debug logs because?",
+          "options": [
+            "They are shorter",
+            "They rebuild state and need schema care",
+            "They lack timestamps",
+            "They are text only"
+          ],
+          "answerIndex": 1,
+          "explanation": "Events are business truth, not debug chatter.",
+          "difficulty": "medium",
+          "tags": [
+            "logging"
+          ]
+        },
+        {
+          "id": "q-advanced-3",
+          "type": "mcq",
+          "prompt": "Loki indexes mainly?",
+          "options": [
+            "Every word",
+            "Labels only (service, level)",
+            "User ids",
+            "Full bodies"
+          ],
+          "answerIndex": 1,
+          "explanation": "Labels first; text scan second. Cheap at scale.",
+          "difficulty": "medium",
+          "tags": [
+            "logging"
+          ]
+        },
+        {
+          "id": "q-advanced-4",
+          "type": "mcq",
+          "prompt": "OpenSearch wins when?",
+          "options": [
+            "Volume tiny",
+            "Analysts run full-text/aggregations daily",
+            "No ops skill",
+            "Never"
+          ],
+          "answerIndex": 1,
+          "explanation": "Full-text index cost buys analyst questions.",
+          "difficulty": "medium",
+          "tags": [
+            "tools"
+          ]
+        },
+        {
+          "id": "q-advanced-5",
+          "type": "mcq",
+          "prompt": "Tail sampling keeps?",
+          "options": [
+            "First 1% blind",
+            "Errors and slow traces 100%",
+            "Only successes",
+            "Nothing"
+          ],
+          "answerIndex": 1,
+          "explanation": "Late decision keeps rare valuable traces.",
+          "difficulty": "medium",
+          "tags": [
+            "tracing"
+          ]
+        },
+        {
+          "id": "q-advanced-6",
+          "type": "mcq",
+          "prompt": "OTel collector main benefit?",
+          "options": [
+            "Faster apps",
+            "Swap backends and sampling by config",
+            "No SDK needed",
+            "UI charts"
+          ],
+          "answerIndex": 1,
+          "explanation": "Apps emit once; collector routes.",
+          "difficulty": "medium",
+          "tags": [
+            "signals"
+          ]
+        },
+        {
+          "id": "q-advanced-7",
+          "type": "mcq",
+          "prompt": "Tiny team, low volume, no ops time. Best stack?",
+          "options": [
+            "Self-host ES cluster",
+            "Managed cloud logs + OTel",
+            "Nothing",
+            "Only grep"
+          ],
+          "answerIndex": 1,
+          "explanation": "Pay per GB, keep exit via OTel.",
+          "difficulty": "medium",
+          "tags": [
+            "choosing"
+          ]
+        },
+        {
+          "id": "q-advanced-8",
+          "type": "mcq",
+          "prompt": "Day-one habit whatever stack wins?",
+          "options": [
+            "Text logs fine",
+            "Structured JSON + trace_id + semantic names",
+            "Log secrets for debug",
+            "Per-user labels"
+          ],
+          "answerIndex": 1,
+          "explanation": "Fields keep future migrations cheap.",
+          "difficulty": "medium",
+          "tags": [
+            "choosing"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "q-deep",
+      "tier": "deep",
+      "title": "Deep Tier Check",
+      "moduleIds": [
+        "d1-correlate-signals",
+        "d2-cardinality-cost-retention",
+        "d3-sampling-and-collector-internals",
+        "d4-security-privacy-in-telemetry",
+        "d5-incident-drills-with-signals"
+      ],
+      "questions": [
+        {
+          "id": "q-deep-1",
+          "type": "mcq",
+          "prompt": "An exemplar is?",
+          "options": [
+            "A log line",
+            "Trace id sample stored beside a metric bucket",
+            "A second metric",
+            "A chart title"
+          ],
+          "answerIndex": 1,
+          "explanation": "Alert points link straight to traces.",
+          "difficulty": "medium",
+          "tags": [
+            "signals"
+          ]
+        },
+        {
+          "id": "q-deep-2",
+          "type": "mcq",
+          "prompt": "user_id as a metric label causes?",
+          "options": [
+            "Better alerts",
+            "Cardinality explosion",
+            "Faster queries",
+            "Exemplars"
+          ],
+          "answerIndex": 1,
+          "explanation": "Distinct values blow series count and memory.",
+          "difficulty": "medium",
+          "tags": [
+            "operations"
+          ]
+        },
+        {
+          "id": "q-deep-3",
+          "type": "mcq",
+          "prompt": "Telemetry under load must?",
+          "options": [
+            "Block requests",
+            "Shed debug first, never block checkouts",
+            "Drop errors first",
+            "Log harder"
+          ],
+          "answerIndex": 1,
+          "explanation": "Protect users over chatter.",
+          "difficulty": "medium",
+          "tags": [
+            "operations"
+          ]
+        },
+        {
+          "id": "q-deep-4",
+          "type": "mcq",
+          "prompt": "Head sampling weakness?",
+          "options": [
+            "Cost",
+            "Drops rare error traces blind",
+            "Needs buffer",
+            "Vendor lock"
+          ],
+          "answerIndex": 1,
+          "explanation": "Early blind choice loses gold traces.",
+          "difficulty": "medium",
+          "tags": [
+            "tracing"
+          ]
+        },
+        {
+          "id": "q-deep-5",
+          "type": "mcq",
+          "prompt": "Baggage headers must not carry?",
+          "options": [
+            "order id (allowlisted)",
+            "Secrets/PII",
+            "traceparent",
+            "tenant id checked"
+          ],
+          "answerIndex": 1,
+          "explanation": "Baggage travels everywhere and logs may keep it.",
+          "difficulty": "medium",
+          "tags": [
+            "operations"
+          ]
+        },
+        {
+          "id": "q-deep-6",
+          "type": "mcq",
+          "prompt": "Correct scrub pattern?",
+          "options": [
+            "Hide in UI only",
+            "Mask at source + collector scrub + CI canary",
+            "Trust developers",
+            "Rotate weekly"
+          ],
+          "answerIndex": 1,
+          "explanation": "Defense in depth proves with canaries.",
+          "difficulty": "medium",
+          "tags": [
+            "operations"
+          ]
+        },
+        {
+          "id": "q-deep-7",
+          "type": "mcq",
+          "prompt": "First 15 minutes end with?",
+          "options": [
+            "A guess",
+            "Verify on the same query that paged",
+            "Close ticket",
+            "Restart"
+          ],
+          "answerIndex": 1,
+          "explanation": "Green evidence closes drills and incidents.",
+          "difficulty": "medium",
+          "tags": [
+            "operations"
+          ]
+        },
+        {
+          "id": "q-deep-8",
+          "type": "mcq",
+          "prompt": "Hot retention forever for all logs?",
+          "options": [
+            "Best practice",
+            "Bill explosion; tier hot/warm/cold",
+            "Required by law always",
+            "Faster"
+          ],
+          "answerIndex": 1,
+          "explanation": "Tier by class; audit cold-locked, debug short.",
+          "difficulty": "medium",
+          "tags": [
+            "operations"
+          ]
+        }
+      ]
+    }
+  ]
+}

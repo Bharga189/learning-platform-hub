@@ -1,0 +1,143 @@
+{
+  "meta": { "topic": "Talend", "slug": "talend" },
+  "levels": [
+    {
+      "id": "junior",
+      "title": "Junior",
+      "summary": "What a candidate with 0 to 2 years of experience should know cold about Talend basics.",
+      "qa": [
+        { "q": "What is Talend, and what does a job do?", "a": "Talend is an ETL tool. A job is one pipeline built on a visual canvas: it extracts data, changes it, and loads it somewhere. Talend generates Java code from the canvas and runs that code.", "tags": ["basics"] },
+        { "q": "What is the difference between a component and a row link?", "a": "A component is a ready-made block such as tFileInputDelimited or tMap. A row link is the line that carries named rows from one component to the next, for example row1.", "tags": ["basics"] },
+        { "q": "What does tMap do?", "a": "tMap joins, filters, and reshapes rows. It has input tables on the left, output tables on the right, optional lookups, and a Java expression field for every output column.", "tags": ["tmap"] },
+        { "q": "How do you run a finished job on a server without Talend Studio?", "a": "Use Build Job and pick Standalone job. That produces a zip with the compiled jar, dependencies, and run scripts. Unpack it on the server and run the generated script.", "tags": ["deploy"] },
+        { "q": "What is a context?", "a": "A context is a named set of variables for a job, such as db_host or out_dir. You can keep several groups, for example Dev and Prod, so the same job runs in each environment with different values.", "tags": ["contexts"] },
+        { "q": "What is the difference between tFilterRow and tMap Filter?", "a": "tFilterRow is a separate component that keeps rows matching a condition and sends the rest to another link. A tMap output table's Filter column does the same check inside tMap, which saves a component.", "tags": ["tmap"] },
+        { "q": "What is a routine in Talend?", "a": "A routine is shared Java code stored in the project, for example StringHandling or your own PhoneRules class. Jobs call routines from tMap expressions and other expression fields.", "tags": ["routines"] },
+        { "q": "Why should raw data be kept after an extract?", "a": "If a transform rule turns out wrong, you can rebuild the clean tables from the raw copy without asking the source system again.", "tags": ["basics"] }
+      ],
+      "challenges": [
+        {
+          "title": "Clean and uppercase a customer name in tMap",
+          "statement": "Write a tMap expression for an output column named customer that trims spaces from row1.customer and changes it to capitals. Then write a second expression that returns 0.0 when row1.amount is null and a two-decimal double otherwise.",
+          "hints": ["StringHandling has TRIM and UPCASE helpers.", "Use a ternary expression for the null check.", "Numeric.round(value, 2, 4) rounds at the given scale and display length."],
+          "solution": "// column: customer (String)\nStringHandling.UPCASE(StringHandling.TRIM(row1.customer))\n\n// column: clean_amount (Double)\nrow1.amount == null ? 0.0 : Numeric.round(row1.amount, 2, 4)",
+          "lang": "java",
+          "complexity": "Time O(n) over the text length for trim and case change; space O(n) for the new String."
+        },
+        {
+          "title": "Keep only valid-order rows",
+          "statement": "A job reads orders with columns order_id, customer_id, amount, status. Write a tFilterRow condition that keeps rows with a customer_id, amount >= 0, and status not equal to CANCELLED.",
+          "hints": ["Use Relational.ISNULL for the null check.", "Combine conditions with &&.", "Compare text with !\"CANCELLED\".equalsIgnoreCase(...)."],
+          "solution": "!Relational.ISNULL(row1.customer_id)\n&& row1.amount != null && row1.amount >= 0\n&& !\"CANCELLED\".equalsIgnoreCase(row1.status)",
+          "lang": "java",
+          "complexity": "Time O(1) per row; space O(1) extra."
+        }
+      ],
+      "systemDesign": [
+        { "prompt": "Design a daily file-to-database job for a partner order file.", "talkingPoints": ["Read the CSV with tFileInputDelimited and check the separator and header.", "Trim and type columns in tMap; flag bad rows with a reason.", "Load clean rows with tDBOutput and write rejects to a separate file.", "Log counts and run from a script on a schedule."] },
+        { "prompt": "Design a small job that joins orders with a customer list and writes a report file.", "talkingPoints": ["Use a lookup in tMap on customer_id.", "Decide inner or left outer join by whether unmatched orders should stay.", "Check input and output row counts after the run.", "Use a context variable for the output folder."] }
+      ],
+      "redFlags": [
+        "Says Talend interprets the canvas at run time and cannot explain the generated Java.",
+        "Drops rows with a filter but cannot say how many rows were dropped or why.",
+        "Stores production passwords in the repository context group."
+      ],
+      "proTips": [
+        "Interviewers often ask what a specific tMap expression returns. Read the expression as Java and say each helper's effect out loud.",
+        "Know the difference between a full load and a watermark load with one concrete example from your own practice."
+      ]
+    },
+    {
+      "id": "mid",
+      "title": "Mid",
+      "summary": "What a candidate with 2 to 5 years of experience should know about production Talend jobs.",
+      "qa": [
+        { "q": "How do you make a Talend job safe to rerun for the same day?", "a": "Match rows on a key and write with INSERT_OR_UPDATE, or replace one day's partition in a transaction. Deduplicate the staging batch first so each key appears once.", "tags": ["upsert"] },
+        { "q": "How do you pass different values to the same job in test and production?", "a": "Use context groups or a context file loaded by tContextLoad, and pass --context=Prod or --context_param key=value at run time. Keep secrets out of the repository.", "tags": ["contexts"] },
+        { "q": "What does tUniqRow do, and why run it before an upsert?", "a": "tUniqRow keeps the first row per key and sends duplicates to a reject link. An upsert needs one row per key; duplicates make the result unclear or make some databases fail.", "tags": ["quality"] },
+        { "q": "How do you handle bad rows without failing the whole job?", "a": "Add a status column in tMap with a reject reason, route bad rows to a reject file or table, and write counts for clean and rejected rows to the log. Use tDie only for errors that must stop the job.", "tags": ["errors"] },
+        { "q": "What does tLogCatcher do?", "a": "It collects WARN and ERROR log events from components in the job. Connect its output to a file or table so errors are kept outside the console.", "tags": ["errors"] },
+        { "q": "How do you control the order of subjobs in a master job?", "a": "Use links such as onSubjobOk to run the next step only on success, and onSubjobError for the failure path. Child jobs run through tRunJob.", "tags": ["orchestration"] },
+        { "q": "Name two ways to make a large Talend job faster or lighter.", "a": "Set Commit every on tDBOutput instead of committing each row, and filter lookup inputs in the database before tMap so the lookup side is smaller. Also keep INFO logs short.", "tags": ["performance"] },
+        { "q": "How do you fix an incremental load that misses late edits?", "a": "Overlap the read window by several minutes, or use a source sequence number as the watermark. For deletes, use change data capture or a soft-delete flag.", "tags": ["incremental"] }
+      ],
+      "challenges": [
+        {
+          "title": "Write a reject reason chain in tMap",
+          "statement": "Create a single tMap expression for a column check_status that returns MISSING_ORDER_ID, MISSING_CUSTOMER_ID, BAD_AMOUNT, or OK in that priority order. A bad amount is null or below zero.",
+          "hints": ["Nest ternary expressions.", "Use Relational.ISNULL for null tests.", "Check order matters: the first true branch wins."],
+          "solution": "Relational.ISNULL(row1.order_id) ? \"MISSING_ORDER_ID\"\n: Relational.ISNULL(row1.customer_id) ? \"MISSING_CUSTOMER_ID\"\n: (row1.amount == null || row1.amount < 0) ? \"BAD_AMOUNT\"\n: \"OK\"",
+          "lang": "java",
+          "complexity": "Time O(1) per row; space O(1) extra."
+        },
+        {
+          "title": "Deduplicate an upsert batch in SQL",
+          "statement": "Given staging table stg_orders with order_id, amount, updated_at, write a query that returns one row per order_id using the newest updated_at, ready for an upsert.",
+          "hints": ["Use ROW_NUMBER with PARTITION BY order_id.", "Order by updated_at DESC.", "Filter the row number to 1."],
+          "solution": "WITH ranked AS (\n  SELECT order_id, amount, updated_at,\n         ROW_NUMBER() OVER (PARTITION BY order_id ORDER BY updated_at DESC) AS rn\n  FROM stg_orders\n)\nSELECT order_id, amount, updated_at\nFROM ranked\nWHERE rn = 1;",
+          "lang": "sql",
+          "complexity": "Time O(n log n) for the sort; space O(n) for the ranked copy."
+        }
+      ],
+      "systemDesign": [
+        { "prompt": "Design a nightly Talend pipeline from file drop to warehouse, safe to rerun.", "talkingPoints": ["Land raw files unchanged, then stage clean rows.", "Deduplicate on the business key before upsert.", "Use contexts for paths and database hosts; secrets from the server.", "Master job with onSubjobOk and an alert path; logs include counts and run id."] },
+        { "prompt": "Design a job that syncs a CRM API export into a customer table every hour.", "talkingPoints": ["Read only changed records using the API's updated filter.", "Keep a saved watermark and overlap the window.", "Deduplicate and upsert on customer id.", "Reject rows with a reason, and alert when the reject rate or empty-run threshold is crossed."] }
+      ],
+      "redFlags": [
+        "Uses tDie for every bad row and blocks the whole nightly load.",
+        "Hard-codes database hosts and passwords in component fields.",
+        "Cannot explain what happens when the job runs twice for the same day."
+      ],
+      "proTips": [
+        "Bring one story about a job failure you found and fixed: what the log showed, the root cause, and the change that prevented a repeat.",
+        "Be ready to write a reject path or a tMap expression on a whiteboard, not just describe it."
+      ]
+    },
+    {
+      "id": "senior",
+      "title": "Senior",
+      "summary": "What a lead or architect should know about Talend runtime, design trade-offs, governance, and operations.",
+      "qa": [
+        { "q": "Explain what Talend generates and how a standalone job runs.", "a": "Each component has a code generator that writes Java into the project's code folder. The job is compiled to class files and packaged into a jar with a run script and dependencies. On a server, the script starts the JVM and runs the class with no Studio needed.", "tags": ["internals"] },
+        { "q": "When would you choose a streaming CDC design over an incremental batch job?", "a": "When the business needs changes within seconds or needs deletes, and the source exposes a change log. Otherwise an incremental job is simpler: fewer services, easier debugging, and no offsets to manage.", "tags": ["cdc"] },
+        { "q": "How do you make a streaming Talend consumer safe to restart?", "a": "Make the target write idempotent: upsert on the key or deduplicate by the event id. Delivery is often at-least-once, so replays from an earlier offset must produce the same final rows.", "tags": ["cdc"] },
+        { "q": "How do you handle a rule shared by several jobs?", "a": "Put it in a shared Talend routine and call it from tMap expressions, then cover the routine with JUnit tests. A fix then reaches every job at once and is tested before deployment.", "tags": ["testing"] },
+        { "q": "What belongs in a production deployment checklist for a Talend job?", "a": "A versioned artifact built once and promoted through environments, context values and secrets set on the server, the right database privileges, log and alert checks, a known run time expectation, and a rollback plan.", "tags": ["deployment"] },
+        { "q": "What is the difference between Talend Studio, Talend Runtime, and Talend ESB?", "a": "Studio designs jobs. Runtime is an Apache Karaf based container for deploying routes and services. ESB is the set of mediation route tools on Apache Camel that run on the runtime. Standalone batch jobs do not need the runtime.", "tags": ["internals"] },
+        { "q": "How do you monitor jobs that finish with exit code 0 but load no rows?", "a": "Add row-count checks and thresholds to the monitoring: flag a run that loads zero rows on a day with expected data, or whose reject count is over a limit. The exit code alone is not enough.", "tags": ["operations"] },
+        { "q": "When would you advise a team not to use Talend?", "a": "When all transforms live in one warehouse and analysts want reviewed SQL: dbt is lighter. When the team is Java-first and the logic is custom: plain Java or a service may fit better. Talend earns its place when many sources, files, and visual maintainability matter.", "tags": ["tradeoffs"] }
+      ],
+      "challenges": [
+        {
+          "title": "Design a reject-aware incremental load flow",
+          "statement": "List the components and links in a Talend job that reads changed orders (watermark), removes duplicates, splits clean rows from rejects with a reason, upserts clean rows, saves the new watermark, and captures errors. Name each component and the link order.",
+          "hints": ["Start from tDBInput with a built-in query using the watermark.", "tMap can compute the reject reason; tFilterRow can split the flows.", "Use tUniqRow with a reject link for duplicates.", "Save the watermark with tSetGlobalVar or a tDBOutput after the load commits."],
+          "solution": "tDBInput (SELECT ... WHERE updated_at > context.last_watermark)\n -> tSchemaComplianceCheck (reject link -> tFileOutputDelimited rejects)\n -> tMap (add check_status reason; output clean and flagged)\n -> tFilterRow (clean where check_status = OK; else reject file)\n -> tUniqRow (key order_id; duplicates -> reject file)\n -> tDBOutput (fact_orders, INSERT_OR_UPDATE, key order_id)\n -> tAggregateRow (max updated_at) -> tDBOutput (watermark table)\n -> tLogCatcher -> tFileOutputDelimited (central error log)",
+          "lang": "text",
+          "complexity": "Time O(n) for the batch pass plus O(n log k) for the unique set and aggregate; space O(k) for distinct keys and the in-memory lookup, plus O(n) if the file readers buffer all rows."
+        },
+        {
+          "title": "Make an email masker testable",
+          "statement": "Write a Java routine method maskEmail(String email) that keeps the first two characters and the last four characters of the part after @, joined with ***, and returns null for null input. State one JUnit test for it.",
+          "hints": ["Split at the @ sign with indexOf and substring.", "Handle null first.", "Use JUnit assertEquals for a known input."],
+          "solution": "public class MaskRules {\n  public static String maskEmail(String email) {\n    if (email == null) return null;\n    int at = email.indexOf('@');\n    if (at < 0) return \"***\";\n    String domain = email.substring(at + 1);\n    String head = email.substring(0, Math.min(2, at));\n    String tail = domain.length() > 4 ? domain.substring(domain.length() - 4) : domain;\n    return head + \"***\" + tail;\n  }\n}\n\n// JUnit test\nimport org.junit.jupiter.api.Test;\nimport static org.junit.jupiter.api.Assertions.assertEquals;\n\nclass MaskRulesTest {\n  @Test\n  void masksLocalPartAndKeepsDomainTail() {\n    assertEquals(\"ad***test\", MaskRules.maskEmail(\"ada@example.test\"));\n  }\n}",
+          "lang": "java",
+          "complexity": "Time O(n) in the email length for indexOf and substring; space O(n) for the returned string."
+        }
+      ],
+      "systemDesign": [
+        { "prompt": "Design an integration platform with 60 Talend jobs on different sources, some batch and some streaming.", "talkingPoints": ["Separate standalone batch jobs on a scheduled runner from streaming consumers on Kafka or Talend Runtime.", "Shared routines and metadata; one Git repository per domain with review rules.", "CI builds one versioned artifact per job and promotes it through environments.", "Central logging and alerting on exit codes, row counts, reject rates, and missed schedules.", "Secrets in a secret manager, least-privilege database users, and masking before non-production copies."] },
+        { "prompt": "A nightly Talend batch takes six hours and now misses its morning deadline. How do you approach it?", "talkingPoints": ["Measure first: per-step timings, row counts, and database wait time from logs.", "Move full loads to incremental watermark loads where safe, and fix the overlap window.", "Push joins into the database or filter lookup sides before tMap.", "Tune tDBOutput commit size and batch settings; check heap and GC pauses.", "Split independent steps with a scheduler or parallel runners only after single-step tuning."] }
+      ],
+      "redFlags": [
+        "Recommends streaming for every case without asking about freshness needs and operational cost.",
+        "Cannot describe what the artifact contains or how a job reaches production.",
+        "Treats exit code 0 as proof the data loaded correctly."
+      ],
+      "proTips": [
+        "Senior interviews reward clear trade-offs. Say what breaks with each option and name the condition that would change your choice.",
+        "Have one architecture story with numbers: volume, run time, failure rate before and after, and the monitoring that catches silent failures."
+      ]
+    }
+  ]
+}

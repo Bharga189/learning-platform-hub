@@ -1,0 +1,617 @@
+{
+  "meta": {
+    "topic": "Design Patterns",
+    "slug": "design-patterns",
+    "note": "One quiz per tier, plus one quiz for the deep category modules. Each question has one correct option and an explanation."
+  },
+  "quizzes": [
+    {
+      "id": "q-basic",
+      "tier": "basic",
+      "title": "Basic Tier Check",
+      "moduleIds": [
+        "b1-single-responsibility-and-cohesion",
+        "b2-open-closed-and-liskov",
+        "b3-interface-segregation-and-dependency-inversion",
+        "b4-creational-patterns-factory-and-builder"
+      ],
+      "questions": [
+        {
+          "id": "qb1",
+          "type": "mcq",
+          "prompt": "What does \"one reason to change\" mean in the single responsibility principle?",
+          "options": [
+            "The class has one public method",
+            "One group of stakeholders or one decision can ask for a change",
+            "The class has fewer than 100 lines",
+            "The class has exactly one dependency"
+          ],
+          "answerIndex": 1,
+          "explanation": "Responsibility is about the source of change, not the size. Finance, design, and operations can each change an invoice-like class for different reasons, which is three responsibilities.",
+          "difficulty": "easy",
+          "tags": [
+            "SRP"
+          ]
+        },
+        {
+          "id": "qb2",
+          "type": "mcq",
+          "prompt": "A subclass throws `UnsupportedOperationException` from an inherited method. Which principle does it violate?",
+          "options": [
+            "Open–closed",
+            "Liskov substitution",
+            "Interface segregation",
+            "Single responsibility"
+          ],
+          "answerIndex": 1,
+          "explanation": "A subtype must be usable wherever the supertype is expected. Refusing a supported operation breaks the contract and surprises callers.",
+          "difficulty": "easy",
+          "tags": [
+            "LSP"
+          ]
+        },
+        {
+          "id": "qb3",
+          "type": "mcq",
+          "prompt": "Which change is a valid way to extend a sealed interface without editing callers?",
+          "options": [
+            "Adding a `default` branch to every switch",
+            "Adding a new record that the interface permits, then compiling",
+            "Adding a new method to the interface with no implementation",
+            "Making the interface non-sealed at run time"
+          ],
+          "answerIndex": 1,
+          "explanation": "Adding a permitted type keeps callers that use the interface unchanged. The exhaustive switch is the one place the compiler forces an update, and that is the benefit.",
+          "difficulty": "medium",
+          "tags": [
+            "OCP",
+            "sealed"
+          ]
+        },
+        {
+          "id": "qb4",
+          "type": "mcq",
+          "prompt": "Why is a fat `UserService` interface a problem for callers?",
+          "options": [
+            "It compiles more slowly",
+            "Every caller depends on methods it does not use, and every fake must implement them",
+            "Java limits interfaces to five methods",
+            "It cannot be injected"
+          ],
+          "answerIndex": 1,
+          "explanation": "Interface segregation says no client should depend on methods it does not use. Split by role: reader, writer, importer.",
+          "difficulty": "easy",
+          "tags": [
+            "ISP"
+          ]
+        },
+        {
+          "id": "qb5",
+          "type": "mcq",
+          "prompt": "What does dependency inversion change?",
+          "options": [
+            "The direction of the source dependency: detail depends on policy",
+            "The number of classes in the project",
+            "The order in which beans start",
+            "The package name of the implementation"
+          ],
+          "answerIndex": 0,
+          "explanation": "The high-level policy declares the interface and the low-level detail implements it, so the compile-time arrow points inward, not at the database or framework.",
+          "difficulty": "medium",
+          "tags": [
+            "DIP"
+          ]
+        },
+        {
+          "id": "qb6",
+          "type": "mcq",
+          "prompt": "When is a builder the right choice?",
+          "options": [
+            "For a value type with two required fields",
+            "For an object with many optional parameters or cross-field validation",
+            "Whenever a class has a constructor",
+            "When the object must be a singleton"
+          ],
+          "answerIndex": 1,
+          "explanation": "A builder earns its code when the constructor call is unreadable or validation needs all values. For two fields, a constructor is clearer.",
+          "difficulty": "easy",
+          "tags": [
+            "builder"
+          ]
+        },
+        {
+          "id": "qb7",
+          "type": "mcq",
+          "prompt": "Why is an enum the safest singleton in Java?",
+          "options": [
+            "It is faster than a class",
+            "It resists reflection and serialization attacks that can create a second instance",
+            "It can be extended later",
+            "It does not allocate memory"
+          ],
+          "answerIndex": 1,
+          "explanation": "The JVM enforces one instance per enum constant, including during deserialization. A plain class needs extra guards to reach the same guarantee.",
+          "difficulty": "medium",
+          "tags": [
+            "singleton"
+          ]
+        },
+        {
+          "id": "qb8",
+          "type": "scenario",
+          "prompt": "You need to choose a payment provider from configuration. Where should the choice live?",
+          "options": [
+            "Inside every controller",
+            "In one factory method that reads the configuration and returns the interface",
+            "In the provider class itself",
+            "In a static field of the domain model"
+          ],
+          "answerIndex": 1,
+          "explanation": "One factory keeps the knowledge of concrete classes in a single place. Adding a provider edits the factory and nothing else.",
+          "difficulty": "medium",
+          "tags": [
+            "factory"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "q-advanced",
+      "tier": "advanced",
+      "title": "Advanced Tier Check",
+      "moduleIds": [
+        "a1-strategy-and-template-method",
+        "a2-observer-and-command",
+        "a3-decorator-adapter-and-proxy",
+        "a4-repository-and-di-boundaries"
+      ],
+      "questions": [
+        {
+          "id": "qa1",
+          "type": "mcq",
+          "prompt": "What is the main structural difference between Strategy and Template Method?",
+          "options": [
+            "Strategy uses inheritance; Template Method uses composition",
+            "Strategy composes a whole object; Template Method fills slots in an inherited skeleton",
+            "Strategy cannot be tested",
+            "Template Method cannot share code"
+          ],
+          "answerIndex": 1,
+          "explanation": "Strategy delegates the whole behaviour to an object. Template Method implements the fixed sequence in an abstract class and calls overridable steps.",
+          "difficulty": "medium",
+          "tags": [
+            "strategy",
+            "template method"
+          ]
+        },
+        {
+          "id": "qa2",
+          "type": "mcq",
+          "prompt": "A listener throws inside a synchronous observer loop. What is the usual correct behaviour?",
+          "options": [
+            "Stop the loop so the error is visible",
+            "Catch per listener, log, and continue with the rest",
+            "Retry the failing listener forever",
+            "Rethrow after the loop and discard other results"
+          ],
+          "answerIndex": 1,
+          "explanation": "One broken subscriber should not stop independent subscribers. Catch per listener, record the error, and continue. Declare the choice in Javadoc.",
+          "difficulty": "medium",
+          "tags": [
+            "observer"
+          ]
+        },
+        {
+          "id": "qa3",
+          "type": "mcq",
+          "prompt": "Which pattern makes an undo stack natural?",
+          "options": [
+            "Adapter",
+            "Command",
+            "Singleton",
+            "Facade"
+          ],
+          "answerIndex": 1,
+          "explanation": "Command turns a request into an object that knows how to execute and undo. The history stack stores those objects.",
+          "difficulty": "easy",
+          "tags": [
+            "command"
+          ]
+        },
+        {
+          "id": "qa4",
+          "type": "mcq",
+          "prompt": "A wrapper implements `PriceSource` and adds timing. Which pattern is it?",
+          "options": [
+            "Decorator",
+            "Adapter",
+            "Observer",
+            "Builder"
+          ],
+          "answerIndex": 0,
+          "explanation": "It keeps the same interface and adds behaviour around the wrapped call, which is a decorator. An adapter would change the interface.",
+          "difficulty": "easy",
+          "tags": [
+            "decorator"
+          ]
+        },
+        {
+          "id": "qa5",
+          "type": "mcq",
+          "prompt": "Why does a vendor SDK belong behind an adapter?",
+          "options": [
+            "It makes the build faster",
+            "It keeps vendor types out of the domain and limits the blast radius of a signature change",
+            "It removes the need for tests",
+            "It avoids allocating objects"
+          ],
+          "answerIndex": 1,
+          "explanation": "One adapter class changes when the vendor changes. The domain keeps compiling against its own small interface.",
+          "difficulty": "medium",
+          "tags": [
+            "adapter"
+          ]
+        },
+        {
+          "id": "qa6",
+          "type": "mcq",
+          "prompt": "Where should a transaction that spans two repositories start?",
+          "options": [
+            "Inside each repository method",
+            "At the use case that owns both changes",
+            "In the controller",
+            "In a static helper"
+          ],
+          "answerIndex": 1,
+          "explanation": "The unit of work is the use case. Starting inside each repository gives two independent transactions, so a failure leaves half the change committed.",
+          "difficulty": "medium",
+          "tags": [
+            "repository",
+            "transactions"
+          ]
+        },
+        {
+          "id": "qa7",
+          "type": "mcq",
+          "prompt": "What is wrong with `List<Customer> findAll()` on a repository used by one screen?",
+          "options": [
+            "It is not type-safe",
+            "It loads every row and will fail in production as data grows",
+            "It cannot be tested",
+            "It violates LSP"
+          ],
+          "answerIndex": 1,
+          "explanation": "Repository methods should express the queries the use cases need. An unbounded find is a production failure waiting for enough data.",
+          "difficulty": "medium",
+          "tags": [
+            "repository"
+          ]
+        },
+        {
+          "id": "qa8",
+          "type": "scenario",
+          "prompt": "Spring's `@Transactional` does nothing for a call from one method of a bean to another. Why?",
+          "options": [
+            "Annotations are ignored in Java 21",
+            "The transaction is applied by a proxy around the bean, and a self-call does not pass through it",
+            "The method is private",
+            "The transaction manager is missing"
+          ],
+          "answerIndex": 1,
+          "explanation": "Spring applies transactions with a dynamic proxy. A call inside the same instance never reaches the proxy, so the advice is skipped.",
+          "difficulty": "hard",
+          "tags": [
+            "proxy",
+            "Spring"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "q-deep",
+      "tier": "deep",
+      "title": "Deep Tier Check",
+      "moduleIds": [
+        "d1-state-composite-and-visitor",
+        "d2-patterns-in-the-jdk-and-frameworks",
+        "d3-refactoring-to-patterns-without-breaking-tests",
+        "d4-overengineering-and-anti-patterns"
+      ],
+      "questions": [
+        {
+          "id": "qd1",
+          "type": "mcq",
+          "prompt": "When is a switch over a sealed hierarchy a better choice than State objects?",
+          "options": [
+            "When every state carries data and guards",
+            "When states carry no data and the transitions fit in one readable table",
+            "When there are more than fifty states",
+            "Never; State is always better"
+          ],
+          "answerIndex": 1,
+          "explanation": "A small transition table is easier to read and test than four tiny classes. State objects earn their cost when per-state data and guards appear.",
+          "difficulty": "hard",
+          "tags": [
+            "state",
+            "sealed"
+          ]
+        },
+        {
+          "id": "qd2",
+          "type": "mcq",
+          "prompt": "What does Composite buy you?",
+          "options": [
+            "Faster recursion",
+            "Callers treat one item and a group of items through the same interface",
+            "Automatic thread safety",
+            "Smaller class files"
+          ],
+          "answerIndex": 1,
+          "explanation": "A leaf and a container implement the same methods, so the caller never branches on \"is this a group\". `total()` works the same at every level.",
+          "difficulty": "medium",
+          "tags": [
+            "composite"
+          ]
+        },
+        {
+          "id": "qd3",
+          "type": "mcq",
+          "prompt": "Which change is cheap with the Visitor pattern and expensive with pattern-matching switches?",
+          "options": [
+            "Adding a new node type",
+            "Adding a new operation over the existing node types",
+            "Changing the return type of an operation",
+            "Adding a field to a node"
+          ],
+          "answerIndex": 1,
+          "explanation": "Visitor adds an operation as one new class. A new node type, by contrast, edits every visitor, while an exhaustive switch fails to compile in a single place.",
+          "difficulty": "hard",
+          "tags": [
+            "visitor"
+          ]
+        },
+        {
+          "id": "qd4",
+          "type": "mcq",
+          "prompt": "`BufferedReader(new InputStreamReader(new FileInputStream(file)))` is which pattern?",
+          "options": [
+            "Adapter wrapping a decorator wrapping a factory",
+            "Decorator around an adapter around a stream",
+            "Observer around a proxy",
+            "Composite around a builder"
+          ],
+          "answerIndex": 1,
+          "explanation": "`FileInputStream` is the byte source, `InputStreamReader` adapts bytes to characters, and `BufferedReader` decorates with buffering. Every layer is a stream and can be composed.",
+          "difficulty": "medium",
+          "tags": [
+            "JDK",
+            "decorator",
+            "adapter"
+          ]
+        },
+        {
+          "id": "qd5",
+          "type": "mcq",
+          "prompt": "What makes `ServiceLoader` the right plugin mechanism for in-process extensions?",
+          "options": [
+            "It loads classes from the network",
+            "It discovers implementations declared in `META-INF/services` without naming them in your code",
+            "It compiles plugins at run time",
+            "It isolates plugin failures"
+          ],
+          "answerIndex": 1,
+          "explanation": "The interface and the service file are the contract. Your code names no implementation class, and a new jar adds a plugin. It does not isolate failures or sandbox code.",
+          "difficulty": "hard",
+          "tags": [
+            "ServiceLoader"
+          ]
+        },
+        {
+          "id": "qd6",
+          "type": "mcq",
+          "prompt": "What must exist before you start a refactor toward Strategy?",
+          "options": [
+            "A second implementation in production",
+            "Tests that pin the current behaviour, including awkward cases",
+            "A new package for patterns",
+            "An event bus"
+          ],
+          "answerIndex": 1,
+          "explanation": "Without tests you cannot tell a refactor from a rewrite. Characterization tests record today's outputs, odd cases included.",
+          "difficulty": "medium",
+          "tags": [
+            "refactoring",
+            "tests"
+          ]
+        },
+        {
+          "id": "qd7",
+          "type": "mcq",
+          "prompt": "Why is \"we might need it later\" a weak reason for an abstraction?",
+          "options": [
+            "It is not allowed by Java",
+            "The cost is paid by every reader now, while the payoff may never arrive",
+            "It slows the compiler",
+            "It breaks polymorphism"
+          ],
+          "answerIndex": 1,
+          "explanation": "Indirection adds files, jumps, mocks, and guesswork. Extract the abstraction when the second case exists; the extraction cost is small then.",
+          "difficulty": "medium",
+          "tags": [
+            "YAGNI"
+          ]
+        },
+        {
+          "id": "qd8",
+          "type": "scenario",
+          "prompt": "A review shows an interface with one implementation, injected into one class, mocked in fourteen tests. What is the best response?",
+          "options": [
+            "Add a second implementation to justify the interface",
+            "Replace the interface with a class or a method and delete the mocks",
+            "Add caching to the implementation",
+            "Make the interface generic"
+          ],
+          "answerIndex": 1,
+          "explanation": "The interface has no variation point today. Collapsing it removes a concept, a file, and fourteen mocks. Add a seam when the second case is funded.",
+          "difficulty": "hard",
+          "tags": [
+            "anti-patterns"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "q-deep-categories",
+      "title": "Deep Patterns by Category",
+      "moduleIds": [
+        "d5-creational-patterns-at-depth",
+        "d6-behavioral-patterns-at-depth",
+        "d7-functional-style-in-java"
+      ],
+      "questions": [
+        {
+          "id": "qcat1",
+          "type": "mcq",
+          "prompt": "A public record offers a static factory and a compact constructor. Where must the validation rule live?",
+          "options": [
+            "Only inside the static factory",
+            "In the compact constructor, so every path is checked",
+            "In the caller, before it calls the factory",
+            "In a separate validator class"
+          ],
+          "answerIndex": 1,
+          "explanation": "A public record keeps its canonical constructor public, so callers can skip the factory. The compact constructor is the one place every path passes through.",
+          "difficulty": "medium",
+          "tags": [
+            "factory",
+            "records"
+          ]
+        },
+        {
+          "id": "qcat2",
+          "type": "scenario",
+          "prompt": "An order has one required customer and six optional parts, and two rules depend on two parts at once. Which creation choice fits best?",
+          "options": [
+            "A seven-argument constructor",
+            "A builder that validates once in build()",
+            "A singleton",
+            "clone() on a template order"
+          ],
+          "answerIndex": 1,
+          "explanation": "A builder keeps the call site readable and checks the cross-field rules at one point. A telescoping constructor hides the order of arguments.",
+          "difficulty": "easy",
+          "tags": [
+            "builder"
+          ]
+        },
+        {
+          "id": "qcat3",
+          "type": "mcq",
+          "prompt": "When does a classic abstract factory still beat a sealed interface plus a switch?",
+          "options": [
+            "When the family has one product",
+            "When a third party supplies new family members",
+            "When the code must run on Java 8",
+            "When the products are records"
+          ],
+          "answerIndex": 1,
+          "explanation": "A sealed set closes the family at compile time. If a plugin or another team adds members, the factory class or an interface stays open where a sealed type cannot.",
+          "difficulty": "hard",
+          "tags": [
+            "abstract factory",
+            "sealed"
+          ]
+        },
+        {
+          "id": "qcat4",
+          "type": "mcq",
+          "prompt": "What is the main ongoing cost of the command pattern with undo?",
+          "options": [
+            "One thread per command",
+            "An inverse for every change that must stay correct",
+            "A database table per command",
+            "A queue for every listener"
+          ],
+          "answerIndex": 1,
+          "explanation": "Each command needs a matching undo that keeps working as the model changes. A wrong inverse is worse than no undo, so add undo only when the product needs it.",
+          "difficulty": "medium",
+          "tags": [
+            "command",
+            "undo"
+          ]
+        },
+        {
+          "id": "qcat5",
+          "type": "scenario",
+          "prompt": "One observer throws a RuntimeException and the other listeners never run. What should the event bus do?",
+          "options": [
+            "Let the exception stop the loop so the bug is visible",
+            "Catch per listener, report the failure, and continue",
+            "Run every listener on its own thread",
+            "Remove the failing listener for ever"
+          ],
+          "answerIndex": 1,
+          "explanation": "A bus serves many independent reactions. Catching per listener keeps one failure from hiding the other reactions, and the report keeps the bug visible.",
+          "difficulty": "medium",
+          "tags": [
+            "observer"
+          ]
+        },
+        {
+          "id": "qcat6",
+          "type": "mcq",
+          "prompt": "A sealed type with exhaustive switches replaces Visitor. What trade stays the same?",
+          "options": [
+            "Adding an operation is expensive",
+            "Adding a type edits every switch",
+            "The dispatch needs a cast",
+            "The code cannot be tested"
+          ],
+          "answerIndex": 1,
+          "explanation": "The expression problem does not go away. Many operations over a fixed set of types is cheap; a new type touches every place that matches on the type.",
+          "difficulty": "hard",
+          "tags": [
+            "visitor",
+            "dispatch"
+          ]
+        },
+        {
+          "id": "qcat7",
+          "type": "mcq",
+          "prompt": "How does functional style replace a template method?",
+          "options": [
+            "With a deeper class hierarchy",
+            "With a method that takes the varying step as a Supplier or Function",
+            "With a static singleton",
+            "With a builder"
+          ],
+          "answerIndex": 1,
+          "explanation": "The skeleton stays in one method and the varying step arrives as an argument. No base class is needed, so the call order is visible at the call site.",
+          "difficulty": "medium",
+          "tags": [
+            "template method",
+            "functions"
+          ]
+        },
+        {
+          "id": "qcat8",
+          "type": "scenario",
+          "prompt": "A team moves pricing and validation to pure functions. Where should the database write and the transaction boundary live?",
+          "options": [
+            "Inside the pure functions so everything is in one place",
+            "In the imperative shell at the edge",
+            "In a static initializer",
+            "In a stream stage"
+          ],
+          "answerIndex": 1,
+          "explanation": "The functional core stays pure and testable. The shell parses input, opens the transaction, writes once, and reports failures.",
+          "difficulty": "hard",
+          "tags": [
+            "functional core",
+            "shell"
+          ]
+        }
+      ]
+    }
+  ]
+}

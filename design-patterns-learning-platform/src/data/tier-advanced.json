@@ -1,0 +1,838 @@
+{
+  "id": "advanced",
+  "title": "Advanced — Patterns in Working Code",
+  "level": 2,
+  "summary": "After this tier you can choose between the patterns that solve most real change requests, and you can read pattern names out of code you already maintain.",
+  "assumes": "You can explain SRP, OCP, LSP, ISP, and DIP, and you have used interfaces and lambdas in real Java code.",
+  "modules": [
+    {
+      "id": "a1-strategy-and-template-method",
+      "title": "Strategy and Template Method",
+      "category": "behavioral",
+      "plainSummary": "Strategy swaps a whole algorithm behind one interface. Template Method fixes the steps of an algorithm and lets subclasses fill in a few of them.",
+      "analogy": "Strategy is choosing a route in a map app: same start and end, different road. Template Method is a recipe: the order of steps is fixed, but the filling changes. The comparison stops at code sharing: a template method really does share its steps as inherited code.",
+      "estimatedMinutes": 21,
+      "tags": [
+        "strategy",
+        "template method",
+        "composition"
+      ],
+      "explanation": [
+        {
+          "type": "p",
+          "text": "Both patterns let you change behaviour without editing callers. The difference is where the shared code lives. With Strategy, the caller holds an object that implements an interface, and every strategy is complete on its own. With Template Method, an abstract class implements the fixed sequence and calls abstract or overridable steps that subclasses supply."
+        },
+        {
+          "type": "code",
+          "lang": "java",
+          "caption": "Strategy with a functional interface",
+          "code": "import java.math.BigDecimal;\nimport java.util.function.UnaryOperator;\n\n// A strategy is one function of the price.\npublic final class Checkout {\n    private final UnaryOperator<BigDecimal> pricing;\n\n    public Checkout(UnaryOperator<BigDecimal> pricing) {\n        this.pricing = pricing;\n    }\n\n    public BigDecimal total(BigDecimal subtotal) {\n        return pricing.apply(subtotal).max(BigDecimal.ZERO);\n    }\n}\n\n// Callers pass a named method, a lambda, or a class for stateful rules.\nvar blackFriday = new Checkout(price -> price.multiply(new BigDecimal(\"0.7\")));"
+        },
+        {
+          "type": "p",
+          "text": "A functional interface keeps a simple strategy to one line. Use a named interface with a class when the rule needs configuration, logging, or several methods. `java.util.function` covers most cases: `UnaryOperator`, `BinaryOperator`, `Predicate`, and `Comparator`, which is the JDK's most used strategy."
+        },
+        {
+          "type": "code",
+          "lang": "java",
+          "caption": "Template Method with a fixed skeleton",
+          "code": "public abstract class CsvImporter {\n\n    // The sequence is fixed; subclasses cannot reorder it.\n    public final ImportSummary importAll(Path file) throws IOException {\n        var rows = read(file);\n        var valid = rows.stream().filter(this::isValid).toList();\n        var written = write(valid);\n        afterImport(written);\n        return new ImportSummary(rows.size(), valid.size(), written);\n    }\n\n    protected abstract List<Row> read(Path file) throws IOException;\n\n    protected boolean isValid(Row row) {\n        return row.hasRequiredFields();\n    }\n\n    protected abstract int write(List<Row> rows);\n\n    protected void afterImport(int written) {\n        // Optional hook with a default no-op.\n    }\n}"
+        },
+        {
+          "type": "list",
+          "ordered": false,
+          "items": [
+            "Make the template method `final` so subclasses cannot break the order.",
+            "Give every hook a safe default. A hook that must be implemented should be abstract.",
+            "Prefer strategy when the variant must be chosen at run time, tested alone, or combined.",
+            "Prefer template method when the order and the shared code are the value, and subclasses are few and in your codebase."
+          ]
+        },
+        {
+          "type": "callout",
+          "variant": "warning",
+          "text": "Template Method creates a fragile base class: a change to the parent's private steps can break every subclass. Keep the number of hooks small and test through the public final method."
+        }
+      ],
+      "diagram": {
+        "engine": "animated-svg",
+        "title": "Same request, two extension models",
+        "caption": "Strategy replaces the whole step; Template Method replaces slots inside a fixed sequence.",
+        "steps": [
+          {
+            "label": "Call",
+            "detail": "The caller invokes `total(subtotal)` or `importAll(file)`."
+          },
+          {
+            "label": "Strategy path",
+            "detail": "`Checkout` delegates the whole calculation to the injected function. Nothing is inherited."
+          },
+          {
+            "label": "Template path",
+            "detail": "`CsvImporter.importAll` runs read, filter, write, and hook in a fixed order."
+          },
+          {
+            "label": "Variant",
+            "detail": "A subclass supplies only `read` and `write`; the shared filter and summary stay in one place."
+          }
+        ],
+        "staticFrame": "Strategy replaces behaviour; Template Method fills in steps."
+      },
+      "examples": [
+        {
+          "title": "Shipping cost with strategy objects",
+          "lang": "java",
+          "caption": "Each strategy is independently testable",
+          "code": "public interface ShippingCost {\n    BigDecimal cost(Order order);\n}\n\npublic record FlatRate(BigDecimal amount) implements ShippingCost {\n    public BigDecimal cost(Order order) { return amount; }\n}\n\npublic record ByWeight(BigDecimal perKg, BigDecimal handling) implements ShippingCost {\n    public BigDecimal cost(Order order) {\n        return perKg.multiply(order.weightKg()).add(handling);\n    }\n}\n\npublic record FreeOver(BigDecimal threshold, ShippingCost fallback) implements ShippingCost {\n    public BigDecimal cost(Order order) {\n        return order.total().compareTo(threshold) >= 0 ? BigDecimal.ZERO : fallback.cost(order);\n    }\n}",
+          "explain": "`FreeOver` decorates another strategy, so rules compose without a matrix of subclasses. The checkout holds one `ShippingCost` and never learns which rule it got.",
+          "output": "`new FreeOver(new BigDecimal(\"50\"), new FlatRate(new BigDecimal(\"4.95\")))` is free above 50 and costs 4.95 below."
+        },
+        {
+          "title": "Template Method for two file formats",
+          "lang": "java",
+          "caption": "The shared pipeline lives once",
+          "code": "public final class CustomerCsvImporter extends CsvImporter {\n    protected List<Row> read(Path file) throws IOException {\n        return Files.readAllLines(file).stream().skip(1).map(Row::parse).toList();\n    }\n\n    protected int write(List<Row> rows) {\n        return rows.size(); // pretend we saved them\n    }\n}\n\npublic final class PartnerCsvImporter extends CsvImporter {\n    protected boolean isValid(Row row) {\n        return super.isValid(row) && row.has(\"partner_id\");\n    }\n\n    protected List<Row> read(Path file) throws IOException {\n        return Files.readAllLines(file).stream().map(Row::parse).toList();\n    }\n\n    protected int write(List<Row> rows) { return rows.size(); }\n}",
+          "explain": "Both importers share the filter, the order, and the summary. The partner format only adds a rule and ignores the header.",
+          "output": "`new PartnerCsvImporter().importAll(path)` returns a summary with both counts."
+        }
+      ],
+      "useCases": {
+        "good": [
+          "Pricing, tax, shipping, and fee rules that change by contract or region",
+          "Import and export pipelines with a fixed order of steps",
+          "Sorting and comparison logic passed to library methods"
+        ],
+        "avoid": [
+          {
+            "when": "There is one rule and the product owner has not asked for a second",
+            "instead": "A method",
+            "why": "An interface with one implementation costs a file and a jump at every call site."
+          },
+          {
+            "when": "The strategy needs access to five fields of the caller",
+            "instead": "Pass a small record of the data the rule needs",
+            "why": "A wide parameter list means the abstraction sits at the wrong level."
+          }
+        ]
+      },
+      "alternatives": {
+        "baseline": "Strategy objects",
+        "rows": [
+          {
+            "approach": "Switch on an enum",
+            "pros": [
+              "One file",
+              "No allocation",
+              "Easy to read when small"
+            ],
+            "cons": [
+              "Every new case edits the switch",
+              "Hard to test one branch alone"
+            ],
+            "performance": "Fastest",
+            "ecosystem": "Common in Java",
+            "bestFor": "Two or three stable cases"
+          },
+          {
+            "approach": "Template Method",
+            "pros": [
+              "Shares the skeleton and common steps",
+              "Enforces order"
+            ],
+            "cons": [
+              "Inheritance couples subclasses to the base",
+              "Hard to combine two variants"
+            ],
+            "performance": "Fast, no extra object",
+            "ecosystem": "Classic Java, used by the JDK",
+            "bestFor": "Fixed pipelines with few subclasses"
+          },
+          {
+            "approach": "Rules engine (Drools and similar)",
+            "pros": [
+              "Business users can read and change rules",
+              "Good for hundreds of rules"
+            ],
+            "cons": [
+              "Large dependency",
+              "Debugging is harder",
+              "Overkill for a dozen rules"
+            ],
+            "performance": "Slower per evaluation",
+            "ecosystem": "Enterprise",
+            "bestFor": "Insurance and pricing with many authored rules"
+          }
+        ]
+      },
+      "references": [
+        {
+          "title": "Refactoring.Guru — Strategy",
+          "url": "https://refactoring.guru/design-patterns/strategy",
+          "kind": "article"
+        },
+        {
+          "title": "Refactoring.Guru — Template Method",
+          "url": "https://refactoring.guru/design-patterns/template-method",
+          "kind": "article"
+        },
+        {
+          "title": "java.util.function",
+          "url": "https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/function/package-summary.html",
+          "kind": "official"
+        }
+      ],
+      "terminal": {
+        "welcome": "Compile and run the pricing example. Type help for the command list.",
+        "cwd": {
+          "linux": "~/patterns",
+          "windows": "C:\\Users\\learner\\patterns"
+        },
+        "commands": [
+          {
+            "name": "Compile the strategies",
+            "linux": "javac -d out src/pricing/*.java",
+            "windows": "javac -d out src\\pricing\\*.java",
+            "output": "(no output: a clean compile prints nothing)"
+          },
+          {
+            "name": "Run the checkout demo",
+            "linux": "java -cp out pricing.Main",
+            "windows": "java -cp out pricing.Main",
+            "output": "flat 4.95\nfree-over-50 0\nby-weight 7.40"
+          },
+          {
+            "name": "List compiled strategy classes",
+            "linux": "ls out/pricing",
+            "windows": "Get-ChildItem out\\pricing -Name",
+            "output": "ByWeight.class\nCheckout.class\nFlatRate.class\nFreeOver.class\nShippingCost.class"
+          }
+        ]
+      }
+    },
+    {
+      "id": "a2-observer-and-command",
+      "title": "Observer and Command",
+      "category": "behavioral",
+      "plainSummary": "Observer lets one event notify many listeners. Command turns a request into an object, so you can queue it, log it, or undo it.",
+      "analogy": "Observer is a newsletter: one writer, many readers, no reader knows the others. Command is a work order slip: it can sit in a tray, be stamped, or be cancelled. The comparison stops at failure: a listener that throws does not usually stop the others, which you must decide explicitly.",
+      "estimatedMinutes": 22,
+      "tags": [
+        "observer",
+        "command",
+        "events",
+        "undo"
+      ],
+      "explanation": [
+        {
+          "type": "p",
+          "text": "Observer is the pattern behind every event listener, reactive stream, and message bus. A subject keeps a list of observers and calls each one when something happens. In Java the JDK's own `java.util.Observer` is deprecated, and `java.util.concurrent.Flow` offers a standard publish/subscribe contract for streams. For application events, a plain list of consumers is usually clearer."
+        },
+        {
+          "type": "code",
+          "lang": "java",
+          "caption": "A small, explicit event bus",
+          "code": "import java.util.List;\nimport java.util.concurrent.CopyOnWriteArrayList;\nimport java.util.function.Consumer;\n\npublic final class OrderEvents {\n    // CopyOnWriteArrayList is safe when listeners subscribe during an event.\n    private final List<Consumer<OrderPlaced>> listeners = new CopyOnWriteArrayList<>();\n\n    public AutoCloseable subscribe(Consumer<OrderPlaced> listener) {\n        listeners.add(listener);\n        return () -> listeners.remove(listener);\n    }\n\n    public void publish(OrderPlaced event) {\n        for (var listener : listeners) {\n            try {\n                listener.accept(event);\n            } catch (RuntimeException e) {\n                // One bad listener must not stop the others. Log and continue.\n                System.getLogger(\"events\").log(System.Logger.Level.ERROR, \"listener failed\", e);\n            }\n        }\n    }\n}"
+        },
+        {
+          "type": "p",
+          "text": "Two decisions matter in every observer implementation. First, does one failing observer stop the rest? Usually not; catch per listener and record the error. Second, is delivery synchronous or queued? Synchronous delivery is simple but makes the publisher as slow as the slowest listener, and a listener can re-enter the publisher. Queue when the work is slow or when ordering across publishers matters."
+        },
+        {
+          "type": "code",
+          "lang": "java",
+          "caption": "Command as an object with undo",
+          "code": "public interface Command {\n    void execute();\n    void undo();\n}\n\npublic record CloseIssue(IssueStore store, long issueId, IssueState before) implements Command {\n    public static CloseIssue of(IssueStore store, long issueId) {\n        return new CloseIssue(store, issueId, store.stateOf(issueId));\n    }\n\n    public void execute() { store.setState(issueId, IssueState.CLOSED); }\n    public void undo() { store.setState(issueId, before); }\n}\n\npublic final class CommandHistory {\n    private final Deque<Command> done = new ArrayDeque<>();\n\n    public void run(Command command) {\n        command.execute();\n        done.push(command);\n    }\n\n    public void undoLast() {\n        if (!done.isEmpty()) done.pop().undo();\n    }\n}"
+        },
+        {
+          "type": "p",
+          "text": "Command pays off in three situations: a queue of work that outlives the request, an audit log of what was done, and undo. If you need none of those, calling a method directly is simpler and faster. A command that captures the full state before the change is also a cheap way to make an operation reversible."
+        },
+        {
+          "type": "list",
+          "ordered": false,
+          "items": [
+            "Return an unsubscribe handle from `subscribe`, so cleanup is not forgotten.",
+            "Publish an immutable event record, not a mutable domain object.",
+            "Decide and document whether delivery is synchronous and whether errors stop the loop.",
+            "Keep commands small and serializable if they will cross a queue."
+          ]
+        },
+        {
+          "type": "callout",
+          "variant": "warning",
+          "text": "A synchronous listener that writes to the same aggregate can cause infinite loops: A updates B, B publishes, A listens again. Prefer completing the state change before publishing, and never publish from inside a listener for the same event type."
+        }
+      ],
+      "diagram": {
+        "engine": "animated-svg",
+        "title": "One event, three listeners",
+        "caption": "The publisher knows only the listener list; each listener fails independently.",
+        "steps": [
+          {
+            "label": "Publish",
+            "detail": "`OrderPlaced` is created once and passed to `publish`."
+          },
+          {
+            "label": "Fan out",
+            "detail": "The event bus copies the listener list and calls each listener in order."
+          },
+          {
+            "label": "Isolate",
+            "detail": "The email listener throws. The error is logged and the audit and stock listeners still run."
+          },
+          {
+            "label": "Unsubscribe",
+            "detail": "A closed subscription removes its listener, so a disposed screen stops receiving events."
+          }
+        ],
+        "staticFrame": "Publish → call each listener → catch per listener → remove on unsubscribe."
+      },
+      "examples": [
+        {
+          "title": "A command queue on a virtual thread",
+          "lang": "java",
+          "caption": "Queue the work, keep the request fast",
+          "code": "public final class CommandQueue implements AutoCloseable {\n    private final BlockingQueue<Command> queue = new LinkedBlockingQueue<>();\n    private final Thread worker = Thread.ofVirtual().name(\"commands\").start(this::loop);\n\n    public void submit(Command command) {\n        queue.add(command);\n    }\n\n    private void loop() {\n        try {\n            while (!Thread.currentThread().isInterrupted()) {\n                queue.take().execute();\n            }\n        } catch (InterruptedException e) {\n            Thread.currentThread().interrupt();\n        }\n    }\n\n    public void close() {\n        worker.interrupt();\n    }\n}",
+          "explain": "The HTTP request returns after `submit`, and a virtual thread runs the commands one at a time, in order. This is the smallest useful command queue; production code adds retries and a dead-letter path.",
+          "output": "`POST /orders` returns in a millisecond; the command runs after the response."
+        },
+        {
+          "title": "Undo with the memento inside the command",
+          "lang": "java",
+          "caption": "The command captures what it needs to reverse itself",
+          "code": "record RenameIssue(IssueStore store, long id, String oldTitle, String newTitle) implements Command {\n    static RenameIssue of(IssueStore store, long id, String newTitle) {\n        return new RenameIssue(store, id, store.titleOf(id), newTitle);\n    }\n\n    public void execute() { store.rename(id, newTitle); }\n    public void undo() { store.rename(id, oldTitle); }\n}\n\nvar history = new CommandHistory();\nhistory.run(RenameIssue.of(store, 42, \"Login button too small\"));\nhistory.undoLast(); // title is back",
+          "explain": "The old value is read at creation time, so the undo is exact. A command that stores a snapshot is simpler than a separate memento class for every field.",
+          "output": "The title returns to its previous text after `undoLast()`."
+        }
+      ],
+      "useCases": {
+        "good": [
+          "UI events and domain events with several consumers",
+          "Undo, retry, and audit trails",
+          "Queued background work such as email and exports"
+        ],
+        "avoid": [
+          {
+            "when": "The event has exactly one consumer in the same class",
+            "instead": "A direct method call",
+            "why": "Indirection hides a call that a reader could follow in two seconds."
+          },
+          {
+            "when": "You need delivery guarantees, ordering, and replay",
+            "instead": "A message broker",
+            "why": "In-process listeners lose events when the process stops, and they do not persist."
+          }
+        ]
+      },
+      "alternatives": {
+        "baseline": "Observer with plain interfaces",
+        "rows": [
+          {
+            "approach": "java.util.concurrent.Flow",
+            "pros": [
+              "Standard backpressure contract",
+              "Interoperable"
+            ],
+            "cons": [
+              "Four interfaces and a subscription protocol",
+              "Verbose for simple events"
+            ],
+            "performance": "Good for streams",
+            "ecosystem": "JDK 9 and later",
+            "bestFor": "Data streams with flow control"
+          },
+          {
+            "approach": "Spring ApplicationEventPublisher",
+            "pros": [
+              "Wiring for free",
+              "Async option"
+            ],
+            "cons": [
+              "Spring dependency",
+              "Ordering is implicit"
+            ],
+            "performance": "Fine",
+            "ecosystem": "Spring apps",
+            "bestFor": "Applications already on Spring"
+          },
+          {
+            "approach": "Message broker (Kafka, RabbitMQ)",
+            "pros": [
+              "Durable, replayable, cross-process"
+            ],
+            "cons": [
+              "Operational cost",
+              "Eventual consistency"
+            ],
+            "performance": "High throughput",
+            "ecosystem": "Very large",
+            "bestFor": "Systems where events must outlive one process"
+          }
+        ]
+      },
+      "references": [
+        {
+          "title": "Refactoring.Guru — Observer",
+          "url": "https://refactoring.guru/design-patterns/observer",
+          "kind": "article"
+        },
+        {
+          "title": "Refactoring.Guru — Command",
+          "url": "https://refactoring.guru/design-patterns/command",
+          "kind": "article"
+        },
+        {
+          "title": "java.util.concurrent.Flow",
+          "url": "https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/Flow.html",
+          "kind": "official"
+        }
+      ],
+      "terminal": {
+        "welcome": "Run the event and command examples. Type help for the command list.",
+        "cwd": {
+          "linux": "~/patterns",
+          "windows": "C:\\Users\\learner\\patterns"
+        },
+        "commands": [
+          {
+            "name": "Compile the event bus",
+            "linux": "javac -d out src/events/*.java",
+            "windows": "javac -d out src\\events\\*.java",
+            "output": "(no output: a clean compile prints nothing)"
+          },
+          {
+            "name": "Run the demo",
+            "linux": "java -cp out events.Main",
+            "windows": "java -cp out events.Main",
+            "output": "audit: order 1001 placed\nemail: sent for order 1001\nstock: reserved 2 units"
+          },
+          {
+            "name": "Show the command queue threads",
+            "linux": "jcmd $(pgrep -f events.Main) Thread.print | head -20",
+            "windows": "jcmd (Get-Process java).Id Thread.print",
+            "output": "\"commands\" #21 virtual\n    java.base/java.util.concurrent.LinkedBlockingQueue.take"
+          }
+        ]
+      }
+    },
+    {
+      "id": "a3-decorator-adapter-and-proxy",
+      "title": "Decorator, Adapter, and Proxy",
+      "category": "structural",
+      "plainSummary": "All three wrap another object behind the same or a new interface. Decorator adds behaviour, Adapter changes the interface, Proxy controls access.",
+      "analogy": "Decorator is a phone case: same phone, extra protection, and cases stack. Adapter is a travel plug: a different socket, the same electricity. Proxy is a receptionist: you ask them, they decide whether you reach the person.",
+      "estimatedMinutes": 22,
+      "tags": [
+        "decorator",
+        "adapter",
+        "proxy",
+        "wrapping"
+      ],
+      "explanation": [
+        {
+          "type": "p",
+          "text": "The three patterns look similar in code, because each holds a reference to another object and forwards calls. The difference is intent. Decorator implements the same interface and adds behaviour before or after the wrapped call. Adapter implements a different interface and translates. Proxy implements the same interface and decides whether, when, or how to forward."
+        },
+        {
+          "type": "code",
+          "lang": "java",
+          "caption": "Decorators stack and stay transparent",
+          "code": "public interface PriceSource {\n    BigDecimal price(String sku);\n}\n\npublic final class DbPriceSource implements PriceSource {\n    public BigDecimal price(String sku) { return /* query */ BigDecimal.TEN; }\n}\n\npublic final class CachedPrices implements PriceSource {\n    private final PriceSource delegate;\n    private final Map<String, BigDecimal> cache = new ConcurrentHashMap<>();\n\n    public CachedPrices(PriceSource delegate) { this.delegate = delegate; }\n\n    public BigDecimal price(String sku) {\n        return cache.computeIfAbsent(sku, delegate::price);\n    }\n}\n\npublic final class TimedPrices implements PriceSource {\n    private final PriceSource delegate;\n    public TimedPrices(PriceSource delegate) { this.delegate = delegate; }\n\n    public BigDecimal price(String sku) {\n        long start = System.nanoTime();\n        try {\n            return delegate.price(sku);\n        } finally {\n            System.getLogger(\"prices\").log(System.Logger.Level.DEBUG,\n                () -> \"price \" + sku + \" took \" + (System.nanoTime() - start) + \" ns\");\n        }\n    }\n}\n\nPriceSource prices = new TimedPrices(new CachedPrices(new DbPriceSource()));"
+        },
+        {
+          "type": "p",
+          "text": "Because every decorator has the same type, the caller passes the stack around without knowing the order. That order is behaviour: caching outside timing measures cache hits; timing outside caching measures the whole chain. Read the construction line as a sentence."
+        },
+        {
+          "type": "code",
+          "lang": "java",
+          "caption": "Adapter translates a third-party API",
+          "code": "// Vendor type you do not control.\nfinal class VendorSmsClient {\n    void sendMessage(String to, String body, int priority) { /* ... */ }\n}\n\n// Your port, written for your domain.\npublic interface Notifier {\n    void notify(String recipient, String message);\n}\n\npublic final class VendorSmsNotifier implements Notifier {\n    private final VendorSmsClient client;\n\n    public VendorSmsNotifier(VendorSmsClient client) { this.client = client; }\n\n    public void notify(String recipient, String message) {\n        client.sendMessage(recipient, message, 5);\n    }\n}"
+        },
+        {
+          "type": "p",
+          "text": "The adapter keeps vendor types out of the domain. When the vendor changes a signature, one adapter class changes and the domain does not recompile. An adapter is not a decorator: it exists because the interfaces differ, not because you want extra behaviour."
+        },
+        {
+          "type": "p",
+          "text": "A proxy adds a decision. Classic reasons: lazy loading of an expensive object, access checks, remote calls, and connection pooling. Java also generates proxies at run time with `java.lang.reflect.Proxy` for interfaces, which is how many frameworks implement transactions and logging."
+        },
+        {
+          "type": "list",
+          "ordered": false,
+          "items": [
+            "Give every decorator the same constructor shape `(delegate)` so stacks read predictably.",
+            "Decorators must not swallow exceptions; pass them through unless catching is the feature.",
+            "An adapter should be thin. Logic belongs in the domain, not in the translation layer.",
+            "A dynamic proxy is opaque at debug time. Prefer hand-written wrappers for two or three methods."
+          ]
+        },
+        {
+          "type": "callout",
+          "variant": "info",
+          "text": "The JDK is full of decorators: `BufferedReader` wraps a `Reader`, `Collections.unmodifiableList` wraps a `List`, and `CheckedInputStream` wraps an `InputStream`. Reading those classes is the fastest way to learn the shape."
+        }
+      ],
+      "diagram": {
+        "engine": "animated-svg",
+        "title": "One call through a stack",
+        "caption": "Each layer forwards and adds its own step; the base layer does the real work.",
+        "steps": [
+          {
+            "label": "Caller",
+            "detail": "The caller holds a `PriceSource` and calls `price(\"A-1\")`."
+          },
+          {
+            "label": "Timed layer",
+            "detail": "Timing records the start time, then forwards to the cache."
+          },
+          {
+            "label": "Cache layer",
+            "detail": "A cache hit returns at once and the database is never called."
+          },
+          {
+            "label": "Unwind",
+            "detail": "Timing records the end time on the way back and logs the duration. Every layer used the same interface."
+          }
+        ],
+        "staticFrame": "Caller → timing → cache → database, all behind one interface."
+      },
+      "examples": [
+        {
+          "title": "Retry as a decorator",
+          "lang": "java",
+          "caption": "Cross-cutting behaviour without touching the client",
+          "code": "public final class Retrying<T> {\n    private final Supplier<T> call;\n    private final int attempts;\n\n    public Retrying(Supplier<T> call, int attempts) {\n        this.call = call;\n        this.attempts = attempts;\n    }\n\n    public T get() {\n        RuntimeException last = null;\n        for (int i = 0; i < attempts; i++) {\n            try {\n                return call.get();\n            } catch (RuntimeException e) {\n                last = e;\n            }\n        }\n        throw last;\n    }\n}",
+          "explain": "The retry rule lives in one small generic class, is tested once, and can wrap any supplier. A retry that sleeps needs a clock and an interruptible wait; keep that in production code.",
+          "output": "`new Retrying<>(client::fetch, 3).get()` tries three times and then rethrows the last error."
+        },
+        {
+          "title": "Lazy proxy",
+          "lang": "java",
+          "caption": "The expensive object is created on first use",
+          "code": "public final class LazyReport implements Report {\n    private final Supplier<Report> factory;\n    private Report real;\n\n    public LazyReport(Supplier<Report> factory) { this.factory = factory; }\n\n    public String render() {\n        if (real == null) real = factory.get();\n        return real.render();\n    }\n}",
+          "explain": "Startup avoids building a report that most requests never open. If two threads can call it, use a holder or a synchronized block; a plain field is only safe for single-threaded use.",
+          "output": "The report is built on the first `render()` call."
+        }
+      ],
+      "useCases": {
+        "good": [
+          "Adding logging, timing, caching, or retry to one interface",
+          "Wrapping a vendor SDK so the domain stays independent",
+          "Lazy loading and access control behind one interface"
+        ],
+        "avoid": [
+          {
+            "when": "You need to change the return type or the method names",
+            "instead": "Adapter",
+            "why": "A decorator must keep the same interface to stay transparent."
+          },
+          {
+            "when": "The wrapper must intercept every method of a large interface",
+            "instead": "A dynamic proxy or an aspect at the framework level",
+            "why": "Hand-writing thirty forwarding methods invites a missed method and a silent bug."
+          }
+        ]
+      },
+      "alternatives": {
+        "baseline": "Hand-written decorators",
+        "rows": [
+          {
+            "approach": "Inheritance",
+            "pros": [
+              "No extra object",
+              "Simple for one variant"
+            ],
+            "cons": [
+              "Class explosion for combinations",
+              "Compile-time choice only"
+            ],
+            "performance": "Marginally faster",
+            "ecosystem": "Classic",
+            "bestFor": "One fixed variant"
+          },
+          {
+            "approach": "Dynamic proxy (java.lang.reflect.Proxy)",
+            "pros": [
+              "Wraps a whole interface",
+              "Used by frameworks"
+            ],
+            "cons": [
+              "Reflection cost",
+              "Harder to debug",
+              "Interfaces only"
+            ],
+            "performance": "Slower per call than a direct wrapper",
+            "ecosystem": "Spring, MyBatis, and AOP",
+            "bestFor": "Framework-level interception"
+          },
+          {
+            "approach": "Aspect-oriented programming",
+            "pros": [
+              "Cross-cutting rules in one place",
+              "No wrapper per interface"
+            ],
+            "cons": [
+              "Control flow becomes implicit",
+              "Hard to trace in a debugger"
+            ],
+            "performance": "Similar to proxies",
+            "ecosystem": "Spring AOP, AspectJ",
+            "bestFor": "Transactions and security across many beans"
+          }
+        ]
+      },
+      "references": [
+        {
+          "title": "Refactoring.Guru — Decorator",
+          "url": "https://refactoring.guru/design-patterns/decorator",
+          "kind": "article"
+        },
+        {
+          "title": "Refactoring.Guru — Adapter",
+          "url": "https://refactoring.guru/design-patterns/adapter",
+          "kind": "article"
+        },
+        {
+          "title": "Refactoring.Guru — Proxy",
+          "url": "https://refactoring.guru/design-patterns/proxy",
+          "kind": "article"
+        }
+      ],
+      "terminal": {
+        "welcome": "Inspect a decorator stack. Type help for the command list.",
+        "cwd": {
+          "linux": "~/patterns",
+          "windows": "C:\\Users\\learner\\patterns"
+        },
+        "commands": [
+          {
+            "name": "Compile the wrappers",
+            "linux": "javac -d out src/pricing/*.java",
+            "windows": "javac -d out src\\pricing\\*.java",
+            "output": "(no output: a clean compile prints nothing)"
+          },
+          {
+            "name": "Run the stacked demo",
+            "linux": "java -cp out pricing.StackMain",
+            "windows": "java -cp out pricing.StackMain",
+            "output": "price for A-1: 10\nprice for A-1: 10   (from cache)\nDEBUG: price A-1 took 412 ns"
+          },
+          {
+            "name": "Check that wrappers share one interface",
+            "linux": "javap -cp out pricing.CachedPrices | head -3",
+            "windows": "javap -cp out pricing.CachedPrices | Select-Object -First 3",
+            "output": "public final class pricing.CachedPrices implements pricing.PriceSource {\n  public pricing.CachedPrices(pricing.PriceSource);\n  public java.math.BigDecimal price(java.lang.String);\n}"
+          }
+        ]
+      }
+    },
+    {
+      "id": "a4-repository-and-di-boundaries",
+      "title": "Repository and Dependency Boundaries",
+      "category": "architectural",
+      "plainSummary": "A repository hides how data is stored. A composition root wires the objects once, so the domain never creates its own dependencies.",
+      "analogy": "A repository is a library desk: you ask for a book by name, and you do not need the shelf plan. The composition root is the building plan. The comparison stops at transactions: a repository can join a transaction that the caller started, and that detail must be designed, not assumed.",
+      "estimatedMinutes": 23,
+      "tags": [
+        "repository",
+        "DI",
+        "architecture",
+        "transactions"
+      ],
+      "explanation": [
+        {
+          "type": "p",
+          "text": "A repository presents collection-like access to domain objects: `find`, `save`, `delete`. It hides SQL, ORM sessions, and JSON files. The domain asks for a `Customer`, not for a `ResultSet`. The interface belongs in the domain layer and the JDBC or JPA implementation belongs in the outer layer, which is dependency inversion applied to persistence."
+        },
+        {
+          "type": "code",
+          "lang": "java",
+          "caption": "A repository with a small, honest contract",
+          "code": "public interface CustomerRepository {\n    Optional<Customer> byId(CustomerId id);\n    List<Customer> byRegion(Region region);\n    void save(Customer customer);\n}\n\npublic final class JdbcCustomerRepository implements CustomerRepository {\n    private final DataSource dataSource;\n\n    public JdbcCustomerRepository(DataSource dataSource) {\n        this.dataSource = dataSource;\n    }\n\n    public Optional<Customer> byId(CustomerId id) {\n        try (var conn = dataSource.getConnection();\n             var ps = conn.prepareStatement(\"select id, name, region from customers where id = ?\")) {\n            ps.setLong(1, id.value());\n            try (var rs = ps.executeQuery()) {\n                return rs.next() ? Optional.of(new Customer(new CustomerId(rs.getLong(\"id\")), rs.getString(\"name\"), Region.valueOf(rs.getString(\"region\")))) : Optional.empty();\n            }\n        } catch (SQLException e) {\n            throw new RepositoryException(\"could not load customer \" + id.value(), e);\n        }\n    }\n\n    public List<Customer> byRegion(Region region) { /* ... */ return List.of(); }\n    public void save(Customer customer) { /* ... */ }\n}"
+        },
+        {
+          "type": "p",
+          "text": "Bound the contract to what the use cases need. `findAll()` is a trap: it works in tests and fails in production. Return domain objects, not rows or entities with lazy proxies. Translate SQL exceptions into your own type so the caller is not forced to import `java.sql`."
+        },
+        {
+          "type": "code",
+          "lang": "java",
+          "caption": "A composition root with no framework",
+          "code": "public final class App {\n    public static void main(String[] args) {\n        var dataSource = DataSources.fromEnv();\n        var customers = new JdbcCustomerRepository(dataSource);\n        var clock = Clock.systemUTC();\n\n        var register = new RegisterCustomer(customers, clock);\n        var server = new HttpServer(register);\n        server.start(8080);\n    }\n}"
+        },
+        {
+          "type": "p",
+          "text": "The composition root is the one place that knows concrete classes. Everything below it receives interfaces through constructors. This is what a dependency-injection framework automates: Spring scans, builds, and injects, with configuration in annotations. A framework is worth it when the graph is large and varied; hand wiring is better when there are twenty objects and one deployment."
+        },
+        {
+          "type": "list",
+          "ordered": false,
+          "items": [
+            "Keep one repository per aggregate, not per table.",
+            "Do not leak JPA entities past the repository; map to domain records.",
+            "Decide where transactions start: at the use case, not inside each repository method.",
+            "Test the adapter against a real database when the SQL matters; a fake proves only the interface."
+          ]
+        },
+        {
+          "type": "callout",
+          "variant": "warning",
+          "text": "`save` that returns nothing and silently does nothing on a constraint violation is a common repository bug. Let the exception out, translated, and let the use case decide between retry and user error."
+        }
+      ],
+      "diagram": {
+        "engine": "animated-svg",
+        "title": "Wiring a use case by hand",
+        "caption": "Every dependency is created once at the edge and passed inward.",
+        "steps": [
+          {
+            "label": "Edge",
+            "detail": "`main` reads configuration and builds a `DataSource`."
+          },
+          {
+            "label": "Adapters",
+            "detail": "`JdbcCustomerRepository` and an HTTP server are created with their dependencies."
+          },
+          {
+            "label": "Use case",
+            "detail": "`RegisterCustomer` receives the repository and clock through its constructor."
+          },
+          {
+            "label": "Domain",
+            "detail": "The use case calls `customers.save(...)` and knows nothing about SQL, ports, or threads."
+          }
+        ],
+        "staticFrame": "main builds adapters → use case receives interfaces → domain stays pure."
+      },
+      "examples": [
+        {
+          "title": "Transaction at the use case boundary",
+          "lang": "java",
+          "caption": "Two repositories, one unit of work",
+          "code": "public final class TransferFunds {\n    private final Accounts accounts;\n    private final Ledger ledger;\n    private final TransactionRunner tx;\n\n    public TransferFunds(Accounts accounts, Ledger ledger, TransactionRunner tx) {\n        this.accounts = accounts;\n        this.ledger = ledger;\n        this.tx = tx;\n    }\n\n    public void run(AccountId from, AccountId to, BigDecimal amount) {\n        tx.inTransaction(() -> {\n            var source = accounts.byId(from).orElseThrow();\n            var target = accounts.byId(to).orElseThrow();\n            source.debit(amount);\n            target.credit(amount);\n            accounts.save(source);\n            accounts.save(target);\n            ledger.append(new Transfer(from, to, amount));\n        });\n    }\n}",
+          "explain": "`TransactionRunner` is a small interface implemented by the JDBC layer. The use case owns the boundary, so both saves and the ledger entry succeed or fail together.",
+          "output": "A failure in the ledger append rolls back both account updates."
+        },
+        {
+          "title": "A fake repository in three lines",
+          "lang": "java",
+          "caption": "The interface is small enough to fake",
+          "code": "record FakeCustomers(Map<CustomerId, Customer> data) implements CustomerRepository {\n    public Optional<Customer> byId(CustomerId id) { return Optional.ofNullable(data.get(id)); }\n    public List<Customer> byRegion(Region region) { return data.values().stream().filter(c -> c.region() == region).toList(); }\n    public void save(Customer customer) { data.put(customer.id(), customer); }\n}\n\n@Test\nvoid registerRejectsDuplicateEmail() {\n    var repo = new FakeCustomers(new HashMap<>());\n    var useCase = new RegisterCustomer(repo, () -> Instant.EPOCH);\n    useCase.execute(new Registration(\"Ana\", \"ana@example.test\", EU));\n    assertThrows(DuplicateCustomer.class, () ->\n        useCase.execute(new Registration(\"Ana\", \"ana@example.test\", EU)));\n}",
+          "explain": "The test covers a business rule with no database, and it runs in milliseconds. A separate adapter test checks the SQL against a real database.",
+          "output": "The rule is verified twice as fast as an integration test would allow."
+        }
+      ],
+      "useCases": {
+        "good": [
+          "Domain code that must stay free of framework types",
+          "Replacing a data store or adding a cache in front of it",
+          "Use cases that need a transaction spanning several repositories"
+        ],
+        "avoid": [
+          {
+            "when": "You only run simple queries and the app is a thin CRUD screen",
+            "instead": "The framework's data access directly",
+            "why": "A repository over an active record adds a layer that maps one call to one call."
+          },
+          {
+            "when": "The repository exposes query building to callers",
+            "instead": "Named query methods on the interface",
+            "why": "Callers then depend on the database, which is what the repository was meant to hide."
+          }
+        ]
+      },
+      "alternatives": {
+        "baseline": "Repository plus constructor injection",
+        "rows": [
+          {
+            "approach": "Active record (JPA entities used everywhere)",
+            "pros": [
+              "Least code",
+              "Familiar"
+            ],
+            "cons": [
+              "Domain classes depend on the ORM",
+              "Lazy loading leaks into the web layer"
+            ],
+            "performance": "Fast to start, easy to misuse at scale",
+            "ecosystem": "JPA, Hibernate",
+            "bestFor": "Small CRUD applications"
+          },
+          {
+            "approach": "Spring Data repositories",
+            "pros": [
+              "Query derivation",
+              "Little boilerplate"
+            ],
+            "cons": [
+              "Interface explosion",
+              "Hidden queries and N+1"
+            ],
+            "performance": "Good with care",
+            "ecosystem": "Very large",
+            "bestFor": "Spring apps with many simple queries"
+          },
+          {
+            "approach": "CQRS with separate read models",
+            "pros": [
+              "Read and write tuned separately",
+              "Clear boundaries"
+            ],
+            "cons": [
+              "More moving parts",
+              "Eventual consistency"
+            ],
+            "performance": "Excellent at scale",
+            "ecosystem": "Enterprise",
+            "bestFor": "Complex domains with heavy reads"
+          }
+        ]
+      },
+      "references": [
+        {
+          "title": "Martin Fowler — Repository",
+          "url": "https://martinfowler.com/eaaCatalog/repository.html",
+          "kind": "article"
+        },
+        {
+          "title": "Martin Fowler — Inversion of Control containers",
+          "url": "https://martinfowler.com/articles/injection.html",
+          "kind": "article"
+        },
+        {
+          "title": "JDBC basics",
+          "url": "https://docs.oracle.com/javase/tutorial/jdbc/basics/index.html",
+          "kind": "official"
+        }
+      ],
+      "terminal": {
+        "welcome": "Compile the repository example. Type help for the command list.",
+        "cwd": {
+          "linux": "~/patterns",
+          "windows": "C:\\Users\\learner\\patterns"
+        },
+        "commands": [
+          {
+            "name": "Compile the layers",
+            "linux": "javac -d out src/domain/*.java src/jdbc/*.java",
+            "windows": "javac -d out src\\domain\\*.java src\\jdbc\\*.java",
+            "output": "(no output: a clean compile prints nothing)"
+          },
+          {
+            "name": "Run with the fake repository",
+            "linux": "java -cp out app.Main --fake",
+            "windows": "java -cp out app.Main --fake",
+            "output": "registered Ana\nregistered Bo\nduplicate email rejected"
+          },
+          {
+            "name": "Check that the domain has no SQL imports",
+            "linux": "grep -rn \"java.sql\" src/domain",
+            "windows": "Select-String -Path src\\domain\\*.java -Pattern \"java.sql\"",
+            "output": "(no output: the domain layer is free of SQL)"
+          }
+        ]
+      }
+    }
+  ]
+}

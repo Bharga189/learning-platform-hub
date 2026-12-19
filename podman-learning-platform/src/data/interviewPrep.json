@@ -1,0 +1,334 @@
+{
+  "meta": {
+    "topic": "Podman",
+    "slug": "podman"
+  },
+  "levels": [
+    {
+      "id": "junior",
+      "title": "Junior",
+      "summary": "0–2 years with containers. Expects the daemonless model, the core commands, and a clear rootless story.",
+      "qa": [
+        {
+          "q": "How is Podman different from Docker?",
+          "a": "Podman has no long-running daemon: each command talks to the kernel and spawns conmon per container. Rootless is the default for non-root users rather than an optional mode. The CLI and image format are largely compatible, but anything that assumes a daemon or Swarm is not.",
+          "tags": ["architecture"]
+        },
+        {
+          "q": "What is conmon and why does it exist?",
+          "a": "conmon is a small per-container monitor. It owns the container's stdio, stays as its parent after the CLI exits, forwards signals, and records the exit code. Without it, a detached container would lose its parent and its logs.",
+          "tags": ["architecture", "conmon"]
+        },
+        {
+          "q": "Explain rootless containers in one paragraph.",
+          "a": "A user namespace maps your unprivileged host UID to UID 0 inside the container. The process can act like root inside but the kernel translates every operation to a subordinate host UID. A breakout must then compromise an ID with no host privileges.",
+          "tags": ["rootless"]
+        },
+        {
+          "q": "Named volume or bind mount?",
+          "a": "Named volume for service data Podman should own and initialise; bind mount for source code or a host path that must exist independently. Use `:z`/`:Z` on SELinux hosts, and `--userns=keep-id` when the host user must own the files.",
+          "tags": ["volumes"]
+        },
+        {
+          "q": "What does `-p 127.0.0.1:8080:80` do?",
+          "a": "It publishes container port 80 on host port 8080, bound only to loopback. This is the safe default for local services; omitting the address binds all interfaces and exposes the port to the network.",
+          "tags": ["networking"]
+        },
+        {
+          "q": "When would you use a pod instead of separate containers?",
+          "a": "When containers must share a network namespace — a sidecar that talks to the app over localhost, or a unit that should be scheduled together. They share ports, so two containers cannot bind the same one.",
+          "tags": ["pods"]
+        },
+        {
+          "q": "Why does `podman run --rm` sometimes lose data?",
+          "a": "`--rm` deletes the container's writable layer on exit. Any data written outside a named volume or bind mount lives in that layer. The fix is a volume, not removing `--rm`.",
+          "tags": ["volumes", "lifecycle"]
+        },
+        {
+          "q": "What is the difference between `podman stop` and `podman rm`?",
+          "a": "stop sends SIGTERM (then SIGKILL after a timeout) but keeps the container and its writable layer. rm deletes the container and the layer. A stopped container still consumes disk until removed.",
+          "tags": ["lifecycle"]
+        }
+      ],
+      "challenges": [
+        {
+          "title": "Run a persistent database as an unprivileged user",
+          "statement": "Start PostgreSQL rootless, publish it only on loopback, persist data in a named volume, and prove it survives container removal.",
+          "hints": [
+            "PostgreSQL initialises the data directory only when the volume is empty.",
+            "Publish on 127.0.0.1 to avoid exposing the port.",
+            "Remove the container but not the volume, then start a new one with the same volume."
+          ],
+          "solution": "podman volume create pgdata\npodman run -d --name pg \\\n  --publish 127.0.0.1:5432:5432 \\\n  --env POSTGRES_PASSWORD=devpassword \\\n  --volume pgdata:/var/lib/postgresql/data \\\n  docker.io/library/postgres:16-alpine\n\npodman exec pg psql -U postgres -c 'create table t(id int); insert into t values (1);'\npodman rm -f pg\npodman run -d --name pg2 --publish 127.0.0.1:5432:5432 \\\n  --env POSTGRES_PASSWORD=devpassword \\\n  --volume pgdata:/var/lib/postgresql/data \\\n  docker.io/library/postgres:16-alpine\nsleep 3\npodman exec pg2 psql -U postgres -c 'select count(*) from t;'",
+          "lang": "bash",
+          "complexity": "Time O(1) commands plus the database startup wait; space proportional to the data in the volume. The volume is the only state that survives container replacement."
+        },
+        {
+          "title": "Let two containers resolve each other by name",
+          "statement": "Create a network, run Redis and a client on it, and prove the client reaches Redis by hostname without publishing any port to the host.",
+          "hints": [
+            "The default network does not provide DNS; a user-defined network does.",
+            "Use `nc -z` or `getent hosts` inside the client.",
+            "No `-p` flag is needed for container-to-container traffic."
+          ],
+          "solution": "podman network create appnet\npodman run -d --name redis --network appnet docker.io/library/redis:7-alpine\npodman run --rm --network appnet docker.io/library/alpine:3.20 \\\n  sh -c 'getent hosts redis && nc -z redis 6379 && echo ok'\npodman network inspect appnet --format '{{range .Containers}}{{.Name}} {{end}}'",
+          "lang": "bash",
+          "complexity": "Time O(1) plus image pulls; space O(1) for the commands. aardvark-dns answers the name from the network database."
+        }
+      ],
+      "systemDesign": [
+        {
+          "prompt": "A developer laptop must run a web app, a database, and a cache with no root daemon. Design the layout.",
+          "talkingPoints": [
+            "Rootless Podman with a user-defined network for name resolution.",
+            "Named volumes for the database; bind mount only the source directory.",
+            "Publish only the web port, on loopback.",
+            "Use `--userns=keep-id` so edited files stay owned by the developer.",
+            "Explain why a pod is unnecessary here: independent lifecycle and scaling."
+          ]
+        },
+        {
+          "prompt": "A CI runner executes untrusted pull requests in containers. What are the minimum controls?",
+          "talkingPoints": [
+            "Rootless Podman so a container breakout does not own the host.",
+            "Drop all capabilities, no-new-privileges, and a read-only root where possible.",
+            "Resource limits: memory, pids, and CPU, to contain a fork bomb or leak.",
+            "Separate the build network from the host's; do not mount the container socket.",
+            "Explain that shared-kernel isolation is not a VM boundary."
+          ]
+        }
+      ],
+      "redFlags": [
+        "Says Podman is just Docker with a different name and ignores the daemonless model",
+        "Reaches for `sudo podman` when a rootless command fails instead of diagnosing the mapping",
+        "Cannot explain why data disappeared after `--rm`"
+      ],
+      "proTips": [
+        "Name the mechanism (user namespace, conmon, named volume) rather than the symptom when you explain.",
+        "Say explicitly whether a command runs rootless or rootful; the two have separate stores and are a common source of confusion.",
+        "Mention `podman info --format` when asked how you would verify the environment."
+      ]
+    },
+    {
+      "id": "mid",
+      "title": "Mid",
+      "summary": "2–5 years. Expects production operations, Quadlet, builds, and deliberate security choices.",
+      "qa": [
+        {
+          "q": "How do you run a container service at boot without root?",
+          "a": "Write a Quadlet `.container` file under `~/.config/containers/systemd/`, run `systemctl --user daemon-reload`, then start the generated unit. Enable lingering with `loginctl enable-linger $USER`, or the user manager stops at logout.",
+          "tags": ["quadlet", "systemd"]
+        },
+        {
+          "q": "Why is `podman generate systemd` deprecated?",
+          "a": "It required running Podman to produce units and produced imperative, noisy output. Quadlet is declarative: systemd's generator parses the file at boot without invoking Podman, and the unit name follows the filename.",
+          "tags": ["quadlet"]
+        },
+        {
+          "q": "How do you make image updates safe?",
+          "a": "Deploy by digest or use `AutoUpdate=registry`, run `podman auto-update --dry-run` first, and keep the previous image digest for rollback. A tag is mutable; the digest is the identity.",
+          "tags": ["build", "operations"]
+        },
+        {
+          "q": "What belongs in a multi-stage build and why?",
+          "a": "Build tooling in the first stage, only the artefacts in the final stage. It shrinks the runtime image, removes compilers and package managers from the attack surface, and keeps the final layer cache stable.",
+          "tags": ["build"]
+        },
+        {
+          "q": "How do you pass secrets to a container?",
+          "a": "`podman secret create` plus `--secret`, which mounts a file under `/run/secrets`. Do not use `-e` or build args: env vars leak through inspect and /proc, and build args are recorded in image history.",
+          "tags": ["secrets", "security"]
+        },
+        {
+          "q": "What is the difference between a health check and a restart policy?",
+          "a": "A health check records whether the process is healthy; it does not restart anything. A restart policy acts on exit. In Quadlet you need both: `HealthCmd` for status and `Restart=` or a watchdog to act on it.",
+          "tags": ["health", "systemd"]
+        },
+        {
+          "q": "How do you debug a bind mount that fails with permission denied?",
+          "a": "Check the SELinux label first (`:z`/`:Z`), then the UID mapping (`--userns=keep-id` or podman unshare chown), then the mount's read-only flag. `ausearch -m AVC -ts recent` confirms an SELinux denial instead of a mode-bit problem.",
+          "tags": ["troubleshooting", "selinux"]
+        },
+        {
+          "q": "When do you use `--network host`?",
+          "a": "Rarely: when the container must see the host's full network stack and port publishing is in the way. It removes network isolation and prevents two containers from binding the same port, so it is wrong for untrusted images.",
+          "tags": ["networking"]
+        },
+        {
+          "q": "Why not run every container with `--privileged` and call it done?",
+          "a": "Privileged grants all capabilities, disables seccomp and SELinux confinement, and exposes devices. It turns a contained app compromise into a host compromise. Grant the one capability or device the workload needs instead.",
+          "tags": ["security"]
+        }
+      ],
+      "challenges": [
+        {
+          "title": "Convert an ad-hoc run command into a Quadlet service",
+          "statement": "Given a working `podman run` for an nginx container with a volume and a published port, produce a Quadlet unit that starts at boot, restarts on failure, and survives logout.",
+          "hints": [
+            "The unit name comes from the filename, not a field.",
+            "Volume= and PublishPort= are Quadlet keys, not raw Podman flags.",
+            "`systemctl enable` does not apply to generated units; use the [Install] section and daemon-reload."
+          ],
+          "solution": "# ~/.config/containers/systemd/site.container\n[Unit]\nDescription=Static site\nAfter=network-online.target\nWants=network-online.target\n\n[Container]\nImage=docker.io/library/nginx:1.27-alpine\nPublishPort=127.0.0.1:8080:80\nVolume=site-data:/usr/share/nginx/html:Z\n\n[Service]\nRestart=on-failure\n\n[Install]\nWantedBy=default.target\n\n# then:\n# systemctl --user daemon-reload\n# systemctl --user start site.service\n# loginctl enable-linger $USER",
+          "lang": "ini",
+          "complexity": "Time O(1) to generate and start; space is the volume plus the image. The unit is recreated from the file on every daemon-reload."
+        },
+        {
+          "title": "Shrink a build and keep it non-root",
+          "statement": "Take a Node app image that installs dev dependencies and runs as root, and produce a multi-stage Containerfile with a non-root runtime under 200 MB.",
+          "hints": [
+            "Copy only package files before `npm ci` to preserve cache.",
+            "The final stage needs the build output, not node_modules, for a static site.",
+            "nginx's unprivileged user is UID 101; change the listen port above 1024."
+          ],
+          "solution": "FROM docker.io/library/node:22-alpine AS build\nWORKDIR /app\nCOPY package*.json ./\nRUN npm ci\nCOPY . .\nRUN npm run build\n\nFROM docker.io/library/nginx:1.27-alpine\nCOPY --from=build /app/dist /usr/share/nginx/html\nRUN sed -i 's/listen       80;/listen       8080;/' /etc/nginx/conf.d/default.conf \\\n && chown -R 101:101 /usr/share/nginx/html\nUSER 101\nEXPOSE 8080",
+          "lang": "dockerfile",
+          "complexity": "Time dominated by npm ci and the build; space is the runtime base plus static assets, with node_modules excluded from the final image."
+        }
+      ],
+      "systemDesign": [
+        {
+          "prompt": "Design a single-host deployment for ten small services with automatic restart and image updates.",
+          "talkingPoints": [
+            "One Quadlet file per service, each with its own unit, network, and volume.",
+            "A shared user-defined network where services need to resolve each other; separate networks otherwise.",
+            "AutoUpdate=registry plus a timer running `podman auto-update`, with dry runs in CI.",
+            "Resource limits per unit and health checks wired to restart behaviour.",
+            "Backups: volume snapshots or `podman volume export`, not container commits."
+          ]
+        },
+        {
+          "prompt": "A team wants to reuse its Docker Compose file on Podman. What do you check before agreeing?",
+          "talkingPoints": [
+            "Which Compose features are used: build secrets, profiles, healthchecks, depends_on conditions.",
+            "Whether the provider is podman-compose or docker-compose over the compat socket.",
+            "Port collisions if services are moved into one pod.",
+            "Bind mount labels and UID mappings, which differ under rootless.",
+            "CI must pin the provider version and smoke-test the stack, not assume parity."
+          ]
+        }
+      ],
+      "redFlags": [
+        "Creates a Quadlet unit and then runs `systemctl enable` on it",
+        "Uses `-e` for a password and calls it secret management",
+        "Deploys mutable `latest` tags with auto-update and no rollback plan"
+      ],
+      "proTips": [
+        "Lead with the failure mode you are preventing — OOM, breakout, lost data — then the flag or unit setting.",
+        "Show that you know rootless and rootful have separate image stores; it is a common production surprise.",
+        "When discussing updates, mention the digest, not just the tag."
+      ]
+    },
+    {
+      "id": "senior",
+      "title": "Senior / Staff",
+      "summary": "5+ years. Expects internals-level reasoning, platform trade-offs, and operational judgement.",
+      "qa": [
+        {
+          "q": "Walk through what happens between `podman run` and the entrypoint executing.",
+          "a": "The CLI resolves the image and asks libpod to create a container. libpod writes an OCI bundle, spawns conmon, and invokes crun create/start. crun clones namespaces, mounts the overlay rootfs, applies cgroups and LSMs, then execs the entrypoint and exits. conmon remains as parent and reaps the exit status.",
+          "tags": ["internals", "conmon"]
+        },
+        {
+          "q": "Why does removing the daemon change the security model?",
+          "a": "There is no root-owned control socket that grants root-equivalent power. Each user's containers run under their own UID and user namespace, so the blast radius of a compromised container is the mapped subordinate range, not the host. The trade-off is that scheduling and reconciliation are no longer built in.",
+          "tags": ["security", "architecture"]
+        },
+        {
+          "q": "How does pasta differ from slirp4netns?",
+          "a": "pasta copies the host's addresses and routes into the container namespace and uses a tap device plus a userspace stack, so the container appears to have the host's IP and can bind the same ports. slirp4netns emulates a fixed 10.0.2.0/24 NAT and needs explicit host-loopback opt-in. pasta is the default in Podman 5.",
+          "tags": ["networking", "rootless"]
+        },
+        {
+          "q": "What does netavark do that the OCI runtime does not?",
+          "a": "The runtime creates the network namespace; netavark creates veth pairs, bridges, addresses, firewall rules, and per-network DNS records after the namespace exists. aardvark-dns then answers names for attached containers.",
+          "tags": ["networking"]
+        },
+        {
+          "q": "When would you choose rootful over rootless deliberately?",
+          "a": "When the workload needs privileged operations the user namespace cannot provide — binding low ports without a sysctl, managing network interfaces, or using storage drivers that need root — or when fuse-overlayfs overhead is unacceptable. The decision should be per workload, not a host-wide default.",
+          "tags": ["rootless", "architecture"]
+        },
+        {
+          "q": "Why is a tag not an identity, and what do you deploy instead?",
+          "a": "A tag is a mutable pointer that can be moved to a different digest. Deploy by digest for immutability, keep tags for humans, and let auto-update compare digests. This is what makes rollback and reproducibility possible.",
+          "tags": ["build", "operations"]
+        },
+        {
+          "q": "How do you reason about a container escape?",
+          "a": "Enumerate the layers: user namespace mapping, capabilities, seccomp, LSM, and cgroup limits. A kernel exploit is needed to cross the namespace boundary; a misconfiguration such as privileged mode or a mounted host path removes the need. Design so no single misconfiguration is sufficient.",
+          "tags": ["security", "internals"]
+        },
+        {
+          "q": "What is the operational cost of `podman system reset`?",
+          "a": "It deletes every image, container, volume, and network for that user. On a rootless host, that may be the only copy of the data. It is a recovery tool after `podman system check`, not a troubleshooting step, and requires a backup or an explicit acceptance of loss.",
+          "tags": ["troubleshooting", "operations"]
+        },
+        {
+          "q": "How would you migrate a Docker Compose deployment to Podman without a rewrite?",
+          "a": "Start with the compatibility socket or podman-compose, pin the provider, and smoke-test build, volumes, healthchecks, and networking. Move boot-time services to Quadlet incrementally, keep rollback images by digest, and measure startup and storage behaviour before declaring parity.",
+          "tags": ["architecture", "migration"]
+        }
+      ],
+      "challenges": [
+        {
+          "title": "Diagnose a container that dies with no logs",
+          "statement": "A production container exits immediately after deployment with an empty log, and the previous version worked. Produce a diagnostic sequence that identifies the cause without guessing.",
+          "hints": [
+            "State.Error is populated for create-time failures; logs are empty when the entrypoint never ran.",
+            "Exit 137 means SIGKILL/OOM; 126/127 means the entrypoint is missing or not executable.",
+            "Compare the image config and the cgroup limit with the previous digest."
+          ],
+          "solution": "podman inspect app --format 'status={{.State.Status}} exit={{.State.ExitCode}} oom={{.State.OOMKilled}} error={{.State.Error}}'\npodman logs --tail 50 app\npodman image inspect app --format '{{.Config.Entrypoint}} {{.Config.Cmd}} user={{.Config.User}}'\npodman run --rm -it --entrypoint /bin/sh app@sha256:<digest> -c 'id; ls -l /entrypoint.sh'\njournalctl -k --since '10 min ago' | grep -i -E 'oom|killed process' | tail -n 5",
+          "lang": "bash",
+          "complexity": "Time O(1) diagnostics; space O(1). The sequence distinguishes create-time failure, config failure, and OOM before touching the application code."
+        },
+        {
+          "title": "Make a rootless service start reliably at boot",
+          "statement": "A Quadlet service works interactively but is inactive after a reboot, and its logs show a network timeout. Fix the unit and the host configuration, and explain each change.",
+          "hints": [
+            "Lingering is required for the user manager to exist without a session.",
+            "After=network-online.target without Wants= does not pull the target in.",
+            "A rootless user manager may start before the network is routable; add a readiness probe or retry."
+          ],
+          "solution": "# ~/.config/containers/systemd/app.container\n[Unit]\nDescription=App\nAfter=network-online.target\nWants=network-online.target\nStartLimitIntervalSec=60\nStartLimitBurst=5\n\n[Container]\nImage=quay.io/example/app@sha256:<digest>\nPublishPort=127.0.0.1:8080:8080\nVolume=app-data:/data:Z\nHealthCmd=wget -qO- http://127.0.0.1:8080/healthz || exit 1\nHealthInterval=15s\nHealthRetries=5\n\n[Service]\nRestart=on-failure\nRestartSec=5\n\n[Install]\nWantedBy=default.target\n\n# host:\n# loginctl enable-linger $USER\n# systemctl --user daemon-reload\n# systemctl --user start app.service",
+          "lang": "ini",
+          "complexity": "Time O(1) per start plus retry backoff; space is the volume. Correct ordering and restart policy turn a race into a bounded retry instead of a silent failure."
+        }
+      ],
+      "systemDesign": [
+        {
+          "prompt": "Design a platform for 50 single-host deployments managed by a small team.",
+          "talkingPoints": [
+            "Standardise on Quadlet units checked into git, one directory per host, rendered by a config tool.",
+            "Rootless by default with an explicit allowlist for rootful workloads and their justification.",
+            "Image digests in the unit files; auto-update with a canary host and automatic rollback to the previous digest.",
+            "Centralised logs via journald forwarding; per-unit resource limits and health checks.",
+            "Upgrade strategy: how a Podman major version changes storage or networking defaults, and how you test it."
+          ]
+        },
+        {
+          "prompt": "You must run untrusted customer build jobs in containers on shared hosts. Design the isolation.",
+          "talkingPoints": [
+            "Rootless Podman plus dedicated UIDs per tenant, or gVisor/Kata if the threat model demands a kernel boundary.",
+            "Drop capabilities, read-only root, no host mounts, and a pids limit to stop fork bombs.",
+            "Network egress policy for the build network; no access to the host's container socket.",
+            "Storage quotas and cleanup, since writable layers and caches grow without bound.",
+            "Explicitly state what shared-kernel namespaces do and do not protect against."
+          ]
+        }
+      ],
+      "redFlags": [
+        "Believes user namespaces are a kernel-exploit boundary",
+        "Plans to disable SELinux because a bind mount failed",
+        "Proposes auto-update without pinning digests or keeping a rollback path",
+        "Treats the Docker-compatible socket as full API parity"
+      ],
+      "proTips": [
+        "Name the layer that fails — namespace, capability, LSM, cgroup, or DNS — before naming a command.",
+        "Quantify trade-offs: fuse-overlayfs overhead, startup latency of crun versus runc, image size after multi-stage.",
+        "Separate what the OCI spec guarantees from what a particular runtime or Podman minor version happens to do."
+      ]
+    }
+  ]
+}

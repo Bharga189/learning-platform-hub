@@ -1,0 +1,21 @@
+{
+  "name": "observability-learning-platform",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "description": "Three-tier interactive learning platform for microservices observability and logging: signals, different logging approaches, tracing, tools, and how to choose the best approach for each context.",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "build:standalone": "node scripts/build-standalone.mjs",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-react": "^4.3.4",
+    "vite": "^5.4.11"
+  }
+}

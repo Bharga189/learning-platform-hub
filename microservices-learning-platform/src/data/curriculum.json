@@ -1,0 +1,3066 @@
+{
+  "meta": {
+    "topic": "Microservices",
+    "slug": "microservices",
+    "documentedVersion": "Java 21 / Spring Boot 3.x, Go 1.22, Node 20, Podman 5, Kubernetes 1.31, Kafka 3.7, Redis 7",
+    "generatedAt": "2026-12-12",
+    "authorNote": "Covers services in many languages with Podman and Kubernetes, SQL and NoSQL data, Kafka events, Redis distributed locking, API gateway and config server, design principles, patterns, and communication styles. Code shows Java, Go, and Node where each fits best."
+  },
+  "tiers": [
+    {
+      "id": "basic",
+      "title": "Basic \u00e2\u20ac\u201d Foundations: Services, Data, and Boxes",
+      "level": 1,
+      "summary": "After this tier you can explain what a service is, how services talk, where data lives, and how to run one service in a Podman box with a health check.",
+      "assumes": "You can write a small program in any language and use a terminal. You do not need cloud experience.",
+      "modules": [
+        {
+          "id": "b1-what-a-microservice-is",
+          "title": "What a Microservice Is",
+          "category": "foundations",
+          "plainSummary": "A microservice is a small program that does one job, runs on its own, and talks to other small programs over a network.",
+          "analogy": "Think of a food court. Each stall sells one kind of food. Customers walk from stall to stall. The comparison stops at rent: a stall pays for its own space, but a service can share one computer with many others.",
+          "estimatedMinutes": 18,
+          "tags": [
+            "foundations",
+            "architecture",
+            "mental-model"
+          ],
+          "explanation": [
+            {
+              "type": "p",
+              "text": "A microservice (a small, self-contained program that does one clear job) is the opposite of one big program that does everything. In a monolith (one program that contains all features), orders, payments, and stock live in one codebase and one database. In a microservice system, each job is its own program: an orders service takes orders, a payments service takes money, and a stock service tracks items."
+            },
+            {
+              "type": "code",
+              "lang": "text",
+              "caption": "One big program versus many small programs",
+              "code": "Monolith:  [orders + payments + stock + users] -> one database\nMicroservices: [orders] -> [payments] -> [stock] -> each has its own database"
+            },
+            {
+              "type": "p",
+              "text": "Each service owns its data. The orders service has its own tables. The payments service never opens the orders tables directly. If payments needs order details, it asks the orders service over the network, or it reads an event (a fact published by another service). This rule stops one team from breaking another team's data by accident."
+            },
+            {
+              "type": "h",
+              "text": "Why split at all"
+            },
+            {
+              "type": "list",
+              "ordered": false,
+              "items": [
+                "One team can change and release one service without releasing all services.",
+                "A busy service can get more copies. A quiet service stays small.",
+                "Each service can use the tool that fits it. The orders service can be Java, and the stock service can be Go.",
+                "A fault in one service does not have to stop the whole system, if the other services handle it well."
+              ]
+            },
+            {
+              "type": "callout",
+              "variant": "warning",
+              "text": "Splitting has a cost. Each service adds network calls, separate deploys, and more logs to read. Do not split a program that one small team writes and deploys together. A simple modular monolith (one program with clear internal parts) is often the better first step."
+            },
+            {
+              "type": "p",
+              "text": "A good first question is: what changes for a different reason, or at a different speed? Payments rules change when finance changes them. Stock rules change when the warehouse changes them. That difference is a strong signal for a service boundary. A shared database is a weak signal, and it often creates a hidden monolith."
+            }
+          ],
+          "diagram": {
+            "engine": "animated-svg",
+            "title": "Many small services, each with its own data",
+            "caption": "Each service owns one job and its own store. Calls cross the network, so failure handling matters.",
+            "steps": [
+              {
+                "label": "Start",
+                "detail": "One program handles orders, payments, and stock. One deploy releases everything."
+              },
+              {
+                "label": "Split",
+                "detail": "Orders, payments, and stock become three programs. Each team deploys its own program."
+              },
+              {
+                "label": "Grow",
+                "detail": "The payments service gets busy. Add a second copy. The stock service keeps one copy."
+              },
+              {
+                "label": "Fail",
+                "detail": "The payments service stops. Orders still arrive, but they wait or fail with a clear message. Stock is unaffected."
+              }
+            ],
+            "staticFrame": "One box containing three jobs, followed by three boxes each with one job and its own data store."
+          },
+          "examples": [
+            {
+              "title": "A service boundary you can name in one sentence",
+              "lang": "text",
+              "code": "orders service: accepts an order, checks stock, records the order\npayments service: charges a card, records the charge, refunds on request\nstock service: holds counts, reserves stock, releases stock",
+              "explain": "Each line names one job, one owner, and the data it owns. If a sentence needs the word and twice, the boundary is probably wrong.",
+              "output": "Reviewers can argue about the boundary without opening code, because the jobs are named in plain words."
+            }
+          ],
+          "useCases": {
+            "good": [
+              "A team ships a change without waiting for other teams",
+              "One part gets much more traffic than the rest",
+              "Different parts need different languages or tools"
+            ],
+            "avoid": [
+              {
+                "when": "One small team owns the whole app",
+                "instead": "A modular monolith",
+                "why": "Network calls and separate deploys cost more than the flexibility you gain."
+              },
+              {
+                "when": "You need one transaction across all data (all-or-nothing change)",
+                "instead": "One database with one commit",
+                "why": "Transactions across services are hard. Design for eventual consistency first (see the advanced tier)."
+              }
+            ]
+          },
+          "alternatives": {
+            "baseline": "Microservices with a database per service",
+            "rows": [
+              {
+                "approach": "Modular monolith",
+                "pros": [
+                  "One deploy, one database, easy local run"
+                ],
+                "cons": [
+                  "Teams still collide in one codebase",
+                  "Scaling copies the whole app"
+                ],
+                "performance": "One process, no network hops",
+                "ecosystem": "Very mature",
+                "bestFor": "Small teams and young products"
+              },
+              {
+                "approach": "Services with a shared database",
+                "pros": [
+                  "Fewer service APIs to build"
+                ],
+                "cons": [
+                  "One team can break another team's data",
+                  "Deploys become coupled through schema"
+                ],
+                "performance": "Few network hops, high coupling",
+                "ecosystem": "Common, but a known anti-pattern",
+                "bestFor": "Rarely; only for read reports kept outside the write path"
+              },
+              {
+                "approach": "Serverless functions per job",
+                "pros": [
+                  "Pay only when a function runs",
+                  "No servers to run"
+                ],
+                "cons": [
+                  "Cold starts add delay",
+                  "Local debugging is weaker"
+                ],
+                "performance": "Varible, plus start-up delay",
+                "ecosystem": "AWS Lambda, Azure Functions, Google Cloud Functions",
+                "bestFor": "Spiky, short jobs such as image resizing"
+              }
+            ]
+          },
+          "references": [
+            {
+              "title": "microservices.io \u00e2\u20ac\u201d What are microservices?",
+              "url": "https://microservices.io/patterns/microservices.html",
+              "kind": "article"
+            },
+            {
+              "title": "Microsoft Azure Architecture Center \u00e2\u20ac\u201d Microservices architecture",
+              "url": "https://learn.microsoft.com/en-us/azure/architecture/microservices/",
+              "kind": "official"
+            },
+            {
+              "title": "Martin Fowler \u00e2\u20ac\u201d MonolithFirst",
+              "url": "https://martinfowler.com/bliki/MonolithFirst.html",
+              "kind": "article"
+            }
+          ],
+          "terminal": {
+            "welcome": "Run the first commands. These show tools, not a running system yet. Type help for the list.",
+            "cwd": {
+              "linux": "~/shop",
+              "windows": "C:\\Users\\learner\\shop"
+            },
+            "commands": [
+              {
+                "name": "Check podman exists",
+                "description": "Check podman exists",
+                "linux": "podman --version",
+                "windows": "podman --version",
+                "output": "podman version 5.x\nOS: linux/amd64"
+              },
+              {
+                "name": "List running containers",
+                "description": "List running containers",
+                "linux": "podman ps",
+                "windows": "podman ps",
+                "output": "CONTAINER ID  IMAGE  COMMAND  CREATED  STATUS  PORTS  NAMES"
+              },
+              {
+                "name": "Check kubectl exists",
+                "description": "Check kubectl exists",
+                "linux": "kubectl version --client",
+                "windows": "kubectl version --client",
+                "output": "Client Version: v1.31.x\nKustomize Version: v5.4.x"
+              }
+            ]
+          }
+        },
+        {
+          "id": "b2-how-services-talk",
+          "title": "How Services Talk: Requests and Events",
+          "category": "communication",
+          "plainSummary": "Services talk in two ways. A request is a question that waits for an answer. An event is a fact that a service announces and others can hear later.",
+          "analogy": "A request is like asking a neighbour for sugar and waiting at the door. An event is like posting a note on the board that the milk has arrived. The comparison stops at delivery: a note stays on the board even if nobody reads it that minute.",
+          "estimatedMinutes": 20,
+          "tags": [
+            "communication",
+            "http",
+            "events",
+            "kafka"
+          ],
+          "explanation": [
+            {
+              "type": "p",
+              "text": "A synchronous call (a call where the caller waits for the reply) is the default. The caller sends an HTTP request (a message in the format web browsers use) and blocks until the reply comes back. It is simple to debug because the chain of calls is visible in one trace. It is also fragile: if the called service is slow, the caller is slow, and if the called service is down, the caller fails."
+            },
+            {
+              "type": "code",
+              "lang": "text",
+              "caption": "Synchronous chain",
+              "code": "browser -> orders service -> stock service -> returns \"in stock\"\nEvery hop adds delay. Every hop can fail."
+            },
+            {
+              "type": "p",
+              "text": "An asynchronous style (a style where the caller does not wait) uses events. The orders service publishes an OrderPlaced event (a record of something that already happened) to a broker (a middleman program that stores and forwards messages). The stock service reads the event when it can and reserves the item. The buyer does not wait for stock to reply."
+            },
+            {
+              "type": "code",
+              "lang": "java",
+              "caption": "Publish an event instead of waiting for a reply",
+              "code": "// The orders service records the fact, then tells the world.\npublic Order place(OrderCommand cmd) {\n    Order order = orders.save(cmd);            // own database first\n    events.publish(new OrderPlaced(order.id())); // then announce the fact\n    return order;                                // caller does not wait for stock\n}"
+            },
+            {
+              "type": "h",
+              "text": "Pick the right style"
+            },
+            {
+              "type": "list",
+              "ordered": false,
+              "items": [
+                "Need an answer now to complete the user's action? Use a synchronous request, with a timeout.",
+                "Is it enough that another service reacts soon after? Use an event.",
+                "Never wait on a chain of three or more synchronous calls. One slow service slows all of them.",
+                "Treat events as facts in the past tense: OrderPlaced, PaymentTaken. Never as commands: PlaceOrder."
+              ]
+            },
+            {
+              "type": "callout",
+              "variant": "info",
+              "text": "Kafka (a durable event log where messages are stored in order and kept for a time) is the common tool for events at scale. A simple queue (a first-in, first-out line) is fine for one producer and one consumer. The advanced tier compares them in depth."
+            }
+          ],
+          "diagram": {
+            "engine": "animated-svg",
+            "title": "A waiting request versus a stored event",
+            "caption": "Synchronous calls couple availability. Events decouple timing, but the result arrives eventually, not at once.",
+            "steps": [
+              {
+                "label": "Request",
+                "detail": "The browser calls the orders service. The orders service calls the stock service and waits."
+              },
+              {
+                "label": "Delay",
+                "detail": "The stock service is slow for ten seconds. The browser sees a spinner for ten seconds."
+              },
+              {
+                "label": "Event",
+                "detail": "The orders service saves the order and publishes OrderPlaced to Kafka."
+              },
+              {
+                "label": "Later",
+                "detail": "The stock service reads the event, reserves stock, and publishes StockReserved. No caller waited."
+              }
+            ],
+            "staticFrame": "Left: a chain of waiting calls. Right: a saved fact and a published event that others read later."
+          },
+          "examples": [
+            {
+              "title": "Write the fact first, then publish it",
+              "lang": "java",
+              "code": "public Order place(OrderCommand cmd) {\n    Order order = orders.save(cmd);\n    outbox.save(new OrderPlaced(order.id())); // same database commit\n    return order;\n}\n// A relay reads the outbox table and sends each row to Kafka once.",
+              "explain": "Saving the order and the event in one database commit prevents a lost event. The advanced tier explains this outbox pattern.",
+              "output": "The order exists even if Kafka is down for an hour. The relay sends it when Kafka returns."
+            }
+          ],
+          "useCases": {
+            "good": [
+              "A user action needs a yes-or-no answer right away",
+              "One service must react to a fact from another service",
+              "Work can happen minutes later without harm"
+            ],
+            "avoid": [
+              {
+                "when": "A long report that takes five minutes",
+                "instead": "A background job with a status call the user can poll",
+                "why": "A synchronous call that long will time out and waste connections."
+              },
+              {
+                "when": "Two services must agree at the same instant",
+                "instead": "Redesign so one service owns the decision",
+                "why": "Distributed transactions across services fail often and are hard to debug."
+              }
+            ]
+          },
+          "alternatives": {
+            "baseline": "Sync requests for answers, events for facts",
+            "rows": [
+              {
+                "approach": "HTTP request and reply",
+                "pros": [
+                  "Simple to trace and debug",
+                  "Answer is immediate"
+                ],
+                "cons": [
+                  "Caller waits and fails when the callee fails"
+                ],
+                "performance": "One network hop per call",
+                "ecosystem": "Universal",
+                "bestFor": "Checks that gate a user action"
+              },
+              {
+                "approach": "Message queue (RabbitMQ, SQS)",
+                "pros": [
+                  "Consumer can catch up later",
+                  "Load smoothing"
+                ],
+                "cons": [
+                  "Messages are gone once consumed",
+                  "Ordering needs care"
+                ],
+                "performance": "Fast, store-and-forward",
+                "ecosystem": "Mature",
+                "bestFor": "Task hand-off between two services"
+              },
+              {
+                "approach": "Event log (Apache Kafka)",
+                "pros": [
+                  "Many consumers read the same fact",
+                  "Replay old events for a new service"
+                ],
+                "cons": [
+                  "More moving parts to run",
+                  "Retention needs a policy"
+                ],
+                "performance": "High throughput, batched",
+                "ecosystem": "Large ecosystem",
+                "bestFor": "Facts that many services react to"
+              }
+            ]
+          },
+          "references": [
+            {
+              "title": "Apache Kafka documentation \u00e2\u20ac\u201d Introduction",
+              "url": "https://kafka.apache.org/documentation/",
+              "kind": "official"
+            },
+            {
+              "title": "Microsoft \u00e2\u20ac\u201d Synchronous vs asynchronous communication",
+              "url": "https://learn.microsoft.com/en-us/azure/architecture/microservices/design/communication",
+              "kind": "official"
+            },
+            {
+              "title": "microservices.io \u00e2\u20ac\u201d Event-driven architecture",
+              "url": "https://microservices.io/patterns/data/event-driven-architecture.html",
+              "kind": "article"
+            }
+          ],
+          "terminal": {
+            "welcome": "Try Kafka commands in the simulator. Real output depends on your broker.",
+            "cwd": {
+              "linux": "~/shop",
+              "windows": "C:\\Users\\learner\\shop"
+            },
+            "commands": [
+              {
+                "name": "Make a topic for order facts",
+                "description": "Make a topic for order facts",
+                "linux": "kafka-topics.sh --create --topic orders --bootstrap-server localhost:9092",
+                "windows": "kafka-topics.bat --create --topic orders --bootstrap-server localhost:9092",
+                "output": "Created topic orders."
+              },
+              {
+                "name": "List topics",
+                "description": "List topics",
+                "linux": "kafka-topics.sh --list --bootstrap-server localhost:9092",
+                "windows": "kafka-topics.bat --list --bootstrap-server localhost:9092",
+                "output": "orders\npayments"
+              },
+              {
+                "name": "Send one event",
+                "description": "Send one event",
+                "linux": "echo \"order-42 placed\" | kafka-console-producer.sh --topic orders --bootstrap-server localhost:9092",
+                "windows": "echo \"order-42 placed\" | kafka-console-producer.bat --topic orders --bootstrap-server localhost:9092",
+                "output": "(no output: one line was sent)",
+                "note": "PowerShell echo prints the text the same way, so the pipe works on both systems."
+              }
+            ]
+          }
+        },
+        {
+          "id": "b3-data-sql-and-nosql",
+          "title": "Data Per Service: SQL and NoSQL",
+          "category": "data",
+          "plainSummary": "Each service keeps its own data. A SQL database stores neat tables with strict rules. A NoSQL database stores flexible shapes and trades strict rules for speed and scale.",
+          "analogy": "A SQL table is a spreadsheet with typed columns and checks on every cell. A NoSQL document is a folder of papers in any shape the writer chose. The comparison stops at joins: folders do not join, so you design each folder to hold what one screen needs.",
+          "estimatedMinutes": 22,
+          "tags": [
+            "data",
+            "sql",
+            "nosql",
+            "postgres",
+            "mongodb"
+          ],
+          "explanation": [
+            {
+              "type": "p",
+              "text": "A relational database (SQL, a database that stores data in tables with relations between them) fits data with stable shape and strict rules: orders have lines, lines have prices, and totals must add up. PostgreSQL (a widely used SQL database) enforces types, unique keys, and foreign keys (rules that a value in one table must exist in another). Queries can join tables (combine rows from several tables) at read time, so the write shape stays clean."
+            },
+            {
+              "type": "code",
+              "lang": "sql",
+              "caption": "Relational shape for orders",
+              "code": "create table orders (\n  id bigint primary key,\n  customer_id bigint not null,\n  status text not null check (status in ('placed','paid','cancelled')),\n  total_cents bigint not null check (total_cents >= 0)\n);\ncreate table order_lines (\n  order_id bigint references orders(id),\n  sku text not null,\n  qty int not null check (qty > 0),\n  primary key (order_id, sku)\n);"
+            },
+            {
+              "type": "p",
+              "text": "A NoSQL database (a database family that relaxes table shape for scale or flexibility) fits other shapes. A document store such as MongoDB (a NoSQL store that keeps records as JSON-like documents) holds one order with its lines inside one record, which reads back in one lookup. A key-value store such as Redis (a fast in-memory store) holds a value by key and answers in milliseconds."
+            },
+            {
+              "type": "code",
+              "lang": "json",
+              "caption": "Document shape for the same order",
+              "code": "{\n  \"_id\": \"order-42\",\n  \"customerId\": 7,\n  \"status\": \"placed\",\n  \"lines\": [\n    { \"sku\": \"mug-blue\", \"qty\": 2, \"priceCents\": 1299 }\n  ],\n  \"totalCents\": 2598\n}"
+            },
+            {
+              "type": "h",
+              "text": "Choose by the questions the data must answer"
+            },
+            {
+              "type": "list",
+              "ordered": false,
+              "items": [
+                "Reports join orders, payments, and users? Start with SQL in the service that owns the facts.",
+                "One screen reads one whole record, and the shape changes often? A document store fits.",
+                "A value is read thousands of times per second and can be rebuilt? Cache it in Redis.",
+                "Money and stock counts must never be wrong? Prefer strict checks and transactions in that service."
+              ]
+            },
+            {
+              "type": "callout",
+              "variant": "warning",
+              "text": "NoSQL does not mean no rules. It means the database applies fewer rules, so your code must apply more. State the invariants (rules that must always hold) in code and in tests, or they will drift."
+            }
+          ],
+          "diagram": {
+            "engine": "animated-svg",
+            "title": "Tables with joins versus one document",
+            "caption": "SQL normalises writes and joins at read time. Documents pre-join at write time and read back whole.",
+            "steps": [
+              {
+                "label": "Write",
+                "detail": "A SQL service writes one row in orders and two rows in order_lines. A document service writes one record."
+              },
+              {
+                "label": "Read whole",
+                "detail": "The order page needs lines and total. SQL runs a join. The document reads one record."
+              },
+              {
+                "label": "Report",
+                "detail": "Finance joins orders to payments across services. SQL inside one service cannot join another service's tables."
+              },
+              {
+                "label": "Decide",
+                "detail": "Keep the source of truth in the owning service. Build a read model elsewhere if reports need joins."
+              }
+            ],
+            "staticFrame": "Left: two tables and a join arrow. Right: one document containing the lines."
+          },
+          "examples": [
+            {
+              "title": "One aggregate, one record",
+              "lang": "java",
+              "code": "// Document store: the order and its lines travel together.\nOrderDoc doc = new OrderDoc(\"order-42\", 7, \"placed\", List.of(\n    new Line(\"mug-blue\", 2, 1299)));\ndoc.totalCents = doc.lines().stream()\n    .mapToLong(l -> (long) l.qty() * l.priceCents()).sum();\norders.insert(doc); // one write, one consistent record",
+              "explain": "The total is computed by trusted code before the write, because the store will not check it for you.",
+              "output": "Reading order-42 returns the whole order, lines included, in one lookup."
+            }
+          ],
+          "useCases": {
+            "good": [
+              "Strict rules, joins, and money maths",
+              "A record read whole by one screen, with a changing shape",
+              "Caching a hot, rebuildable value"
+            ],
+            "avoid": [
+              {
+                "when": "Ad-hoc joins across many entity types",
+                "instead": "A relational database",
+                "why": "Documents force you to copy data into every shape, and copies disagree."
+              },
+              {
+                "when": "Strong multi-row transactions as the core need",
+                "instead": "A relational database",
+                "why": "Most NoSQL stores limit transactions or make them expensive."
+              }
+            ]
+          },
+          "alternatives": {
+            "baseline": "Relational tables versus documents and key-value stores",
+            "rows": [
+              {
+                "approach": "PostgreSQL (SQL)",
+                "pros": [
+                  "Strict types and checks",
+                  "Joins and transactions",
+                  "Rich reporting"
+                ],
+                "cons": [
+                  "Schema changes need migrations",
+                  "Horizontal scale needs care"
+                ],
+                "performance": "Strong on one node, proven at large scale",
+                "ecosystem": "Very large, mature",
+                "bestFor": "Orders, payments, ledgers"
+              },
+              {
+                "approach": "MongoDB (documents)",
+                "pros": [
+                  "Flexible shape",
+                  "Whole-record reads",
+                  "Easy horizontal scaling in replica sets"
+                ],
+                "cons": [
+                  "Joins are manual",
+                  "Rules live in your code"
+                ],
+                "performance": "Fast whole-record reads",
+                "ecosystem": "Large ecosystem",
+                "bestFor": "Product catalogues, profiles, event payloads"
+              },
+              {
+                "approach": "Redis (key-value)",
+                "pros": [
+                  "Microsecond to millisecond reads",
+                  "Built-in expiry and locks"
+                ],
+                "cons": [
+                  "Memory-bound unless persisted",
+                  "Weak query language"
+                ],
+                "performance": "Fastest reads",
+                "ecosystem": "Universal for caches",
+                "bestFor": "Cache, sessions, rates, locks"
+              }
+            ]
+          },
+          "references": [
+            {
+              "title": "PostgreSQL documentation",
+              "url": "https://www.postgresql.org/docs/current/index.html",
+              "kind": "official"
+            },
+            {
+              "title": "MongoDB manual",
+              "url": "https://www.mongodb.com/docs/manual/",
+              "kind": "official"
+            },
+            {
+              "title": "Redis documentation",
+              "url": "https://redis.io/docs/latest/",
+              "kind": "official"
+            }
+          ],
+          "terminal": {
+            "welcome": "Try database commands in the simulator.",
+            "cwd": {
+              "linux": "~/shop",
+              "windows": "C:\\Users\\learner\\shop"
+            },
+            "commands": [
+              {
+                "name": "Create the orders table",
+                "description": "Create the orders table",
+                "linux": "psql -t -c \"create table orders (id bigint primary key, status text);\"",
+                "windows": "psql -t -c \"create table orders (id bigint primary key, status text);\"",
+                "output": "CREATE TABLE"
+              },
+              {
+                "name": "Insert one order",
+                "description": "Insert one order",
+                "linux": "psql -t -c \"insert into orders values (42, 'placed');\"",
+                "windows": "psql -t -c \"insert into orders values (42, 'placed');\"",
+                "output": "INSERT 0 1"
+              },
+              {
+                "name": "Read it back",
+                "description": "Read it back",
+                "linux": "psql -t -c \"select id, status from orders;\"",
+                "windows": "psql -t -c \"select id, status from orders;\"",
+                "output": " 42 | placed"
+              }
+            ]
+          }
+        },
+        {
+          "id": "b4-podman-containers",
+          "title": "Podman: Run a Service in a Box",
+          "category": "runtime",
+          "plainSummary": "Podman runs a program and everything it needs inside a sealed box called a container, without a central server process.",
+          "analogy": "A container is a shipping container for software. The container is the same size box, but the contents differ. The comparison stops at the ship: the port crane is the engine, and Podman is a crane with no central office.",
+          "estimatedMinutes": 20,
+          "tags": [
+            "podman",
+            "containers",
+            "images",
+            "oci"
+          ],
+          "explanation": [
+            {
+              "type": "p",
+              "text": "A container (a sealed box that holds a program and its files) runs the same on a laptop and on a server. An image (a saved snapshot of the box before it runs) is built once and started many times. Podman (a container engine from the Red Hat family that runs without a daemon, a background server process) builds and runs these boxes."
+            },
+            {
+              "type": "code",
+              "lang": "bash",
+              "caption": "Build and run one service",
+              "linux": "podman build -t orders:1.0 . && podman run -d --name orders -p 8080:8080 orders:1.0",
+              "windows": "podman build -t orders:1.0 .; podman run -d --name orders -p 8080:8080 orders:1.0"
+            },
+            {
+              "type": "p",
+              "text": "A Containerfile (the build recipe, also called a Dockerfile in other tools) lists the base image, the files to copy, and the start command. Keep the recipe small and layered. Copy dependency files first so a code change does not rebuild everything. Run the process as a non-root user (a user without full system rights) so a fault in the program gives an attacker less power."
+            },
+            {
+              "type": "code",
+              "lang": "text",
+              "caption": "A small Containerfile for a Java service",
+              "code": "FROM docker.io/library/eclipse-temurin:21-jre\nWORKDIR /app\nCOPY target/orders.jar app.jar\nUSER 1000\nEXPOSE 8080\nENTRYPOINT [\"java\", \"-jar\", \"app.jar\"]"
+            },
+            {
+              "type": "h",
+              "text": "The commands you will use daily"
+            },
+            {
+              "type": "list",
+              "ordered": false,
+              "items": [
+                "podman ps shows running containers. podman logs orders shows what a service printed.",
+                "podman exec -it orders sh opens a shell inside a running box for inspection.",
+                "podman volume holds data across container restarts. Containers are replaced often; volumes persist.",
+                "Pods (a group of containers that share networking on one host) matter when you move to Kubernetes."
+              ]
+            },
+            {
+              "type": "callout",
+              "variant": "info",
+              "text": "Podman writes containers that follow the OCI standard (the open container format shared by Docker and Kubernetes). A box built for Podman runs under Kubernetes with no change. The deep tier uses that fact."
+            }
+          ],
+          "diagram": {
+            "engine": "animated-svg",
+            "title": "Build once, run anywhere",
+            "caption": "The image is immutable. Each start makes a fresh container from the same snapshot.",
+            "steps": [
+              {
+                "label": "Write",
+                "detail": "You write a Containerfile and the service code in one folder."
+              },
+              {
+                "label": "Build",
+                "detail": "podman build stamps out image orders:1.0. The image includes the runtime and your jar."
+              },
+              {
+                "label": "Run",
+                "detail": "podman run -p 8080:8080 starts it. Your machine now answers on port 8080."
+              },
+              {
+                "label": "Replace",
+                "detail": "Build orders:1.1 and start it on port 8081. The old box still runs until you stop it."
+              }
+            ],
+            "staticFrame": "Source folder, arrow to image, arrow to two running containers on different ports."
+          },
+          "examples": [
+            {
+              "title": "Same box, laptop and server",
+              "lang": "bash",
+              "code": "podman build -t orders:1.0 .           # build the box\npodman run -d -p 8080:8080 orders:1.0  # start one copy\ncurl -s localhost:8080/health          # proves it answers",
+              "explain": "The health path is a small URL that returns ok when the service is ready. Kubernetes uses the same idea.",
+              "output": "curl prints ok. The same commands work on a Linux server and in Podman Desktop on Windows."
+            }
+          ],
+          "useCases": {
+            "good": [
+              "One service must run the same on a laptop and in production",
+              "You need to replace a running copy without stopping the old one first"
+            ],
+            "avoid": [
+              {
+                "when": "A ten-line script you run once",
+                "instead": "Run it directly with its interpreter",
+                "why": "A container adds build and start steps for no reuse."
+              },
+              {
+                "when": "Software that needs host devices or a full desktop",
+                "instead": "Install it on the host, or use a virtual machine (a whole emulated computer)",
+                "why": "Containers share the host kernel and cannot fake a full machine."
+              }
+            ]
+          },
+          "alternatives": {
+            "baseline": "Podman containers versus other packaging",
+            "rows": [
+              {
+                "approach": "Podman",
+                "pros": [
+                  "No daemon to manage",
+                  "Rootless by default",
+                  "OCI standard, runs in Kubernetes"
+                ],
+                "cons": [
+                  "Smaller community than Docker"
+                ],
+                "performance": "Build and start in seconds",
+                "ecosystem": "Red Hat ecosystem, growing fast",
+                "bestFor": "Developer machines and Linux hosts"
+              },
+              {
+                "approach": "Docker Engine",
+                "pros": [
+                  "Largest community and tutorials",
+                  "Same image format"
+                ],
+                "cons": [
+                  "Daemon runs as root by default",
+                  "Licensing terms for large firms"
+                ],
+                "performance": "Same speed class",
+                "ecosystem": "Largest",
+                "bestFor": "Teams already on Docker tooling"
+              },
+              {
+                "approach": "Virtual machines",
+                "pros": [
+                  "Strong isolation, any operating system"
+                ],
+                "cons": [
+                  "Minutes to boot",
+                  "Gigabytes per machine"
+                ],
+                "performance": "Slow start, heavy memory",
+                "ecosystem": "Cloud vendor managed",
+                "bestFor": "Everywhere"
+              }
+            ]
+          },
+          "references": [
+            {
+              "title": "Podman documentation \u00e2\u20ac\u201d Getting started",
+              "url": "https://docs.podman.io/en/latest/",
+              "kind": "official"
+            },
+            {
+              "title": "Open Container Initiative specifications",
+              "url": "https://opencontainers.org/",
+              "kind": "official"
+            },
+            {
+              "title": "Podman Desktop",
+              "url": "https://podman-desktop.io/",
+              "kind": "official"
+            }
+          ],
+          "terminal": {
+            "welcome": "Run container commands in the simulator. Nothing starts for real.",
+            "cwd": {
+              "linux": "~/shop",
+              "windows": "C:\\Users\\learner\\shop"
+            },
+            "commands": [
+              {
+                "name": "Build the orders image",
+                "description": "Build the orders image",
+                "linux": "podman build -t orders:1.0 .",
+                "windows": "podman build -t orders:1.0 .",
+                "output": "Successfully tagged localhost/orders:1.0"
+              },
+              {
+                "name": "Start one container",
+                "description": "Start one container",
+                "linux": "podman run -d --name orders -p 8080:8080 orders:1.0",
+                "windows": "podman run -d --name orders -p 8080:8080 orders:1.0",
+                "output": "a1b2c3d4 (container id printed)"
+              },
+              {
+                "name": "See it running",
+                "description": "See it running",
+                "linux": "podman ps",
+                "windows": "podman ps",
+                "output": "CONTAINER ID  IMAGE        STATUS\norders        localhost/orders:1.0  Up 5 seconds"
+              },
+              {
+                "name": "Read its logs",
+                "description": "Read its logs",
+                "linux": "podman logs orders",
+                "windows": "podman logs orders",
+                "output": "orders service started on port 8080",
+                "note": "On Windows the same Podman commands work; the path separator differs only in file paths."
+              }
+            ]
+          }
+        },
+        {
+          "id": "b5-first-service-health-config",
+          "title": "Your First Service: Health, Config, and Logs",
+          "category": "foundations",
+          "plainSummary": "A service is ready to use when it can answer a health check, read its settings from outside its code, and write clear logs.",
+          "analogy": "A new shop needs a door sign that says open, a keys box for the safe combination, and a notebook of the day's events. The comparison stops at people: checks and logs are read by machines thousands of times a day.",
+          "estimatedMinutes": 20,
+          "tags": [
+            "health",
+            "config",
+            "logs",
+            "spring-boot",
+            "go"
+          ],
+          "explanation": [
+            {
+              "type": "p",
+              "text": "A health endpoint (a URL that reports whether the service can work) lets other programs decide if it is safe to send traffic. Liveness (the process is alive) differs from readiness (dependencies are reachable and the service can take work). Kubernetes restarts a dead process but stops sending traffic to a not-ready one."
+            },
+            {
+              "type": "code",
+              "lang": "java",
+              "caption": "Health endpoints in Spring Boot",
+              "code": "// Actuator exposes /actuator/health with liveness and readiness groups.\n// GET /actuator/health/liveness  -> DOWN means restart the process.\n// GET /actuator/health/readiness -> DOWN means stop sending traffic.\n{\"status\":\"UP\",\"components\":{\"db\":{\"status\":\"UP\"}}}"
+            },
+            {
+              "type": "p",
+              "text": "Configuration (settings such as ports, database addresses, and feature flags) must live outside the code. The twelve-factor idea (a set of rules for portable services) says: build once, configure each environment by values. Environment variables (name-value pairs the operating system hands to the process) are the standard channel. Secrets (passwords and keys) belong in a secret store, never in the image or in source control. The advanced tier covers the config server in full."
+            },
+            {
+              "type": "code",
+              "lang": "go",
+              "caption": "Read settings from the environment",
+              "code": "package main\n\nimport (\n    \"log\"\n    \"os\"\n)\n\nfunc main() {\n    port := os.Getenv(\"PORT\")          // set by the platform, not by code\n    if port == \"\" { port = \"8080\" }     // a sane default for local runs\n    dbURL := os.Getenv(\"ORDERS_DB_URL\") // required: fail fast if missing\n    if dbURL == \"\" { log.Fatal(\"ORDERS_DB_URL is required\") }\n    log.Printf(\"orders starting on port %s\", port)\n}"
+            },
+            {
+              "type": "h",
+              "text": "Logs that help at 3 a.m."
+            },
+            {
+              "type": "list",
+              "ordered": false,
+              "items": [
+                "Log one line per fact, with a request id (a code that ties calls together).",
+                "Log at info for normal facts, warn for recoverable faults, error for failures.",
+                "Never log passwords, card numbers, or full request bodies.",
+                "Log to standard output. The platform collects it; the service does not manage files."
+              ]
+            },
+            {
+              "type": "callout",
+              "variant": "warning",
+              "text": "A health check that calls a slow database can mark a healthy service as dead and cause a restart loop. Keep liveness cheap and local. Put dependency checks in readiness only."
+            }
+          ],
+          "diagram": {
+            "engine": "animated-svg",
+            "title": "Health, settings, and log lines",
+            "caption": "Readiness gates traffic. Settings arrive from outside. Logs carry a request id across services.",
+            "steps": [
+              {
+                "label": "Start",
+                "detail": "The process reads PORT and ORDERS_DB_URL from the environment."
+              },
+              {
+                "label": "Check",
+                "detail": "A caller asks /health/readiness. The service pings its database and answers UP."
+              },
+              {
+                "label": "Work",
+                "detail": "A request arrives with id req-9. Every log line carries req-9."
+              },
+              {
+                "label": "Fail",
+                "detail": "The database drops. Readiness answers DOWN. Traffic stops, but the process stays alive to recover."
+              }
+            ],
+            "staticFrame": "Process reads settings, health endpoint flips between UP and DOWN, log lines carry one request id."
+          },
+          "examples": [
+            {
+              "title": "Fail fast on missing settings",
+              "lang": "go",
+              "code": "dbURL := os.Getenv(\"ORDERS_DB_URL\")\nif dbURL == \"\" {\n    log.Fatal(\"ORDERS_DB_URL is required\") // crash now, loudly, with a fixable message\n}",
+              "explain": "A service that starts with an empty database address fails later in confusing ways. Crashing at boot is cheaper.",
+              "output": "With no variable set, the program exits at once and prints the message above."
+            }
+          ],
+          "useCases": {
+            "good": [
+              "A platform must know when to send traffic or restart you",
+              "The same image runs on a laptop, staging, and production"
+            ],
+            "avoid": [
+              {
+                "when": "Hard-coding the production database address in code",
+                "instead": "Environment variables per environment",
+                "why": "One image cannot serve two environments, and secrets leak into source control."
+              },
+              {
+                "when": "Deep health checks in liveness",
+                "instead": "Cheap liveness, dependency-aware readiness",
+                "why": "A database blip would restart every service at once."
+              }
+            ]
+          },
+          "alternatives": {
+            "baseline": "External config versus built-in settings",
+            "rows": [
+              {
+                "approach": "Environment variables",
+                "pros": [
+                  "Works in every runtime",
+                  "No extra server"
+                ],
+                "cons": [
+                  "Values are fixed at start",
+                  "Many variables get messy"
+                ],
+                "performance": "Instant local read",
+                "ecosystem": "Universal",
+                "bestFor": "Most services, most of the time"
+              },
+              {
+                "approach": "Config server (Spring Cloud Config, etcd)",
+                "pros": [
+                  "Change without restart for some keys",
+                  "One audit trail"
+                ],
+                "cons": [
+                  "Another service to run and secure"
+                ],
+                "performance": "Network call at start, cached after",
+                "ecosystem": "Mature",
+                "bestFor": "Many services sharing settings"
+              },
+              {
+                "approach": "Files mounted at start",
+                "pros": [
+                  "Simple, visible in Kubernetes",
+                  "Versioned with the release"
+                ],
+                "cons": [
+                  "Restart needed to change"
+                ],
+                "performance": "Instant local read",
+                "ecosystem": "Kubernetes native",
+                "bestFor": "Platforms that prefer Git-managed files"
+              }
+            ]
+          },
+          "references": [
+            {
+              "title": "Spring Boot Actuator health",
+              "url": "https://docs.spring.io/spring-boot/reference/actuator/health.html",
+              "kind": "official"
+            },
+            {
+              "title": "Kubernetes \u00e2\u20ac\u201d Configure liveness, readiness and startup probes",
+              "url": "https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/",
+              "kind": "official"
+            },
+            {
+              "title": "The Twelve-Factor App \u00e2\u20ac\u201d Config",
+              "url": "https://12factor.net/config",
+              "kind": "article"
+            }
+          ],
+          "terminal": {
+            "welcome": "Check health and settings in the simulator.",
+            "cwd": {
+              "linux": "~/shop",
+              "windows": "C:\\Users\\learner\\shop"
+            },
+            "commands": [
+              {
+                "name": "Set a port variable",
+                "description": "Set a port variable",
+                "linux": "export PORT=8080",
+                "windows": "$env:PORT='8080'",
+                "output": "(no output: the variable is set for this shell)",
+                "note": "PowerShell sets variables with $env:NAME, not export."
+              },
+              {
+                "name": "Ask for readiness",
+                "description": "Ask for readiness",
+                "linux": "curl -s localhost:8080/actuator/health/readiness",
+                "windows": "curl.exe -s http://localhost:8080/actuator/health/readiness",
+                "output": "{\"status\":\"UP\"}"
+              },
+              {
+                "name": "Read the last logs",
+                "description": "Read the last logs",
+                "linux": "podman logs --tail 5 orders",
+                "windows": "podman logs --tail 5 orders",
+                "output": "req-9 POST /orders 201 (12 ms)"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "advanced",
+      "title": "Advanced \u00e2\u20ac\u201d Patterns, Events, and the Front Door",
+      "level": 2,
+      "summary": "After this tier you can design service boundaries, coordinate flows with sagas and outbox events, run Kafka with Redis locks safely, and put a gateway, config server, and resilience policy in front of it all.",
+      "assumes": "You completed the basic tier or you have shipped a service behind a health check with its own database.",
+      "modules": [
+        {
+          "id": "a1-design-principles-for-services",
+          "title": "Design Principles for Services",
+          "category": "patterns",
+          "plainSummary": "Good services follow a few rules: own your data, expose a stable contract, and change one thing at a time.",
+          "analogy": "A neighbourhood works when each shop has a clear sign, its own stock room, and a promise it keeps to customers. The comparison stops at law: a service contract is enforced by tests and versioning, not by inspectors.",
+          "estimatedMinutes": 20,
+          "tags": [
+            "principles",
+            "boundaries",
+            "contracts",
+            "blast-radius"
+          ],
+          "explanation": [
+            {
+              "type": "p",
+              "text": "A bounded context (the area where one model of the data makes sense) is the design unit. In the shop, Order means one thing to the orders team and a different thing to the warehouse. Each service owns one context and publishes its model through an API (a defined set of calls other programs can use). Other services use that API and never reach into private tables."
+            },
+            {
+              "type": "code",
+              "lang": "text",
+              "caption": "Own the model, publish a contract",
+              "code": "orders service owns: Order, OrderLine. Publishes: POST /orders, OrderPlaced event.\nstock service owns: StockItem, Reservation. Publishes: POST /reservations.\nRule: no service reads another service's tables, ever."
+            },
+            {
+              "type": "p",
+              "text": "A contract (the promise of inputs, outputs, and meaning) needs versioning (a way to change the promise without breaking callers). Add fields freely. Never remove or rename a field that callers use. For events, keep old fields and mark new ones. For HTTP APIs, prefer additive changes and a major version in the path only when a breaking change is unavoidable."
+            },
+            {
+              "type": "h",
+              "text": "The working rules"
+            },
+            {
+              "type": "list",
+              "ordered": false,
+              "items": [
+                "Database per service. One service, one writer of its data.",
+                "Smart endpoints, dumb pipes. Put business rules in services; let the broker only move facts.",
+                "Design for failure. Every network call can time out, duplicate, or arrive late.",
+                "Decentralised governance. Each team picks tools, but agrees on cross-cutting standards: logs, ids, auth.",
+                "Consumer-driven contracts. The caller writes the test that proves the promise."
+              ]
+            },
+            {
+              "type": "callout",
+              "variant": "warning",
+              "text": "A shared database between services is the most common way microservices fail quietly. It couples deploys, leaks private models, and turns independent services into one distributed monolith (many programs that must change and deploy together anyway)."
+            }
+          ],
+          "diagram": {
+            "engine": "animated-svg",
+            "title": "Boundaries and contracts",
+            "caption": "Each service owns a model and data. Callers depend on the published contract, not on private tables.",
+            "steps": [
+              {
+                "label": "Model",
+                "detail": "Orders owns the Order model. Stock owns the StockItem model. The word order means different things inside each context."
+              },
+              {
+                "label": "Publish",
+                "detail": "Orders publishes POST /orders and the OrderPlaced event. The payload is the contract."
+              },
+              {
+                "label": "Change",
+                "detail": "Orders adds a loyaltyPoints field. Old callers ignore it. Nothing breaks."
+              },
+              {
+                "label": "Break",
+                "detail": "Orders removes totalCents. The payments consumer fails. Versioning exists to prevent this step."
+              }
+            ],
+            "staticFrame": "Three services, each with a private model, arrows labelled with the published calls and events only."
+          },
+          "examples": [
+            {
+              "title": "Additive change, both sides safe",
+              "lang": "json",
+              "code": "// v1 event\n{\"eventId\":\"e-1\",\"orderId\":42,\"totalCents\":2598}\n// v2 event: a new field, old fields kept\n{\"eventId\":\"e-2\",\"orderId\":43,\"totalCents\":1299,\"currency\":\"EUR\"}",
+              "explain": "A v1 consumer reads v2 events fine, because it ignores unknown fields. A v2 consumer must still accept v1 events without currency, so code the default.",
+              "output": "Both versions flow through the same topic while consumers upgrade at their own pace."
+            }
+          ],
+          "useCases": {
+            "good": [
+              "Teams must deploy independently",
+              "A model means different things in different parts of the business",
+              "Callers need a promise that survives internal refactors"
+            ],
+            "avoid": [
+              {
+                "when": "One team, one deploy unit",
+                "instead": "A modular monolith with internal boundaries",
+                "why": "Service boundaries add network failure modes that a function call does not have."
+              },
+              {
+                "when": "A shared library that all services import and update together",
+                "instead": "Publish a versioned contract instead",
+                "why": "A shared code library can couple release trains just like a shared database."
+              }
+            ]
+          },
+          "alternatives": {
+            "baseline": "Bounded contexts with database per service",
+            "rows": [
+              {
+                "approach": "Database per service",
+                "pros": [
+                  "Independent deploys",
+                  "Private models stay private"
+                ],
+                "cons": [
+                  "Joins across services need events and read models"
+                ],
+                "performance": "Extra network hops on cross-service reads",
+                "ecosystem": "Modern standard (Spring, Go, Node stacks)",
+                "bestFor": "Services owned by different teams"
+              },
+              {
+                "approach": "Shared database",
+                "pros": [
+                  "Easy joins and reports at first"
+                ],
+                "cons": [
+                  "Hidden coupling",
+                  "Schema changes coordinate every team"
+                ],
+                "performance": "Fast reads, slow delivery",
+                "ecosystem": "Legacy enterprise",
+                "bestFor": "One team, temporary reporting needs"
+              },
+              {
+                "approach": "Event-first with read models",
+                "pros": [
+                  "Each consumer shapes data for its questions",
+                  "Old facts can be replayed"
+                ],
+                "cons": [
+                  "Eventual consistency confuses users",
+                  "More infrastructure"
+                ],
+                "performance": "Writes are fast; reads of joined views lag",
+                "ecosystem": "Growing standard",
+                "bestFor": "Reporting and multi-service views"
+              }
+            ]
+          },
+          "references": [
+            {
+              "title": "Eric Evans \u00e2\u20ac\u201d Domain-Driven Design (bounded context, via microservices.io)",
+              "url": "https://microservices.io/patterns/domain-domain.html",
+              "kind": "article"
+            },
+            {
+              "title": "microservices.io \u00e2\u20ac\u201d Database per service",
+              "url": "https://microservices.io/patterns/data/database-per-service.html",
+              "kind": "article"
+            },
+            {
+              "title": "Microsoft \u00e2\u20ac\u201d API versioning",
+              "url": "https://learn.microsoft.com/en-us/azure/architecture/microservices/design/api-versioning",
+              "kind": "official"
+            }
+          ],
+          "terminal": {
+            "welcome": "Inspect contracts and events in the simulator.",
+            "cwd": {
+              "linux": "~/shop",
+              "windows": "C:\\Users\\learner\\shop"
+            },
+            "commands": [
+              {
+                "name": "List the topics each service owns",
+                "description": "List the topics each service owns",
+                "linux": "kafka-topics.sh --list --bootstrap-server localhost:9092",
+                "windows": "kafka-topics.bat --list --bootstrap-server localhost:9092",
+                "output": "orders.events\npayments.events\nstock.events"
+              },
+              {
+                "name": "Show one versioned event",
+                "description": "Show one versioned event",
+                "linux": "kafka-console-consumer.sh --topic orders.events --bootstrap-server localhost:9092 --max-messages 1",
+                "windows": "kafka-console-consumer.bat --topic orders.events --bootstrap-server localhost:9092 --max-messages 1",
+                "output": "{\"eventId\":\"e-1\",\"orderId\":42,\"totalCents\":2598}"
+              },
+              {
+                "name": "Check a service surface",
+                "description": "Check a service surface",
+                "linux": "curl -s localhost:8080/v3/api-docs | head -c 200",
+                "windows": "curl.exe -s http://localhost:8080/v3/api-docs | Select-Object -First 1",
+                "output": "{\"paths\":{\"/orders\":{\"post\":{...}}}}"
+              }
+            ]
+          }
+        },
+        {
+          "id": "a2-design-patterns-architecture",
+          "title": "Microservice Design Patterns",
+          "category": "patterns",
+          "plainSummary": "Patterns are named solutions to recurring service problems: break a monolith safely, store events, and keep views fresh without joins.",
+          "analogy": "A pattern is a sewing pattern. The cloth differs, but the cuts and seams repeat. The comparison stops at cloth: a pattern names the shape of the solution, not the code, and you still choose the fabric.",
+          "estimatedMinutes": 22,
+          "tags": [
+            "patterns",
+            "cqrs",
+            "event-sourcing",
+            "saga",
+            "strangler",
+            "outbox"
+          ],
+          "explanation": [
+            {
+              "type": "p",
+              "text": "Four pattern families cover most real designs. Decomposition patterns (ways to split a monolith) include the strangler fig pattern (replace the old system piece by piece behind a facade, like a vine that slowly replaces a tree). Data patterns include database per service, CQRS (Command Query Responsibility Segregation, separate models for writes and reads), and event sourcing (store facts as events and rebuild state from them). Integration patterns include the transactional outbox (save the event in the same database commit as the data) and the saga (a sequence of local transactions coordinated by events, with compensating actions if a step fails)."
+            },
+            {
+              "type": "code",
+              "lang": "text",
+              "caption": "Saga for placing an order",
+              "code": "1. Orders saves order=PENDING and writes OrderPlaced to outbox.\n2. Stock reserves items, publishes StockReserved (or ReservationFailed).\n3. Payments charges the card, publishes PaymentTaken (or PaymentFailed).\n4. On failure at step 3, Orders consumes PaymentFailed and publishes OrderCancelled;\n   Stock consumes it and releases the reservation. This undo is a compensation."
+            },
+            {
+              "type": "p",
+              "text": "CQRS fits when reads and writes differ greatly, such as a dashboard that joins facts from five services. The write side stays simple in the owning service. A read-model builder consumes events and stores a joined view in its own database. Readers never cross service boundaries. The cost is eventual consistency (the view is correct soon, not instantly), so say that plainly in the user interface when it matters."
+            },
+            {
+              "type": "h",
+              "text": "Choosing among the heavy patterns"
+            },
+            {
+              "type": "list",
+              "ordered": false,
+              "items": [
+                "Start with plain services, database per service, and events. Add CQRS only when a read view hurts.",
+                "Use event sourcing only when audit replay is a core need, such as a ledger or medical record. It raises every handler's complexity.",
+                "Use a saga when a business flow spans services and must undo cleanly. Keep each step idempotent (safe to repeat with the same result).",
+                "Always pair database writes with the outbox pattern. Dual writes (database plus broker, no atomicity) lose events under failure."
+              ]
+            },
+            {
+              "type": "callout",
+              "variant": "danger",
+              "text": "The two-phase commit (2PC, one coordinator that forces all databases to commit or roll back together) is the wrong tool across services. It holds locks across the network and fails when one participant is down. Sagas with compensations are the practical substitute."
+            }
+          ],
+          "diagram": {
+            "engine": "animated-svg",
+            "title": "Saga steps and compensations",
+            "caption": "Each step commits locally. A failure triggers compensating events that undo earlier steps in reverse order.",
+            "steps": [
+              {
+                "label": "Place",
+                "detail": "Orders saves the order and its outbox event in one commit. Kafka carries OrderPlaced."
+              },
+              {
+                "label": "Reserve",
+                "detail": "Stock reserves the items and publishes StockReserved. Failure publishes ReservationFailed instead."
+              },
+              {
+                "label": "Pay",
+                "detail": "Payments charges the card. Success publishes PaymentTaken. A decline publishes PaymentFailed."
+              },
+              {
+                "label": "Compensate",
+                "detail": "On PaymentFailed, Orders publishes OrderCancelled. Stock releases the reservation. The card issuer refunds if a charge landed."
+              }
+            ],
+            "staticFrame": "Four boxes in a row with forward arrows, and a dashed return path labelled compensation on failure."
+          },
+          "examples": [
+            {
+              "title": "Outbox relay, the safe dual write",
+              "lang": "java",
+              "code": "// One transaction: order row plus outbox row.\n@Transactional\npublic Order place(OrderCommand cmd) {\n    Order saved = orders.save(cmd);\n    outbox.insert(OutboxRow.of(new OrderPlaced(saved.id())));\n    return saved;\n}\n// A relay polls the outbox and publishes each row to Kafka, then marks it sent.",
+              "explain": "The event cannot be lost between the database commit and the broker send, because both facts live in one commit. The relay sends at-least-once, so consumers must dedupe by eventId.",
+              "output": "Kill Kafka for an hour: orders still save, outbox rows wait, and the relay drains them when Kafka returns."
+            }
+          ],
+          "useCases": {
+            "good": [
+              "A business flow must coordinate several services and undo cleanly",
+              "Audit or replay of history is a core requirement",
+              "Read views join data from many services and need their own shape"
+            ],
+            "avoid": [
+              {
+                "when": "A single aggregate update inside one service",
+                "instead": "A local database transaction",
+                "why": "A saga across services for one table is complexity without benefit."
+              },
+              {
+                "when": "Strong consistency across services on every read",
+                "instead": "Redesign the boundary so one service owns the decision",
+                "why": "CQRS and read models are eventually consistent by construction."
+              }
+            ]
+          },
+          "alternatives": {
+            "baseline": "Sagas, CQRS, and event sourcing",
+            "rows": [
+              {
+                "approach": "Plain services plus outbox events",
+                "pros": [
+                  "Simplest distributed design that is safe"
+                ],
+                "cons": [
+                  "Cross-service reads need care"
+                ],
+                "performance": "One commit per write",
+                "ecosystem": "Universal",
+                "bestFor": "Most systems, first"
+              },
+              {
+                "approach": "CQRS with read models",
+                "pros": [
+                  "Reads shaped per screen",
+                  "Write side stays simple"
+                ],
+                "cons": [
+                  "Two models to maintain",
+                  "Stale views"
+                ],
+                "performance": "Fast reads from the view store",
+                "ecosystem": "Mature with Kafka or Debezium CDC",
+                "bestFor": "Dashboards and joined views"
+              },
+              {
+                "approach": "Event sourcing",
+                "pros": [
+                  "Full audit trail",
+                  "State rebuilt from facts"
+                ],
+                "cons": [
+                  "Every handler must replay",
+                  "Schema evolution is hard"
+                ],
+                "performance": "Replay cost grows with history",
+                "ecosystem": "Niche but proven in finance",
+                "bestFor": "Ledgers and regulated records"
+              }
+            ]
+          },
+          "references": [
+            {
+              "title": "microservices.io \u00e2\u20ac\u201d Saga pattern",
+              "url": "https://microservices.io/patterns/data/saga.html",
+              "kind": "article"
+            },
+            {
+              "title": "microservices.io \u00e2\u20ac\u201d Transactional outbox",
+              "url": "https://microservices.io/patterns/data/transactional-outbox.html",
+              "kind": "article"
+            },
+            {
+              "title": "microservices.io \u00e2\u20ac\u201d CQRS",
+              "url": "https://microservices.io/patterns/data/cqrs.html",
+              "kind": "article"
+            }
+          ],
+          "terminal": {
+            "welcome": "Trace a saga in the simulator.",
+            "cwd": {
+              "linux": "~/shop",
+              "windows": "C:\\Users\\learner\\shop"
+            },
+            "commands": [
+              {
+                "name": "Watch the order events",
+                "description": "Watch the order events",
+                "linux": "kafka-console-consumer.sh --topic orders.events --bootstrap-server localhost:9092 --max-messages 3",
+                "windows": "kafka-console-consumer.bat --topic orders.events --bootstrap-server localhost:9092 --max-messages 3",
+                "output": "OrderPlaced order 42\nOrderCancelled order 42 (payment failed)"
+              },
+              {
+                "name": "Count unsent outbox rows",
+                "description": "Count unsent outbox rows",
+                "linux": "psql -t -c \"select count(*) from outbox where sent_at is null;\"",
+                "windows": "psql -t -c \"select count(*) from outbox where sent_at is null;\"",
+                "output": " 0"
+              },
+              {
+                "name": "Follow one request id in logs",
+                "description": "Follow one request id in logs",
+                "linux": "podman logs orders 2>&1 | grep req-42",
+                "windows": "podman logs orders | Select-String req-42",
+                "output": "req-42 OrderPlaced published"
+              }
+            ]
+          }
+        },
+        {
+          "id": "a3-kafka-and-redis-locking",
+          "title": "Kafka Events and Redis Distributed Locking",
+          "category": "data",
+          "plainSummary": "Kafka stores ordered facts that many services can replay. Redis can grant one holder at a time through a lock with an expiry, so two services never do the same job twice.",
+          "analogy": "Kafka is a station announcement board that keeps every announcement in order. A Redis lock is the single key to the stockroom: one person holds it, and a timer returns it if the holder forgets. The comparison stops at the board: announcements are kept for weeks, while a lock must expire in seconds.",
+          "estimatedMinutes": 24,
+          "tags": [
+            "kafka",
+            "redis",
+            "distributed-lock",
+            "idempotency",
+            "consumer-groups"
+          ],
+          "explanation": [
+            {
+              "type": "p",
+              "text": "Kafka (a durable, partitioned event log) stores records in topics (named streams). A producer (the service that sends) appends a record with a key (a routing value, often the order id). Records with the same key land in the same partition (an ordered slice of a topic), so per-order order is kept. A consumer group (a set of consumers that share the work) reads each record once per group. Offsets (positions in the log) let a group resume after a crash and replay old facts when a new consumer joins."
+            },
+            {
+              "type": "code",
+              "lang": "bash",
+              "caption": "Produce and consume with a key",
+              "code": "kafka-console-producer.sh --topic orders.events --bootstrap-server localhost:9092 --property parse.key=true\norder-42:{\"eventId\":\"e-1\",\"type\":\"OrderPlaced\"}   # key = order-42, same partition every time"
+            },
+            {
+              "type": "p",
+              "text": "A distributed lock (a lock held in a shared store so only one process at a time runs a critical section) is needed when two copies of a service might do the same work, such as nightly repricing. Redis (an in-memory store with atomic commands) grants the lock with SET NX PX (set only if absent, with a millisecond expiry). The holder must renew it while it works and release it only if it still owns it. Expiry is the safety net: a crashed holder cannot block the job forever."
+            },
+            {
+              "type": "code",
+              "lang": "java",
+              "caption": "Acquire, renew, release a Redis lock",
+              "code": "// Acquire: NX = only if free, PX = expire in 10s. Value is a unique owner token.\nboolean ok = redis.set(\"lock:repricing\", token, SetParams.setParams().nx().px(10_000));\nif (!ok) { /* another instance owns it; skip this run */ }\n// Renew with a Lua script that checks the token first (never delete blind).\n// Release: delete only if the stored value equals my token.\nredis.eval(\"if redis.call('get',KEYS[1])==ARGV[1] then return redis.call('del',KEYS[1]) else return 0 end\", List.of(\"lock:repricing\"), List.of(token));"
+            },
+            {
+              "type": "h",
+              "text": "The rules that keep both safe"
+            },
+            {
+              "type": "list",
+              "ordered": false,
+              "items": [
+                "Consumers must be idempotent: the same event twice changes state once. Store processed eventIds.",
+                "Order only matters per key. Use the entity id as the Kafka key when order matters.",
+                "Lock expiry must exceed the longest critical section, or renew with a watchdog thread.",
+                "Release by token compare-and-delete (a Lua script). Never delete a lock you no longer own.",
+                "A lock is not a transaction. Inside the lock, still use database constraints and unique keys."
+              ]
+            },
+            {
+              "type": "callout",
+              "variant": "warning",
+              "text": "Redlock (a multi-server lock algorithm) is debated by distributed systems experts because clocks and pauses can break its guarantees. For most jobs, one Redis with a tuned expiry plus idempotent work beats a clever cluster lock. The deep tier covers the failure cases."
+            }
+          ],
+          "diagram": {
+            "engine": "animated-svg",
+            "title": "Kafka offsets and a lock lease",
+            "caption": "Consumers resume by offset and survive duplicates. The lock is a lease: it expires unless renewed by its owner.",
+            "steps": [
+              {
+                "label": "Publish",
+                "detail": "Orders appends OrderPlaced with key order-42. The record lands in one partition."
+              },
+              {
+                "label": "Read",
+                "detail": "The stock consumer group reads it, reserves stock, and commits its offset."
+              },
+              {
+                "label": "Replay",
+                "detail": "A new dashboard consumer starts from offset 0 and rebuilds its view from history."
+              },
+              {
+                "label": "Lock",
+                "detail": "Two repricing instances race for lock:repricing. One wins with SET NX PX. The other skips. The winner renews or releases by token."
+              }
+            ],
+            "staticFrame": "Left: topic partitions with rising offsets. Right: two workers, one holding a timed key in Redis."
+          },
+          "examples": [
+            {
+              "title": "Idempotent consumer, the other half of safety",
+              "lang": "java",
+              "code": "@Transactional\npublic void on(OrderPlaced e) {\n    if (seen.existsById(e.eventId())) return; // duplicate delivery: do nothing\n    seen.save(new SeenEvent(e.eventId()));\n    stock.reserve(e.orderId());\n}",
+              "explain": "Kafka delivers at-least-once, so a crash after handling but before the offset commit redelivers the record. The seen table turns the second delivery into a no-op.",
+              "output": "Redelivered events change nothing. State is identical to exactly-once handling."
+            }
+          ],
+          "useCases": {
+            "good": [
+              "Many services react to the same fact, or a new service must replay history",
+              "Two copies of a service must never run the same job at once",
+              "Throughput matters and order per entity must hold"
+            ],
+            "avoid": [
+              {
+                "when": "One producer, one consumer, no replay need",
+                "instead": "A simple queue such as RabbitMQ or SQS",
+                "why": "Kafka's log and retention add operational weight you may not need."
+              },
+              {
+                "when": "Correctness across money movement with no tolerance for a rare double run",
+                "instead": "Database unique constraints plus idempotency keys first",
+                "why": "Locks can expire under long pauses. Constraints in the data store do not."
+              }
+            ]
+          },
+          "alternatives": {
+            "baseline": "Kafka with consumer groups versus queues and locks",
+            "rows": [
+              {
+                "approach": "Apache Kafka",
+                "pros": [
+                  "Ordered log, replay, many consumer groups",
+                  "Very high throughput"
+                ],
+                "cons": [
+                  "Cluster to operate",
+                  "Schema discipline needed"
+                ],
+                "performance": "Millions of records per second per cluster",
+                "ecosystem": "Large ecosystem (Connect, Streams)",
+                "bestFor": "Facts many services consume"
+              },
+              {
+                "approach": "RabbitMQ / SQS queues",
+                "pros": [
+                  "Simple hand-off, routing rules",
+                  "Managed options"
+                ],
+                "cons": [
+                  "Consumed messages are gone",
+                  "Replay is hard"
+                ],
+                "performance": "Fast per-queue throughput",
+                "ecosystem": "Mature",
+                "bestFor": "Task hand-off, one consumer"
+              },
+              {
+                "approach": "Redis lock (single node)",
+                "pros": [
+                  "Simple, fast, built-in expiry"
+                ],
+                "cons": [
+                  "One node is a single point of failure",
+                  "Clock pauses can break a lease"
+                ],
+                "performance": "Sub-millisecond grant",
+                "ecosystem": "Universal",
+                "bestFor": "Job singleton and rate limits"
+              }
+            ]
+          },
+          "references": [
+            {
+              "title": "Apache Kafka \u00e2\u20ac\u201d Design documentation",
+              "url": "https://kafka.apache.org/documentation/#design",
+              "kind": "official"
+            },
+            {
+              "title": "Redis \u00e2\u20ac\u201d Distributed locks with Redlock (read the caveats)",
+              "url": "https://redis.io/topics/distributed-locks",
+              "kind": "official"
+            },
+            {
+              "title": "Redisson documentation \u00e2\u20ac\u201d Locks",
+              "url": "https://redisson.io/docs/usage/locks/",
+              "kind": "official"
+            }
+          ],
+          "terminal": {
+            "welcome": "Produce events and inspect a lock in the simulator.",
+            "cwd": {
+              "linux": "~/shop",
+              "windows": "C:\\Users\\learner\\shop"
+            },
+            "commands": [
+              {
+                "name": "Send a keyed event",
+                "description": "Send a keyed event",
+                "linux": "echo \"order-42:OrderPlaced\" | kafka-console-producer.sh --topic orders.events --bootstrap-server localhost:9092 --property parse.key=true",
+                "windows": "echo \"order-42:OrderPlaced\" | kafka-console-producer.bat --topic orders.events --bootstrap-server localhost:9092 --property parse.key=true",
+                "output": "(no output: record appended)",
+                "note": "The key is before the colon; both shells send the same line."
+              },
+              {
+                "name": "Try to grab the lock",
+                "description": "Try to grab the lock",
+                "linux": "redis-cli SET lock:repricing tok-1 NX PX 10000",
+                "windows": "redis-cli SET lock:repricing tok-1 NX PX 10000",
+                "output": "OK"
+              },
+              {
+                "name": "Try again as a rival",
+                "description": "Try again as a rival",
+                "linux": "redis-cli SET lock:repricing tok-2 NX PX 10000",
+                "windows": "redis-cli SET lock:repricing tok-2 NX PX 10000",
+                "output": "(nil)",
+                "note": "nil means another owner holds it. The rival skips the job."
+              },
+              {
+                "name": "Release only if mine",
+                "description": "Release only if mine",
+                "linux": "redis-cli --eval release.lua lock:repricing , tok-1",
+                "windows": "redis-cli --eval release.lua lock:repricing , tok-1",
+                "output": "1"
+              }
+            ]
+          }
+        },
+        {
+          "id": "a4-gateway-and-config-server",
+          "title": "API Gateway and Config Server",
+          "category": "platform",
+          "plainSummary": "One front door for all calls, and one controlled place for shared settings, so services stay simple and consistent.",
+          "analogy": "An airport has one entrance hall where tickets are checked and signs point to gates. The gates still fly the planes. The comparison stops at tickets: a gateway checks route, rate, and identity, but the business rules live at the gates.",
+          "estimatedMinutes": 22,
+          "tags": [
+            "gateway",
+            "config-server",
+            "routing",
+            "auth",
+            "rate-limit"
+          ],
+          "explanation": [
+            {
+              "type": "p",
+              "text": "An API gateway (one entry point that receives all external calls and routes each to a service) owns cross-cutting work: TLS termination (ending the encrypted connection at the door), authentication (proving who calls), rate limiting (capping calls per client), and request routing (path-based dispatch to services). Services behind it can stay simpler and trust the gateway's headers, such as X-User-Id, only from the gateway's network."
+            },
+            {
+              "type": "code",
+              "lang": "yaml",
+              "caption": "Gateway routes in Spring Cloud Gateway style",
+              "code": "spring:\n  cloud:\n    gateway:\n      routes:\n        - id: orders\n          uri: lb://orders-service\n          predicates:\n            - Path=/api/orders/**\n          filters:\n            - name: RequestRateLimiter\n              args:\n                redis-rate-limiter.replenishRate: 100\n                redis-rate-limiter.burstCapacity: 200"
+            },
+            {
+              "type": "p",
+              "text": "A config server (a service that holds shared settings in versioned storage, often Git, and serves them to clients) centralises values such as feature flags and timeouts. Clients fetch settings at start and can refresh some keys at runtime. Secrets do not belong in plain Git. Encrypt them, or keep them in a secret store such as HashiCorp Vault or a cloud secret manager, and let the config server hand out references."
+            },
+            {
+              "type": "code",
+              "lang": "text",
+              "caption": "Shared settings, one per service",
+              "code": "config-repo/\n  application.yml          # defaults for all services\n  orders-service.yml       # orders only: db url, saga timeouts\n  payments-service.yml     # payments only: provider keys by reference\nClients: GET /{application}/{profile} at boot; refresh to pick up changes."
+            },
+            {
+              "type": "h",
+              "text": "What belongs at the door, what stays inside"
+            },
+            {
+              "type": "list",
+              "ordered": false,
+              "items": [
+                "At the gateway: TLS, coarse auth, rate limits, routing, request ids, CORS (cross-origin rules for browsers).",
+                "In the service: business authorisation (may this user see this order), validation, and all rules.",
+                "At the config server: shared, non-secret settings with an audit trail. In a secret store: keys and passwords.",
+                "Cache config locally with a last-known-good copy, so a config outage does not stop running services."
+              ]
+            },
+            {
+              "type": "callout",
+              "variant": "warning",
+              "text": "A gateway is also a single point of failure and a bottleneck if you put business logic in it. Keep it thin, run at least two copies, and measure its latency budget. Business rules in the gateway couple every team's deploy to one codebase."
+            }
+          ],
+          "diagram": {
+            "engine": "animated-svg",
+            "title": "One door, many services, one settings source",
+            "caption": "The gateway handles entry concerns. The config server serves versioned settings; services cache the last known good copy.",
+            "steps": [
+              {
+                "label": "Enter",
+                "detail": "A browser calls the gateway with a token. The gateway checks rate and identity."
+              },
+              {
+                "label": "Route",
+                "detail": "Path /api/orders/** goes to the orders service. The gateway stamps a request id."
+              },
+              {
+                "label": "Configure",
+                "detail": "At boot each service reads its settings from the config server, backed by Git."
+              },
+              {
+                "label": "Change",
+                "detail": "An operator commits a flag change. Services refresh that key without a redeploy."
+              }
+            ],
+            "staticFrame": "Browser to gateway to three services. A config server with a Git repo feeds all three at boot."
+          },
+          "examples": [
+            {
+              "title": "Trust boundary at the door",
+              "lang": "java",
+              "code": "// Inside a service behind the gateway: trust the header only from the gateway network.\nString userId = request.getHeader(\"X-User-Id\");\nif (userId == null) throw new UnauthorizedException(\"missing gateway identity\");",
+              "explain": "Direct calls to the service bypass the gateway, so network policy must allow only gateway traffic to service ports.",
+              "output": "A call that skips the gateway has no identity header and is rejected."
+            }
+          ],
+          "useCases": {
+            "good": [
+              "Many external callers need one consistent entry point",
+              "Auth, rate limits, and routing rules are the same for every service",
+              "Settings change often and need an audit trail"
+            ],
+            "avoid": [
+              {
+                "when": "A business rule used by one service",
+                "instead": "That service",
+                "why": "Gateway logic for one team couples all teams to one deploy."
+              },
+              {
+                "when": "Passwords in a Git-backed config repo",
+                "instead": "A secret manager with short-lived credentials",
+                "why": "Git history keeps secrets forever, even after deletion."
+              }
+            ]
+          },
+          "alternatives": {
+            "baseline": "Gateway and config server choices",
+            "rows": [
+              {
+                "approach": "Spring Cloud Gateway / Zuul",
+                "pros": [
+                  "Java-native, integrates with the Spring stack"
+                ],
+                "cons": [
+                  "JVM footprint"
+                ],
+                "performance": "Low latency, reactive core",
+                "ecosystem": "Large Java ecosystem",
+                "bestFor": "Spring estates"
+              },
+              {
+                "approach": "Kong / cloud API gateways (AWS API Gateway, Azure APIM)",
+                "pros": [
+                  "Managed scaling and dashboards",
+                  "Plugin marketplace"
+                ],
+                "cons": [
+                  "Vendor lock-in in rules and pricing"
+                ],
+                "performance": "Hosted, global edges",
+                "ecosystem": "Very large",
+                "bestFor": "Public APIs and multi-language estates"
+              },
+              {
+                "approach": "Envoy / Istio ingress",
+                "pros": [
+                  "Language-neutral, service-mesh ready"
+                ],
+                "cons": [
+                  "More YAML and learning curve"
+                ],
+                "performance": "Very fast, sidecar model",
+                "ecosystem": "CNCF ecosystem",
+                "bestFor": "Kubernetes platforms"
+              }
+            ]
+          },
+          "references": [
+            {
+              "title": "Spring Cloud Gateway documentation",
+              "url": "https://docs.spring.io/spring-cloud-gateway/reference/",
+              "kind": "official"
+            },
+            {
+              "title": "Spring Cloud Config documentation",
+              "url": "https://docs.spring.io/spring-cloud-config/reference/",
+              "kind": "official"
+            },
+            {
+              "title": "Kong Gateway documentation",
+              "url": "https://docs.konghq.com/gateway/latest/",
+              "kind": "official"
+            }
+          ],
+          "terminal": {
+            "welcome": "Inspect gateway and config behaviour in the simulator.",
+            "cwd": {
+              "linux": "~/shop",
+              "windows": "C:\\Users\\learner\\shop"
+            },
+            "commands": [
+              {
+                "name": "Fetch one service's config",
+                "description": "Fetch one service's config",
+                "linux": "curl -s localhost:8888/orders-service/default",
+                "windows": "curl.exe -s http://localhost:8888/orders-service/default",
+                "output": "{\"propertySources\":[{\"name\":\"orders-service.yml\"}]}"
+              },
+              {
+                "name": "Call through the gateway",
+                "description": "Call through the gateway",
+                "linux": "curl -s localhost:8080/api/orders/42 -H \"X-User-Id: u-7\"",
+                "windows": "curl.exe -s http://localhost:8080/api/orders/42 -H \"X-User-Id: u-7\"",
+                "output": "{\"id\":42,\"status\":\"PAID\"}"
+              },
+              {
+                "name": "Refresh one key live",
+                "description": "Refresh one key live",
+                "linux": "curl -s -X POST localhost:8080/actuator/refresh",
+                "windows": "curl.exe -s -X POST http://localhost:8080/actuator/refresh",
+                "output": "[\"feature.newCheckout\"]"
+              }
+            ]
+          }
+        },
+        {
+          "id": "a5-resilience-timeouts-retries",
+          "title": "Resilience: Timeouts, Retries, and Circuit Breakers",
+          "category": "resilience",
+          "plainSummary": "Services fail. Resilience means every call has a time limit, retries are safe and rare, and a failing dependency stops taking new work for a while.",
+          "analogy": "A circuit breaker in a house trips when current is too high, so one fault does not burn the wiring. It resets after a pause and a test. The comparison holds well: the software version trips on errors, waits, then tries a few calls to see if the line is healthy.",
+          "estimatedMinutes": 22,
+          "tags": [
+            "resilience",
+            "timeouts",
+            "retries",
+            "circuit-breaker",
+            "bulkhead"
+          ],
+          "explanation": [
+            {
+              "type": "p",
+              "text": "A timeout (a maximum wait for a reply) is non-negotiable. Without one, a slow dependency holds threads and connections until the caller runs out. Set timeouts per dependency from measurements: the p99 latency (the time 99 percent of calls beat) plus headroom, and always less than the caller's own deadline."
+            },
+            {
+              "type": "code",
+              "lang": "yaml",
+              "caption": "Per-dependency resilience settings, Resilience4j style",
+              "code": "resilience4j:\n  timelimiter:\n    instances:\n      payments:\n        timeoutDuration: 3s\n  retry:\n    instances:\n      payments:\n        maxAttempts: 3\n        waitDuration: 200ms   # plus exponential backoff with jitter in code\n  circuitbreaker:\n    instances:\n      payments:\n        failureRateThreshold: 50\n        waitDurationInOpenState: 30s\n        permittedNumberOfCallsInHalfOpenState: 3"
+            },
+            {
+              "type": "p",
+              "text": "Retries (repeat a failed call) help only when the failure is transient and the operation is idempotent. A retry storm (every caller retrying at once) can overload a recovering service. Use exponential backoff with jitter (wait longer each time, plus a random part), cap total attempts, and never retry a validation error. A circuit breaker (a state machine that stops calls after repeated failures, then tests recovery) protects both sides: fast failure for the caller, breathing room for the callee. A bulkhead (separate thread or connection pools per dependency) stops one slow dependency from starving the rest."
+            },
+            {
+              "type": "h",
+              "text": "The safe default recipe"
+            },
+            {
+              "type": "list",
+              "ordered": false,
+              "items": [
+                "Timeout on every outbound call. No exceptions.",
+                "Retry only idempotent operations, at most three attempts, with backoff and jitter.",
+                "Circuit-break fast on repeated failure. Half-open with a few trial calls.",
+                "Bulkheads per critical dependency: separate pools for payments, stock, and search.",
+                "Fail with a clear status (503 with Retry-After) so callers and load balancers behave."
+              ]
+            },
+            {
+              "type": "callout",
+              "variant": "danger",
+              "text": "Retrying a payment charge without an idempotency key can charge twice. Send a client-generated idempotency key (a unique id the provider stores) so a repeated call returns the first result instead of charging again."
+            }
+          ],
+          "diagram": {
+            "engine": "animated-svg",
+            "title": "Closed, open, half-open",
+            "caption": "The breaker counts failures, trips open to fail fast, then admits a few trial calls in half-open state.",
+            "steps": [
+              {
+                "label": "Closed",
+                "detail": "Calls flow. The breaker counts failures in a sliding window."
+              },
+              {
+                "label": "Open",
+                "detail": "Failure rate passes 50 percent. Calls fail at once with a clear error. The callee gets a pause."
+              },
+              {
+                "label": "Half-open",
+                "detail": "After 30 seconds, three trial calls are allowed through."
+              },
+              {
+                "label": "Close or reopen",
+                "detail": "Trial calls succeed: close. Any failure: open again for another wait."
+              }
+            ],
+            "staticFrame": "Three states in a cycle with the failure counter and trial calls labelled."
+          },
+          "examples": [
+            {
+              "title": "Idempotent payment call with a key",
+              "lang": "java",
+              "code": "public Receipt charge(OrderId id, Money amount) {\n    // Same key on every retry: the provider returns the first receipt.\n    return payments.charge(idempotencyKeyFor(id), amount);\n}",
+              "explain": "The key is derived from the order id, so retries and a redelivered event reuse it. The provider dedupes by key for 24 hours.",
+              "output": "Three attempts produce one charge and three identical receipts."
+            }
+          ],
+          "useCases": {
+            "good": [
+              "Any call across the network",
+              "A dependency is slow or flaky under load",
+              "A retry is safe because the operation is idempotent"
+            ],
+            "avoid": [
+              {
+                "when": "Retrying a non-idempotent POST with no dedupe key",
+                "instead": "Fix idempotency first, or do not retry",
+                "why": "Duplicates become double charges or double bookings."
+              },
+              {
+                "when": "Hiding a permanent config error behind retries",
+                "instead": "Fail fast and fix the config",
+                "why": "Retries turn a clear bug into slow, confusing failures."
+              }
+            ]
+          },
+          "alternatives": {
+            "baseline": "Resilience4j versus platform defaults",
+            "rows": [
+              {
+                "approach": "Resilience4j (Java library)",
+                "pros": [
+                  "Fine-grained policy per dependency",
+                  "Micrometer metrics built in"
+                ],
+                "cons": [
+                  "Java only",
+                  "Tuning needs care"
+                ],
+                "performance": "In-process, negligible latency",
+                "ecosystem": "Large in Spring estates",
+                "bestFor": "Java services"
+              },
+              {
+                "approach": "Istio ambient / sidecar retries and timeouts",
+                "pros": [
+                  "Language-neutral",
+                  "No code change"
+                ],
+                "cons": [
+                  "Platform complexity",
+                  "Retries hidden from developers"
+                ],
+                "performance": "Small per-hop cost",
+                "ecosystem": "CNCF ecosystem",
+                "bestFor": "Kubernetes fleets"
+              },
+              {
+                "approach": "Hand-rolled timeouts only",
+                "pros": [
+                  "No dependency"
+                ],
+                "cons": [
+                  "No breaker or bulkhead",
+                  "Every team reinvents policy"
+                ],
+                "performance": "No extra latency",
+                "ecosystem": "Universal",
+                "bestFor": "Tiny systems, as a starting point"
+              }
+            ]
+          },
+          "references": [
+            {
+              "title": "Resilience4j documentation \u00e2\u20ac\u201d CircuitBreaker",
+              "url": "https://resilience4j.readme.io/docs/circuitbreaker",
+              "kind": "official"
+            },
+            {
+              "title": "Microsoft \u00e2\u20ac\u201d Retry pattern",
+              "url": "https://learn.microsoft.com/en-us/azure/architecture/patterns/retry",
+              "kind": "article"
+            },
+            {
+              "title": "Istio \u00e2\u20ac\u201d Fault injection and retries",
+              "url": "https://istio.io/latest/docs/tasks/traffic-management/fault-injection/",
+              "kind": "official"
+            }
+          ],
+          "terminal": {
+            "welcome": "Observe breaker state in the simulator.",
+            "cwd": {
+              "linux": "~/shop",
+              "windows": "C:\\Users\\learner\\shop"
+            },
+            "commands": [
+              {
+                "name": "Read breaker metrics",
+                "description": "Read breaker metrics",
+                "linux": "curl -s localhost:8080/actuator/metrics/resilience4j.circuitbreaker.state",
+                "windows": "curl.exe -s http://localhost:8080/actuator/metrics/resilience4j.circuitbreaker.state",
+                "output": "{\"value\":0.0,\"measurements\":[]} (CLOSED)"
+              },
+              {
+                "name": "Trip it with a bad downstream",
+                "description": "Trip it with a bad downstream",
+                "linux": "curl -s -X POST localhost:9999/admin/faults/payments?mode=500",
+                "windows": "curl.exe -s -X POST \"http://localhost:9999/admin/faults/payments?mode=500\"",
+                "output": "fault injected: payments returns 500"
+              },
+              {
+                "name": "Watch fast failures",
+                "description": "Watch fast failures",
+                "linux": "curl -s -w \"\\n%{time_total}s\\n\" localhost:8080/api/orders/42/pay",
+                "windows": "curl.exe -s -w \"`n%{time_total}s`n\" http://localhost:8080/api/orders/42/pay",
+                "output": "503 circuit open\n0.004s"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "deep",
+      "title": "Deep \u00e2\u20ac\u201d Internals, Consistency, and Drills",
+      "level": 3,
+      "summary": "After this tier you can reason about Kubernetes reconciliation, eventual consistency with idempotency, Kafka offsets and Redis leases under failure, polyglot contracts, and you can prove resilience with drills.",
+      "assumes": "You have run the advanced patterns in production or in a serious staging system and you have seen at least one real incident.",
+      "modules": [
+        {
+          "id": "d1-kubernetes-internals",
+          "title": "Kubernetes: Pods, Services, and Controllers",
+          "category": "platform",
+          "plainSummary": "Kubernetes keeps the number of running copies you asked for, sends traffic only to ready copies, and replaces copies that die.",
+          "analogy": "A theatre manager schedules understudies. The show must go on with the requested cast, and late replacements are not pushed on stage until ready. The comparison stops at schedules: controllers reconcile every few seconds, forever, without tiredness.",
+          "estimatedMinutes": 24,
+          "tags": [
+            "kubernetes",
+            "pods",
+            "deployments",
+            "services",
+            "probes"
+          ],
+          "explanation": [
+            {
+              "type": "p",
+              "text": "A pod (the smallest deployable unit: one or more containers sharing a network) is scheduled onto a node (a worker machine). A Deployment (a controller that keeps a requested replica count and rolls updates) owns pods. A Service (a stable network name and load balancer for a set of pods) gives callers one address while pods come and go. The same OCI images Podman built run here unchanged."
+            },
+            {
+              "type": "code",
+              "lang": "yaml",
+              "caption": "Deployment and Service for orders",
+              "code": "apiVersion: apps/v1\nkind: Deployment\nmetadata: {name: orders}\nspec:\n  replicas: 3\n  selector: {matchLabels: {app: orders}}\n  template:\n    metadata: {labels: {app: orders}}\n    spec:\n      containers:\n        - name: orders\n          image: localhost/orders:1.0\n          ports: [{containerPort: 8080}]\n          readinessProbe:            # traffic only when UP\n            httpGet: {path: /actuator/health/readiness, port: 8080}\n          livenessProbe:             # restart when the process hangs\n            httpGet: {path: /actuator/health/liveness, port: 8080}\n          resources:                 # requests reserve; limits cap\n            requests: {cpu: \"250m\", memory: \"256Mi\"}\n            limits: {cpu: \"500m\", memory: \"512Mi\"}\n---\napiVersion: v1\nkind: Service\nmetadata: {name: orders}\nspec:\n  selector: {app: orders}\n  ports: [{port: 80, targetPort: 8080}]"
+            },
+            {
+              "type": "p",
+              "text": "Reconciliation (the loop that compares desired state with actual state and acts to close the gap) is the core idea. You declare replicas: 3. A node dies, two pods vanish, and the controller creates replacements within seconds. A rolling update (replace pods gradually) keeps capacity during deploys. Probes (health checks the platform runs) decide traffic and restarts; get them wrong and you get restart loops or traffic to dead pods."
+            },
+            {
+              "type": "h",
+              "text": "Moving from Podman to Kubernetes"
+            },
+            {
+              "type": "list",
+              "ordered": false,
+              "items": [
+                "Build once with Podman. Push the image to a registry (a store for images) such as quay.io or Harbor.",
+                "One Deployment per service, one Service per service. Config in ConfigMaps, secrets in Secrets or a secret store.",
+                "Ingress (the cluster front door) replaces a hand-run gateway pod in many setups; the advanced gateway patterns still apply.",
+                "Local path: Podman Desktop ships a Kubernetes cluster. Paths are identical on Linux and Windows PowerShell."
+              ]
+            },
+            {
+              "type": "callout",
+              "variant": "warning",
+              "text": "Stateful services (databases, Kafka) need StatefulSets (pods with stable identity and per-pod storage) or managed services. Do not run a production database as a bare Deployment pod without persistent volumes and backups."
+            }
+          ],
+          "diagram": {
+            "engine": "animated-svg",
+            "title": "Desired versus actual, reconciled",
+            "caption": "Controllers close the gap between the declared replica count and the running pods, forever.",
+            "steps": [
+              {
+                "label": "Declare",
+                "detail": "You apply a Deployment asking for 3 replicas of orders:1.0."
+              },
+              {
+                "label": "Schedule",
+                "detail": "The scheduler places pods on nodes with capacity. Probes turn green."
+              },
+              {
+                "label": "Serve",
+                "detail": "The Service sends traffic only to ready pods, balanced across the three."
+              },
+              {
+                "label": "Crash",
+                "detail": "One node dies. Two pods vanish. The controller starts replacements on healthy nodes."
+              },
+              {
+                "label": "Heal",
+                "detail": "New pods pass readiness. Traffic flows again. You changed nothing by hand."
+              }
+            ],
+            "staticFrame": "Desired state box, three pod boxes, a crossed-out node, and replacement pods appearing."
+          },
+          "examples": [
+            {
+              "title": "Rolling update with no downtime",
+              "lang": "bash",
+              "code": "kubectl set image deployment/orders orders=localhost/orders:1.1\nkubectl rollout status deployment/orders",
+              "explain": "Kubernetes replaces pods one or two at a time. Ready old pods serve traffic until new pods pass readiness.",
+              "output": "rollout status ends with deployment \"orders\" successfully rolled out."
+            }
+          ],
+          "useCases": {
+            "good": [
+              "Many copies must survive node failures",
+              "Deploys must roll out and roll back safely",
+              "Services must find each other by a stable name"
+            ],
+            "avoid": [
+              {
+                "when": "One container on one small server",
+                "instead": "Podman with a systemd unit or Compose",
+                "why": "Kubernetes adds control-plane overhead a single host does not need."
+              },
+              {
+                "when": "A batch job that runs once a day",
+                "instead": "A CronJob (scheduled pod) or a plain script",
+                "why": "A long-lived Deployment wastes capacity."
+              }
+            ]
+          },
+          "alternatives": {
+            "baseline": "Kubernetes versus a single host with Podman",
+            "rows": [
+              {
+                "approach": "Kubernetes (managed: EKS, GKE, AKS)",
+                "pros": [
+                  "Self-healing, rolling deploys, rich ecosystem",
+                  "Same manifests everywhere"
+                ],
+                "cons": [
+                  "Real learning curve",
+                  "Control plane cost at small scale"
+                ],
+                "performance": "Low per-pod overhead once running",
+                "ecosystem": "CNCF graduated, dominant",
+                "bestFor": "Production fleets of services"
+              },
+              {
+                "approach": "Podman plus systemd on VMs",
+                "pros": [
+                  "Simple mental model",
+                  "No cluster to run"
+                ],
+                "cons": [
+                  "Manual scaling and failover",
+                  "Fleet config is your job"
+                ],
+                "performance": "Minimal overhead",
+                "ecosystem": "Mature host tooling",
+                "bestFor": "One to five hosts"
+              },
+              {
+                "approach": "Serverless containers (Cloud Run, Container Apps)",
+                "pros": [
+                  "Scale to zero",
+                  "No cluster operations"
+                ],
+                "cons": [
+                  "Less control over networking and placement",
+                  "Vendor specifics"
+                ],
+                "performance": "Fast cold starts in modern runtimes",
+                "ecosystem": "Cloud vendor managed",
+                "bestFor": "Spiky APIs and event handlers"
+              }
+            ]
+          },
+          "references": [
+            {
+              "title": "Kubernetes documentation \u00e2\u20ac\u201d Pods",
+              "url": "https://kubernetes.io/docs/concepts/workloads/pods/",
+              "kind": "official"
+            },
+            {
+              "title": "Kubernetes documentation \u00e2\u20ac\u201d Deployments",
+              "url": "https://kubernetes.io/docs/concepts/workloads/controllers/deployment/",
+              "kind": "official"
+            },
+            {
+              "title": "Podman Desktop \u00e2\u20ac\u201d Kubernetes",
+              "url": "https://podman-desktop.io/docs/",
+              "kind": "official"
+            }
+          ],
+          "terminal": {
+            "welcome": "Drive a local cluster in the simulator.",
+            "cwd": {
+              "linux": "~/shop",
+              "windows": "C:\\Users\\learner\\shop"
+            },
+            "commands": [
+              {
+                "name": "Apply the orders manifests",
+                "description": "Apply the orders manifests",
+                "linux": "kubectl apply -f k8s/",
+                "windows": "kubectl apply -f k8s/",
+                "output": "deployment.apps/orders created\nservice/orders created"
+              },
+              {
+                "name": "Watch the rollout",
+                "description": "Watch the rollout",
+                "linux": "kubectl rollout status deployment/orders",
+                "windows": "kubectl rollout status deployment/orders",
+                "output": "deployment \"orders\" successfully rolled out"
+              },
+              {
+                "name": "Scale to five copies",
+                "description": "Scale to five copies",
+                "linux": "kubectl scale deployment/orders --replicas=5",
+                "windows": "kubectl scale deployment/orders --replicas=5",
+                "output": "deployment.apps/orders scaled"
+              },
+              {
+                "name": "List pods",
+                "description": "List pods",
+                "linux": "kubectl get pods -l app=orders",
+                "windows": "kubectl get pods -l app=orders",
+                "output": "orders-7d9f8c6b5-x2  1/1  Running  0  4m"
+              }
+            ]
+          }
+        },
+        {
+          "id": "d2-consistency-and-data-deep",
+          "title": "Consistency: Transactions, Idempotency, and Read Models",
+          "category": "data",
+          "plainSummary": "Across services you cannot have one instant truth everywhere. You design for a correct-enough view that converges, and you make every step safe to repeat.",
+          "analogy": "A lighthouse network cannot agree on one flash at one instant. Each lamp is correct locally, and ships navigate by converging reports. The comparison stops at ships: software consumers can wait for the missing report and ask again.",
+          "estimatedMinutes": 24,
+          "tags": [
+            "consistency",
+            "idempotency",
+            "outbox",
+            "cdc",
+            "saga"
+          ],
+          "explanation": [
+            {
+              "type": "p",
+              "text": "Inside one database, a transaction (all-or-nothing change) gives strong consistency (every reader sees the same committed state). Across services there is no such commit. Two-phase commit (2PC, a coordinator that votes and then forces commit) blocks when a coordinator or participant dies, and it couples availability to the slowest participant. Sagas replace it with local commits plus compensations, accepting eventual consistency (the system converges to a consistent state, but readers may see intermediate states)."
+            },
+            {
+              "type": "code",
+              "lang": "text",
+              "caption": "Eventual consistency, stated plainly",
+              "code": "t0  Orders: order=PENDING, outbox has OrderPlaced\nt1  Stock: reserved, view shows RESERVED\nt2  Payments: PAID. Orders view still shows PENDING until it consumes PaymentTaken\nRule for users: pending states are normal. Show them; do not hide them with spinners forever."
+            },
+            {
+              "type": "p",
+              "text": "Idempotency (same input twice, same effect once) is the master key. Consumer side: record processed event ids in the same transaction as the handling. Producer side: the outbox pattern writes the event with the data. API side: accept an Idempotency-Key header and store the first response. Change data capture (CDC, reading committed database changes as an event stream, for example with Debezium) removes the relay poll when the database supports it."
+            },
+            {
+              "type": "code",
+              "lang": "java",
+              "caption": "Idempotency-Key handling on the API",
+              "code": "// First call with key K stores the response. Retries with K replay it.\n@PostMapping(\"/orders\")\npublic ResponseEntity<?> place(@RequestHeader(\"Idempotency-Key\") String key, @RequestBody Cmd cmd) {\n    return completedByKey(key).orElseGet(() -> {\n        Order saved = orders.place(cmd);\n        responses.save(new StoredResponse(key, saved));\n        return ResponseEntity.status(201).body(saved);\n    });\n}"
+            },
+            {
+              "type": "h",
+              "text": "Design checklist for convergence"
+            },
+            {
+              "type": "list",
+              "ordered": false,
+              "items": [
+                "Every event carries a global event id and the entity version. Consumers ignore stale versions.",
+                "Outbox writers and consumers dedupe by event id inside one local transaction each.",
+                "Read models are rebuildable: keep the events, or a snapshot job, so a broken view can be replayed.",
+                "Money moves once: idempotency keys at the provider, plus a unique constraint locally.",
+                "Name the lag in the interface (pending, processing) instead of pretending instant truth."
+              ]
+            },
+            {
+              "type": "callout",
+              "variant": "info",
+              "text": "CAP theorem (in a network partition, choose consistency or availability) is often quoted loosely. The practical version: when the network splits, decide per flow. Payments availability with safe retries usually beats a hard stop, provided money cannot move twice."
+            }
+          ],
+          "diagram": {
+            "engine": "animated-svg",
+            "title": "Local commits, converging views",
+            "caption": "Each service commits locally and publishes facts. Views converge as events arrive; duplicates are absorbed by idempotency.",
+            "steps": [
+              {
+                "label": "Commit",
+                "detail": "Orders commits the order and the outbox row together."
+              },
+              {
+                "label": "Publish",
+                "detail": "The relay or CDC sends OrderPlaced to Kafka at least once."
+              },
+              {
+                "label": "Consume",
+                "detail": "Stock handles it, records the event id, and reserves stock once."
+              },
+              {
+                "label": "Duplicate",
+                "detail": "The record redelivers after a crash. The seen-table check makes it a no-op."
+              },
+              {
+                "label": "Converge",
+                "detail": "Payments confirms. Every view now agrees the order is paid."
+              }
+            ],
+            "staticFrame": "Timeline with three service rows; a duplicated delivery arrow is absorbed by a seen-events box."
+          },
+          "examples": [
+            {
+              "title": "Version guard against stale events",
+              "lang": "java",
+              "code": "// Ignore an event older than the state we already have.\nif (e.version() <= current.version()) return;\ncurrent.apply(e); current.version(e.version());",
+              "explain": "Events for one entity arrive in order per key, but a rebuilt view or a second topic can replay older facts. The version check keeps state monotonic.",
+              "output": "A replayed v2 event after v5 changes nothing."
+            }
+          ],
+          "useCases": {
+            "good": [
+              "A flow spans services and must eventually agree",
+              "Consumers may receive the same fact twice",
+              "A read view can be rebuilt from events"
+            ],
+            "avoid": [
+              {
+                "when": "One aggregate in one database",
+                "instead": "A local transaction",
+                "why": "Eventual consistency machinery buys nothing inside one commit."
+              },
+              {
+                "when": "Instant global agreement required by law or physics",
+                "instead": "Redesign the boundary or use a single-writer store",
+                "why": "No pattern beats the network delivering facts late."
+              }
+            ]
+          },
+          "alternatives": {
+            "baseline": "Sagas and CDC versus 2PC",
+            "rows": [
+              {
+                "approach": "Saga plus outbox/CDC",
+                "pros": [
+                  "Available through failures",
+                  "Each step commits locally"
+                ],
+                "cons": [
+                  "Intermediate states are visible",
+                  "Compensations must be written"
+                ],
+                "performance": "Fast local commits, convergence after",
+                "ecosystem": "Proven pattern (microservices.io)",
+                "bestFor": "Cross-service business flows"
+              },
+              {
+                "approach": "Two-phase commit (XA)",
+                "pros": [
+                  "Strong cross-store consistency"
+                ],
+                "cons": [
+                  "Blocks on coordinator failure",
+                  "Locks held across the network"
+                ],
+                "performance": "Slow, fragile at scale",
+                "ecosystem": "Legacy enterprise (XA drivers)",
+                "bestFor": "Rare; single data centre, few participants"
+              },
+              {
+                "approach": "Single database, modular monolith",
+                "pros": [
+                  "Real transactions",
+                  "Simple reasoning"
+                ],
+                "cons": [
+                  "Scales as one unit",
+                  "Team coupling in one codebase"
+                ],
+                "performance": "Fastest",
+                "ecosystem": "Universal",
+                "bestFor": "When boundaries are not worth it"
+              }
+            ]
+          },
+          "references": [
+            {
+              "title": "microservices.io \u00e2\u20ac\u201d Saga",
+              "url": "https://microservices.io/patterns/data/saga.html",
+              "kind": "article"
+            },
+            {
+              "title": "Debezium documentation \u00e2\u20ac\u201d Change data capture",
+              "url": "https://debezium.io/documentation/reference/stable/",
+              "kind": "official"
+            },
+            {
+              "title": "Martin Kleppmann \u00e2\u20ac\u201d Designing Data-Intensive Applications (chapters 5 and 9)",
+              "url": "https://dataintensive.net/",
+              "kind": "article"
+            }
+          ],
+          "terminal": {
+            "welcome": "Check convergence in the simulator.",
+            "cwd": {
+              "linux": "~/shop",
+              "windows": "C:\\Users\\learner\\shop"
+            },
+            "commands": [
+              {
+                "name": "Count pending outbox rows",
+                "description": "Count pending outbox rows",
+                "linux": "psql -t -c \"select count(*) from outbox where sent_at is null;\"",
+                "windows": "psql -t -c \"select count(*) from outbox where sent_at is null;\"",
+                "output": " 0"
+              },
+              {
+                "name": "Replay history into a fresh view",
+                "description": "Replay history into a fresh view",
+                "linux": "kafka-console-consumer.sh --topic orders.events --bootstrap-server localhost:9092 --from-beginning --max-messages 5",
+                "windows": "kafka-console-consumer.bat --topic orders.events --bootstrap-server localhost:9092 --from-beginning --max-messages 5",
+                "output": "OrderPlaced ...\nPaymentTaken ..."
+              },
+              {
+                "name": "Verify a deduped redelivery",
+                "description": "Verify a deduped redelivery",
+                "linux": "psql -t -c \"select processed from seen_events where event_id='e-1';\"",
+                "windows": "psql -t -c \"select processed from seen_events where event_id='e-1';\"",
+                "output": " t (handled once)"
+              }
+            ]
+          }
+        },
+        {
+          "id": "d3-kafka-redis-internals",
+          "title": "Inside Kafka and Redis: Leases, Offsets, and Failure Modes",
+          "category": "data",
+          "plainSummary": "Kafka keeps order per partition and redelivers until you commit. Redis locks are leases that expire. Both fail in specific, predictable ways you can design for.",
+          "analogy": "A train line guarantees order on each track, but the conductor may announce the same stop twice if the paperwork is lost. A coat-check ticket expires, so a forgotten coat does not block the rail forever. The comparison stops at trains: software offsets and leases are numbers, not paper.",
+          "estimatedMinutes": 26,
+          "tags": [
+            "kafka-internals",
+            "partitions",
+            "offsets",
+            "redis-leases",
+            "clock-skew"
+          ],
+          "explanation": [
+            {
+              "type": "p",
+              "text": "A Kafka partition (one ordered, append-only slice of a topic) is the unit of order and parallelism. Keyed records route by hash of the key to one partition, so all facts for order-42 stay ordered. Consumers in one group divide partitions among members; extra members beyond the partition count idle. A consumer commits offsets (its next position) after handling. Commit before handling risks loss on crash; handle before commit risks duplicates. At-least-once (handle, then commit) plus idempotent handling is the safe default."
+            },
+            {
+              "type": "code",
+              "lang": "java",
+              "caption": "Manual commit after handling, KafkaListener style",
+              "code": "@KafkaListener(topics = \"orders.events\", groupId = \"stock\")\npublic void on(ConsumerRecord<String, String> rec, Acknowledgment ack) {\n    stock.handle(rec.value());          // idempotent inside\n    ack.acknowledge();                  // commit only after success\n}"
+            },
+            {
+              "type": "p",
+              "text": "A Redis lock lease (SET key token NX PX ttl) expires even if the holder lives. A holder paused by garbage collection or a long network stall can lose the lock while still working, and a second holder starts. That is why the release path compares tokens with Lua (a small script Redis runs atomically), why the work inside must still be idempotent, and why expiry should exceed the worst-case critical section or be renewed by a watchdog. Redlock (the multi-master variant) is contested: under clock jumps and pauses its mutual exclusion can fail. Prefer one strong store, database constraints, and idempotent jobs."
+            },
+            {
+              "type": "code",
+              "lang": "lua",
+              "caption": "Token-checked release, run atomically in Redis",
+              "code": "-- KEYS[1] = lock key, ARGV[1] = my token\nif redis.call('get', KEYS[1]) == ARGV[1] then\n  return redis.call('del', KEYS[1])\nelse\n  return 0\nend"
+            },
+            {
+              "type": "h",
+              "text": "Failure modes worth rehearsing"
+            },
+            {
+              "type": "list",
+              "ordered": false,
+              "items": [
+                "Rebalance storms: a slow consumer is kicked from the group, partitions move, work repeats. Keep handling fast; move heavy work off the listener.",
+                "Poison records (a record that always crashes the handler) block a partition. Send them to a dead-letter topic and alert.",
+                "Lease expiry while working: renew on a timer, and make the protected write check a fencing token (a rising number stored with the data).",
+                "Clock skew across nodes breaks naive expiry math. Centralise the lock in Redis; let Redis own time."
+              ]
+            },
+            {
+              "type": "callout",
+              "variant": "warning",
+              "text": "A fencing token is a monotonically increasing number issued with each lock grant. The protected store rejects writes carrying an older token than the last seen. It closes the pause-then-write hole that a lease alone cannot."
+            }
+          ],
+          "diagram": {
+            "engine": "animated-svg",
+            "title": "Offsets, redelivery, and lease expiry",
+            "caption": "Handle-then-commit may redeliver. A lease expires on Redis time; token checks guard release.",
+            "steps": [
+              {
+                "label": "Append",
+                "detail": "Records land in partition 2 for key order-42, offsets 118, 119, 120."
+              },
+              {
+                "label": "Handle",
+                "detail": "The stock consumer handles 118 and commits offset 119."
+              },
+              {
+                "label": "Crash",
+                "detail": "It crashes before committing 119. On restart, 119 is delivered again."
+              },
+              {
+                "label": "Absorb",
+                "detail": "The seen-events check finds 119 already processed. No double reservation."
+              },
+              {
+                "label": "Lease",
+                "detail": "The repricer pauses past its lease. A rival takes the lock. Fencing tokens reject the stale writer."
+              }
+            ],
+            "staticFrame": "Partition offsets rising, a redelivery loop absorbed by dedupe, and a lease timer expiring under a paused holder."
+          },
+          "examples": [
+            {
+              "title": "Fencing token on the write",
+              "lang": "java",
+              "code": "// The lock grant carries token 41. The store remembers the highest seen.\ndb.updateStock(sku, qty, /* fence */ 41); // rejected if store already saw 42",
+              "explain": "Even if the old holder wakes late and writes, the store refuses its older fence. The new holder's write wins.",
+              "output": "Late writes from a paused holder fail safely instead of corrupting stock."
+            }
+          ],
+          "useCases": {
+            "good": [
+              "Order per entity and replayable history matter",
+              "A job must run on exactly one instance at a time",
+              "Duplicates are tolerable because handling is idempotent"
+            ],
+            "avoid": [
+              {
+                "when": "Global order across all keys",
+                "instead": "A single partition, or a different design",
+                "why": "Kafka orders per partition only. Global order kills parallelism."
+              },
+              {
+                "when": "Money safety with zero tolerance",
+                "instead": "Database constraints and provider idempotency keys",
+                "why": "A lease is a coordination aid, not a proof."
+              }
+            ]
+          },
+          "alternatives": {
+            "baseline": "At-least-once plus idempotency versus stronger delivery claims",
+            "rows": [
+              {
+                "approach": "Kafka at-least-once + idempotent consumers",
+                "pros": [
+                  "Simple, proven",
+                  "Survives crashes and rebalances"
+                ],
+                "cons": [
+                  "Duplicates must be absorbed"
+                ],
+                "performance": "High throughput",
+                "ecosystem": "Idempotent producers and transactions available",
+                "bestFor": "Most event flows"
+              },
+              {
+                "approach": "Kafka transactions (exactly-once effect)",
+                "pros": [
+                  "Atomic produce-consume-produce chains",
+                  "No duplicates within Kafka"
+                ],
+                "cons": [
+                  "Scope is Kafka-to-Kafka only",
+                  "Careful config, lower ceiling"
+                ],
+                "performance": "Slower than plain produce",
+                "ecosystem": "Supported since Kafka 0.11, mature",
+                "bestFor": "Stream pipelines inside Kafka"
+              },
+              {
+                "approach": "Redis single-node lease + fencing",
+                "pros": [
+                  "Fast and simple",
+                  "Expiry prevents wedged jobs"
+                ],
+                "cons": [
+                  "Lease can expire mid-work",
+                  "Failover needs Sentinel or Cluster care"
+                ],
+                "performance": "Sub-millisecond",
+                "ecosystem": "Universal",
+                "bestFor": "Singleton jobs, leader hints"
+              }
+            ]
+          },
+          "references": [
+            {
+              "title": "Kafka \u00e2\u20ac\u201d Semantics guarantees",
+              "url": "https://kafka.apache.org/documentation/#semantics",
+              "kind": "official"
+            },
+            {
+              "title": "Redis Labs \u00e2\u20ac\u201d Distributed locks: the Redlock debate (Kleppmann critique)",
+              "url": "https://redis.io/topics/distributed-locks",
+              "kind": "official"
+            },
+            {
+              "title": "Martin Kleppmann \u00e2\u20ac\u201d How to do distributed locking",
+              "url": "https://martin.kleppmann.com/2016/02/08/how-to-do-distributed-locking/",
+              "kind": "article"
+            }
+          ],
+          "terminal": {
+            "welcome": "Probe offsets and leases in the simulator.",
+            "cwd": {
+              "linux": "~/shop",
+              "windows": "C:\\Users\\learner\\shop"
+            },
+            "commands": [
+              {
+                "name": "Show consumer group lag",
+                "description": "Show consumer group lag",
+                "linux": "kafka-consumer-groups.sh --describe --group stock --bootstrap-server localhost:9092",
+                "windows": "kafka-consumer-groups.bat --describe --group stock --bootstrap-server localhost:9092",
+                "output": "orders.events-2  LOG-END-OFFSET 121  CURRENT-OFFSET 121  LAG 0"
+              },
+              {
+                "name": "Check lock ownership",
+                "description": "Check lock ownership",
+                "linux": "redis-cli GET lock:repricing",
+                "windows": "redis-cli GET lock:repricing",
+                "output": "\"tok-7\""
+              },
+              {
+                "name": "Measure remaining lease",
+                "description": "Measure remaining lease",
+                "linux": "redis-cli PTTL lock:repricing",
+                "windows": "redis-cli PTTL lock:repricing",
+                "output": "(integer) 8231"
+              }
+            ]
+          }
+        },
+        {
+          "id": "d4-polyglot-services",
+          "title": "Many Languages, One System: Polyglot Services",
+          "category": "communication",
+          "plainSummary": "Different services can use different languages, as long as contracts, observability, and deploys stay consistent.",
+          "analogy": "An orchestra mixes brass and strings. The conductor's beat and the shared score keep them together. The comparison stops at the score: the contract is a file and tests, not a person with a baton.",
+          "estimatedMinutes": 22,
+          "tags": [
+            "polyglot",
+            "grpc",
+            "contracts",
+            "observability",
+            "platform"
+          ],
+          "explanation": [
+            {
+              "type": "p",
+              "text": "Polyglot persistence (a different store per need) and polyglot programming (a different language per service) are natural with services. A Java service can own orders with Spring. A Go service can own stock for low memory and fast starts. A Node or Python service can own a notifications worker. The risks are drift: different logging formats, different retry defaults, different security patches. A platform team (engineers who provide shared paved roads) fights drift with templates and standards."
+            },
+            {
+              "type": "code",
+              "lang": "proto",
+              "caption": "A language-neutral contract with protobuf and gRPC",
+              "code": "syntax = \"proto3\";\npackage shop.v1;\n\nservice StockService {\n  rpc Reserve(ReserveReq) returns (ReserveRes);\n}\nmessage ReserveReq { string order_id = 1; string sku = 2; int32 qty = 3; }\nmessage ReserveRes { bool ok = 1; string reason = 2; }"
+            },
+            {
+              "type": "p",
+              "text": "Contracts are the shared score. Protocol Buffers (a binary schema format) with gRPC (an RPC framework over HTTP/2) generate clients and servers in every major language from one .proto file, with strong typing and streaming. JSON Schema or OpenAPI (a machine-readable API description) serves the same role for HTTP APIs. Observability (logs, metrics, traces) must agree across languages: one log shape, one metrics endpoint (/metrics), and trace context propagated on every call (for example W3C traceparent headers). Secrets, health endpoints, and graceful shutdown (finish in-flight work, stop accepting new work) are platform defaults, not per-team choices."
+            },
+            {
+              "type": "h",
+              "text": "The platform paved road"
+            },
+            {
+              "type": "list",
+              "ordered": false,
+              "items": [
+                "Service template per language: health, metrics, tracing, config, graceful shutdown, container recipe.",
+                "Contract tests in CI: the provider proves the promise; consumers run the same checks.",
+                "One identity story: token verification at the gateway, scopes checked in services, mTLS (mutual TLS, both sides prove identity) inside the mesh where used.",
+                "Dependency and image scanning in CI for every language; patch cadence owned by the platform."
+              ]
+            },
+            {
+              "type": "callout",
+              "variant": "info",
+              "text": "Choose the language per job: Go for fast-starting network services, Java for deep enterprise integrations, Python for data-adjacent workers, Node for browser-shaped JSON workloads. Choose the contract first; the language follows."
+            }
+          ],
+          "diagram": {
+            "engine": "animated-svg",
+            "title": "One contract, many implementations",
+            "caption": "A schema file generates typed clients in each language. Shared observability ties the traces together.",
+            "steps": [
+              {
+                "label": "Define",
+                "detail": "shop.v1 defines Reserve in one .proto file, versioned by package."
+              },
+              {
+                "label": "Generate",
+                "detail": "Java, Go, and Python stubs come from the same schema in CI."
+              },
+              {
+                "label": "Implement",
+                "detail": "Go implements Stock. Java calls it from Orders. Python consumes events for notifications."
+              },
+              {
+                "label": "Observe",
+                "detail": "One trace id crosses all three. Dashboards read the same metric names."
+              },
+              {
+                "label": "Change",
+                "detail": "Add a field with a new tag number. Old clients keep working. Never reuse a tag."
+              }
+            ],
+            "staticFrame": "One proto file branching to three language stubs, with a single trace line crossing all services."
+          },
+          "examples": [
+            {
+              "title": "Graceful shutdown, same in every language",
+              "lang": "go",
+              "code": "srv := &http.Server{Addr: \":8080\", Handler: mux}\nquit := make(chan os.Signal, 1)\nsignal.Notify(quit, syscall.SIGTERM)\ngo func() { <-quit; srv.Shutdown(ctx) }() // drain in-flight, then exit\nsrv.ListenAndServe()",
+              "explain": "Kubernetes sends SIGTERM before killing a pod. Draining lets in-flight requests finish instead of erroring.",
+              "output": "During a rollout, clients see no errors; the old pod empties, then exits."
+            }
+          ],
+          "useCases": {
+            "good": [
+              "Teams need different strengths per job",
+              "One service needs tiny memory or very fast starts",
+              "A stable contract lets teams move at different speeds"
+            ],
+            "avoid": [
+              {
+                "when": "A tiny team with no platform capacity",
+                "instead": "One language and one template",
+                "why": "Three stacks without a paved road means three of everything to patch."
+              },
+              {
+                "when": "Browser-facing shapes inside the core",
+                "instead": "Keep browser JSON at the gateway or BFF (backend for frontend)",
+                "why": "Internal contracts should be typed and versioned, not page-shaped."
+              }
+            ]
+          },
+          "alternatives": {
+            "baseline": "gRPC/protobuf versus JSON APIs for internal calls",
+            "rows": [
+              {
+                "approach": "gRPC + protobuf",
+                "pros": [
+                  "Typed contracts in all languages",
+                  "Streaming, low overhead"
+                ],
+                "cons": [
+                  "Harder to debug by eye",
+                  "Browser support needs a proxy"
+                ],
+                "performance": "Very fast, compact payloads",
+                "ecosystem": "CNCF graduated, universal",
+                "bestFor": "Internal service-to-service calls"
+              },
+              {
+                "approach": "HTTP/JSON + OpenAPI",
+                "pros": [
+                  "Readable, curl-friendly",
+                  "Every tool speaks it"
+                ],
+                "cons": [
+                  "More bytes",
+                  "Discipline needed for compatibility"
+                ],
+                "performance": "Slightly higher latency",
+                "ecosystem": "Universal",
+                "bestFor": "Public and partner APIs"
+              },
+              {
+                "approach": "Events on Kafka (schema registry)",
+                "pros": [
+                  "Async by nature",
+                  "Replayable"
+                ],
+                "cons": [
+                  "Schema evolution needs governance",
+                  "Not a request-response fit"
+                ],
+                "performance": "Batched, high throughput",
+                "ecosystem": "Confluent/Apicurio ecosystems",
+                "bestFor": "Facts and read-model feeding"
+              }
+            ]
+          },
+          "references": [
+            {
+              "title": "gRPC documentation",
+              "url": "https://grpc.io/docs/",
+              "kind": "official"
+            },
+            {
+              "title": "Protocol Buffers \u00e2\u20ac\u201d Language guide",
+              "url": "https://protobuf.dev/programming-guides/proto3/",
+              "kind": "official"
+            },
+            {
+              "title": "OpenTelemetry documentation",
+              "url": "https://opentelemetry.io/docs/",
+              "kind": "official"
+            }
+          ],
+          "terminal": {
+            "welcome": "Work with contracts in the simulator.",
+            "cwd": {
+              "linux": "~/shop",
+              "windows": "C:\\Users\\learner\\shop"
+            },
+            "commands": [
+              {
+                "name": "Generate stubs from one proto",
+                "description": "Generate stubs from one proto",
+                "linux": "protoc -I proto --go_out=. --java_out=. shop.proto",
+                "windows": "protoc -I proto --go_out=. --java_out=. shop.proto",
+                "output": "generated: StockService.java, Stock.java (Go)"
+              },
+              {
+                "name": "Call the Go service",
+                "description": "Call the Go service",
+                "linux": "grpcurl -plaintext localhost:50051 shop.v1.StockService/Reserve",
+                "windows": "grpcurl -plaintext localhost:50051 shop.v1.StockService/Reserve",
+                "output": "{\"ok\":true}"
+              },
+              {
+                "name": "Trace one request across languages",
+                "description": "Trace one request across languages",
+                "linux": "curl -s \"localhost:16686/api/traces?service=orders\" | head -c 200",
+                "windows": "curl.exe -s \"http://localhost:16686/api/traces?service=orders\" | Select-Object -First 1",
+                "output": "[{\"traceId\":\"t-9\",\"spans\":[\"orders\",\"stock\",\"notify\"]}]"
+              }
+            ]
+          }
+        },
+        {
+          "id": "d5-failures-observability-drills",
+          "title": "Failure Drills and Observability",
+          "category": "operations",
+          "plainSummary": "You will not know a system until you break it on purpose. Drills plus good signals turn surprises into routine work.",
+          "analogy": "Fire drills empty a building so the real alarm is boring. The comparison holds: practiced chaos is calm. It stops at buildings: software drills can be partial, measured, and reversed in seconds.",
+          "estimatedMinutes": 24,
+          "tags": [
+            "observability",
+            "chaos",
+            "slo",
+            "alerting",
+            "runbooks"
+          ],
+          "explanation": [
+            {
+              "type": "p",
+              "text": "Observability (knowing the internal state from external signals) rests on three signals. Logs (timestamped facts) answer what happened. Metrics (numbers over time) answer how much and how often. Traces (one request's journey across services) answer where time went. An SLO (service-level objective, a target such as 99.9 percent of requests succeed in under 300 ms) turns signals into promises, and error budgets (the failures you may spend) decide when to ship features versus fix reliability."
+            },
+            {
+              "type": "code",
+              "lang": "text",
+              "caption": "The four golden signals per service",
+              "code": "latency    p50/p99 per endpoint         (is it slow?)\ntraffic    requests per second            (is it busy?)\nerrors     rate and Budget burn           (is it failing?)\nsaturation saturation of CPU, pools, disk (is it full?)"
+            },
+            {
+              "type": "p",
+              "text": "A chaos drill (a controlled fault injection, usually with tools such as Chaos Mesh or LitmusChaos on Kubernetes, or Toxiproxy for network faults) tests assumptions: kill a pod, add 200 ms latency, fill a disk, partition a node. Game days (scheduled drill sessions with an owner, a hypothesis, and steady-state checks) make the practice routine. A runbook (a written procedure for a known alert) keeps the response calm. Blameless postmortems (reviews that fix systems, not people) close the loop."
+            },
+            {
+              "type": "h",
+              "text": "A drill recipe you can run this week"
+            },
+            {
+              "type": "list",
+              "ordered": false,
+              "items": [
+                "Write the hypothesis: with payment latency at 300 ms, checkout p99 stays under 2 s and the breaker opens.",
+                "Measure steady state first: dashboards green for ten minutes.",
+                "Inject one fault, small blast radius (one service, one zone). Watch the four signals.",
+                "Stop conditions written in advance. Abort if the error budget burn passes the line.",
+                "Record findings as tickets and runbooks before the next drill."
+              ]
+            },
+            {
+              "type": "callout",
+              "variant": "warning",
+              "text": "Drills without stop conditions and an owner become incidents. Start in staging, then production during low traffic, one fault at a time. Never drill payment paths without a rollback plan and a named human on the bridge."
+            }
+          ],
+          "diagram": {
+            "engine": "animated-svg",
+            "title": "Hypothesis, steady state, fault, verdict",
+            "caption": "Each drill states an expected behaviour, proves the baseline, injects one fault, and records the gap.",
+            "steps": [
+              {
+                "label": "Hypothesise",
+                "detail": "\"If payments adds 300 ms, the breaker opens and checkout degrades gracefully.\""
+              },
+              {
+                "label": "Baseline",
+                "detail": "Dashboards are green. p99 checkout is 420 ms with 2 percent errors."
+              },
+              {
+                "label": "Inject",
+                "detail": "Toxiproxy adds 300 ms to the payments link. One service, one fault."
+              },
+              {
+                "label": "Observe",
+                "detail": "The breaker opens. p99 rises to 900 ms, errors stay at 3 percent, stock keeps selling."
+              },
+              {
+                "label": "Verdict",
+                "detail": "Hypothesis holds. Ticket: raise the payments timeout. Runbook updated."
+              }
+            ],
+            "staticFrame": "Five-step drill loop with a dashboard strip and a fault-injection arrow."
+          },
+          "examples": [
+            {
+              "title": "Latency fault with Toxiproxy",
+              "lang": "bash",
+              "code": "toxiproxy-cli add payments --listen 127.0.0.1:19091 --upstream localhost:9091\ntoxiproxy-cli toxic add payments latency -a latency=300",
+              "explain": "The proxy sits between orders and payments locally. Adding latency proves timeouts and breakers without touching real infrastructure.",
+              "output": "Checkout slows, the breaker trips, and removing the toxic restores service."
+            }
+          ],
+          "useCases": {
+            "good": [
+              "A team cannot explain an incident from its dashboards",
+              "Assumptions about retries, timeouts, or failover are untested",
+              "Error budget is healthy enough to spend on learning"
+            ],
+            "avoid": [
+              {
+                "when": "Production during peak sales with no rollback",
+                "instead": "Staging first, then low-traffic production windows",
+                "why": "A drill is a planned incident. Plan it like one."
+              },
+              {
+                "when": "Alerting on CPU alone",
+                "instead": "Alert on user-facing SLO burn",
+                "why": "Full disks matter when they break users, not as a guess a week before."
+              }
+            ]
+          },
+          "alternatives": {
+            "baseline": "Managed observability versus self-built stacks",
+            "rows": [
+              {
+                "approach": "Grafana + Prometheus + Tempo/Loki",
+                "pros": [
+                  "Vendor-neutral, rich queries",
+                  "Runs anywhere"
+                ],
+                "cons": [
+                  "You operate the stack",
+                  "Cardinality discipline needed"
+                ],
+                "performance": "Scrape-based, seconds of delay",
+                "ecosystem": "CNCF ecosystems, mature",
+                "bestFor": "Kubernetes fleets"
+              },
+              {
+                "approach": "Cloud native (CloudWatch, Azure Monitor, GCP Cloud Ops)",
+                "pros": [
+                  "Zero operations",
+                  "Tight IAM and billing"
+                ],
+                "cons": [
+                  "Vendor shapes",
+                  "Cross-cloud pain"
+                ],
+                "performance": "Managed, near real-time",
+                "ecosystem": "Hyperscaler mature",
+                "bestFor": "Single-cloud estates"
+              },
+              {
+                "approach": "SaaS APM (Datadog, New Relic, Grafana Cloud)",
+                "pros": [
+                  "Fast to value",
+                  "Excellent traces"
+                ],
+                "cons": [
+                  "Per-host pricing surprises",
+                  "Data residency questions"
+                ],
+                "performance": "Agent overhead is small",
+                "ecosystem": "Large",
+                "bestFor": "Teams without a platform group"
+              }
+            ]
+          },
+          "references": [
+            {
+              "title": "Google SRE Book \u00e2\u20ac\u201d Service Level Objectives",
+              "url": "https://sre.google/workbook/service-level-objectives/",
+              "kind": "official"
+            },
+            {
+              "title": "OpenTelemetry documentation",
+              "url": "https://opentelemetry.io/docs/",
+              "kind": "official"
+            },
+            {
+              "title": "Chaos Mesh documentation",
+              "url": "https://chaos-mesh.org/docs/",
+              "kind": "official"
+            }
+          ],
+          "terminal": {
+            "welcome": "Run a drill in the simulator.",
+            "cwd": {
+              "linux": "~/shop",
+              "windows": "C:\\Users\\learner\\shop"
+            },
+            "commands": [
+              {
+                "name": "Check steady state",
+                "description": "Check steady state",
+                "linux": "kubectl top pods -l app=orders",
+                "windows": "kubectl top pods -l app=orders",
+                "output": "orders  12m  140Mi"
+              },
+              {
+                "name": "Inject latency",
+                "description": "Inject latency",
+                "linux": "toxiproxy-cli toxic add payments latency -a latency=300",
+                "windows": "toxiproxy-cli toxic add payments latency -a latency=300",
+                "output": "added latency toxic to payments"
+              },
+              {
+                "name": "Watch the breaker",
+                "description": "Watch the breaker",
+                "linux": "curl -s localhost:8080/actuator/metrics/resilience4j.circuitbreaker.state",
+                "windows": "curl.exe -s http://localhost:8080/actuator/metrics/resilience4j.circuitbreaker.state",
+                "output": "{\"state\":\"OPEN\"}"
+              },
+              {
+                "name": "Remove the fault",
+                "description": "Remove the fault",
+                "linux": "toxiproxy-cli toxic remove payments latency",
+                "windows": "toxiproxy-cli toxic remove payments latency",
+                "output": "removed latency toxic"
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

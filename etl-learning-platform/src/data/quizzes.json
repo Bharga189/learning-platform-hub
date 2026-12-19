@@ -1,0 +1,469 @@
+{
+  "meta": {
+    "topic": "ETL",
+    "slug": "etl"
+  },
+  "quizzes": [
+    {
+      "id": "q-basic",
+      "tier": "basic",
+      "title": "Basic Tier Check",
+      "moduleIds": [
+        "b1-what-is-etl",
+        "b1-sources-and-extraction",
+        "b1-transformations",
+        "b1-loading-and-warehouses",
+        "b1-first-pipeline"
+      ],
+      "questions": [
+        {
+          "id": "q-basic-1",
+          "type": "mcq",
+          "prompt": "What are the three steps in an ETL pipeline?",
+          "options": [
+            "Extract, Transform, Load",
+            "Extract, Test, Log",
+            "Export, Transfer, Link",
+            "Evaluate, Tune, Launch"
+          ],
+          "answerIndex": 0,
+          "explanation": "ETL names the three jobs: extract reads the source, transform cleans and reshapes the data, and load writes the result to a target table.",
+          "difficulty": "easy",
+          "tags": [
+            "concepts"
+          ]
+        },
+        {
+          "id": "q-basic-2",
+          "type": "mcq",
+          "prompt": "A pipeline must never write to the production order database. Which statement follows from that rule?",
+          "options": [
+            "Extract is a read-only step",
+            "Transforms must run on the source server",
+            "Load writes only to the source",
+            "Pipelines should drop the raw data"
+          ],
+          "answerIndex": 0,
+          "explanation": "Extraction only reads. The source system stays untouched, so a failed transform cannot damage production data.",
+          "difficulty": "easy",
+          "tags": [
+            "concepts",
+            "extract"
+          ]
+        },
+        {
+          "id": "q-basic-3",
+          "type": "mcq",
+          "prompt": "What is an incremental extract?",
+          "options": [
+            "Reading the whole source table every run",
+            "Reading only rows changed since the last run",
+            "Reading only the first 100 rows",
+            "Reading only new columns added to the table"
+          ],
+          "answerIndex": 1,
+          "explanation": "An incremental extract uses a saved watermark (for example the highest updated_at) to fetch only rows that changed after it. That keeps cost low on large tables.",
+          "difficulty": "easy",
+          "tags": [
+            "extract"
+          ]
+        },
+        {
+          "id": "q-basic-4",
+          "type": "scenario",
+          "prompt": "Your orders table has 50 million rows and rows are updated only a few thousand times per day. A full extract now takes six hours. What is the most direct improvement?",
+          "options": [
+            "Add a heartbeat check to the full extract",
+            "Read only rows with updated_at newer than the saved watermark, with a small overlap",
+            "Switch the transform to Python loops",
+            "Load into a CSV file instead of the warehouse"
+          ],
+          "answerIndex": 1,
+          "explanation": "Most of the table did not change, so a full scan wastes time. A watermark-based incremental extract reads only the changed rows, and an overlap window covers late commits.",
+          "difficulty": "medium",
+          "tags": [
+            "extract",
+            "incremental"
+          ]
+        },
+        {
+          "id": "q-basic-5",
+          "type": "code-output",
+          "prompt": "What does this query return for a table where order_id 7 appears twice with updated_at values 10:00 and 11:00?\n\nWITH ranked AS (\n  SELECT order_id, updated_at,\n         ROW_NUMBER() OVER (PARTITION BY order_id ORDER BY updated_at DESC) AS rn\n  FROM raw_orders\n)\nSELECT order_id, updated_at FROM ranked WHERE rn = 1;",
+          "options": [
+            "Two rows for order_id 7",
+            "One row for order_id 7 with updated_at 10:00",
+            "One row for order_id 7 with updated_at 11:00",
+            "No rows, because a window function needs HAVING"
+          ],
+          "answerIndex": 2,
+          "explanation": "ROW_NUMBER numbers copies per order_id, ordered by updated_at descending. Filtering rn = 1 keeps the first one, which is the newest copy at 11:00.",
+          "difficulty": "medium",
+          "tags": [
+            "transform"
+          ]
+        },
+        {
+          "id": "q-basic-6",
+          "type": "mcq",
+          "prompt": "In a star schema, which table holds one row per order with keys and amounts?",
+          "options": [
+            "A dimension table",
+            "A fact table",
+            "A staging table",
+            "A rejected rows table"
+          ],
+          "answerIndex": 1,
+          "explanation": "Fact tables hold the measurable events, one row per event. Dimension tables hold the descriptions, such as customer name and plan.",
+          "difficulty": "easy",
+          "tags": [
+            "load"
+          ]
+        },
+        {
+          "id": "q-basic-7",
+          "type": "mcq",
+          "prompt": "What does the DuckDB statement MERGE INTO dim_customers USING stg_customers ... ON customer_id = customer_id do when a key already exists?",
+          "options": [
+            "Inserts a duplicate row",
+            "Drops the target table",
+            "Updates the matched row",
+            "Ignores every row"
+          ],
+          "answerIndex": 2,
+          "explanation": "MERGE compares source and target on the ON condition. WHEN MATCHED runs the update branch, and WHEN NOT MATCHED runs the insert branch. That is an upsert.",
+          "difficulty": "medium",
+          "tags": [
+            "load"
+          ]
+        },
+        {
+          "id": "q-basic-8",
+          "type": "scenario",
+          "prompt": "You run your pipeline twice for the same day and the fact table row count doubles. Which property is missing, and what is the first fix?",
+          "options": [
+            "Latency is missing; add more workers",
+            "Idempotency is missing; replace the append with a keyed upsert or transaction",
+            "Security is missing; add a password to the job",
+            "Freshness is missing; run the job more often"
+          ],
+          "answerIndex": 1,
+          "explanation": "Running twice should produce the same result as running once. A plain append adds rows again, so the write needs a key to match and an upsert or a transactional replace.",
+          "difficulty": "medium",
+          "tags": [
+            "pipeline",
+            "idempotency"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "q-advanced",
+      "tier": "advanced",
+      "title": "Advanced Tier Check",
+      "moduleIds": [
+        "a1-orchestration-and-scheduling",
+        "a2-incremental-loads-and-cdc",
+        "a3-data-quality-and-testing",
+        "a4-performance-and-scaling",
+        "a5-observability-and-security"
+      ],
+      "questions": [
+        {
+          "id": "q-adv-1",
+          "type": "mcq",
+          "prompt": "What does a DAG require of the tasks it holds?",
+          "options": [
+            "Each task runs exactly once per day",
+            "Dependencies are directed and contain no cycles",
+            "Every task runs in parallel",
+            "Tasks share one single success flag"
+          ],
+          "answerIndex": 1,
+          "explanation": "DAG means directed acyclic graph: arrows give direction and order, and no cycle exists. A cycle would mean a task waits on itself forever.",
+          "difficulty": "easy",
+          "tags": [
+            "orchestration"
+          ]
+        },
+        {
+          "id": "q-adv-2",
+          "type": "mcq",
+          "prompt": "In Airflow 3.4, why does a retried task need to be idempotent?",
+          "options": [
+            "Retries run on a different machine, so they need handover",
+            "The task runs again on failure, so a second append would duplicate rows",
+            "Airflow runs every task twice by default",
+            "Retries skip the test step"
+          ],
+          "answerIndex": 1,
+          "explanation": "A retry runs the same task code again, possibly after a partial failure. If the task appends data without a key, the retry adds the same rows twice.",
+          "difficulty": "medium",
+          "tags": [
+            "orchestration",
+            "idempotency"
+          ]
+        },
+        {
+          "id": "q-adv-3",
+          "type": "scenario",
+          "prompt": "A nightly extract uses updated_at > watermark. A customer updates an old order, but the application sets updated_at from a stale clock. The change never appears in the warehouse. What is the best fix?",
+          "options": [
+            "Run the full extract every hour",
+            "Overlap the watermark window by several minutes or use a source sequence instead of a timestamp",
+            "Delete the watermark so every run reads everything",
+            "Ignore the row because its order is old"
+          ],
+          "answerIndex": 1,
+          "explanation": "The row was committed late with a timestamp behind the watermark. A small overlap re-reads recent rows, and a monotonic sequence or log position avoids clock problems entirely.",
+          "difficulty": "medium",
+          "tags": [
+            "incremental",
+            "watermark"
+          ]
+        },
+        {
+          "id": "q-adv-4",
+          "type": "mcq",
+          "prompt": "Which problem does log-based change data capture solve that a timestamp watermark cannot?",
+          "options": [
+            "Column type drift",
+            "Deletes of source rows",
+            "Slow SQL queries",
+            "Duplicate column names"
+          ],
+          "answerIndex": 1,
+          "explanation": "A deleted row disappears from the source and never appears in an updated_at query. The database log records the delete as an event, so CDC can apply it to the warehouse.",
+          "difficulty": "medium",
+          "tags": [
+            "cdc"
+          ]
+        },
+        {
+          "id": "q-adv-5",
+          "type": "code-output",
+          "prompt": "A dbt test uses: SELECT order_id FROM stg_orders WHERE amount < 0; What does zero returned rows mean?",
+          "options": [
+            "The test failed because nothing was returned",
+            "The test passed because no row broke the rule",
+            "The model was not built",
+            "The query syntax is wrong"
+          ],
+          "answerIndex": 1,
+          "explanation": "A data test query returns the rows that break the rule. Zero rows means every row satisfies the rule, so the test passes.",
+          "difficulty": "medium",
+          "tags": [
+            "testing"
+          ]
+        },
+        {
+          "id": "q-adv-6",
+          "type": "mcq",
+          "prompt": "What does predicate pushdown do for a columnar Parquet scan?",
+          "options": [
+            "Compresses the output rows",
+            "Skips row groups whose min-max statistics cannot match the filter",
+            "Copies the data into memory twice",
+            "Sorts the result before returning it"
+          ],
+          "answerIndex": 1,
+          "explanation": "Each row group stores min and max values per column. If the filter range cannot overlap a group's range, the reader skips that group without reading its pages.",
+          "difficulty": "medium",
+          "tags": [
+            "performance"
+          ]
+        },
+        {
+          "id": "q-adv-7",
+          "type": "scenario",
+          "prompt": "One customer holds 80% of all rows in an orders table. A join on customer_id leaves seven workers idle while one worker takes minutes. What is this problem called and what helps?",
+          "options": [
+            "Bloom filter; add more JSON files",
+            "Skew; re-key, split the hot key, or pre-aggregate it",
+            "Latency; move the job to a faster laptop",
+            "Compression; switch off dictionary encoding"
+          ],
+          "answerIndex": 1,
+          "explanation": "Uneven key distribution is skew. Parallel workers cannot help when one key dominates, so you spread the key, pre-aggregate it, or salt the hot key.",
+          "difficulty": "hard",
+          "tags": [
+            "performance",
+            "parallelism"
+          ]
+        },
+        {
+          "id": "q-adv-8",
+          "type": "scenario",
+          "prompt": "A dashboard shows 9-hour-old data because a partner file has not arrived, but the pipeline run reports success with zero rows. Which signal should alert the on-call engineer?",
+          "options": [
+            "CPU usage of the scheduler",
+            "Data freshness lag above the 2-hour threshold, linked to the run id",
+            "The number of open browser tabs",
+            "The count of log lines in the whole week"
+          ],
+          "answerIndex": 1,
+          "explanation": "The run succeeded technically but the data is stale. Alert on the symptom that matters, data lag, with the run id so logs and lineage lead to the cause.",
+          "difficulty": "medium",
+          "tags": [
+            "observability"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "q-deep",
+      "tier": "deep",
+      "title": "Deep Tier Check",
+      "moduleIds": [
+        "d1-storage-and-execution-internals",
+        "d2-transactional-loads-and-idempotency",
+        "d3-streaming-etl-and-cdc-internals",
+        "d4-schema-evolution-and-lineage",
+        "d5-building-an-elt-engine"
+      ],
+      "questions": [
+        {
+          "id": "q-deep-1",
+          "type": "mcq",
+          "prompt": "Where does a Parquet reader find the list of row groups, encodings, and min-max statistics?",
+          "options": [
+            "In the first page of the first column",
+            "In the file footer",
+            "In a separate catalog table only",
+            "Inside each string value"
+          ],
+          "answerIndex": 1,
+          "explanation": "The footer sits at the end of the file and lists every column chunk with its encoding and statistics. Readers open the footer first to plan which pages to read.",
+          "difficulty": "medium",
+          "tags": [
+            "parquet",
+            "storage"
+          ]
+        },
+        {
+          "id": "q-deep-2",
+          "type": "mcq",
+          "prompt": "Why can an analytical SQL engine beat a hand-written row loop on the same data?",
+          "options": [
+            "It uses fewer files per query",
+            "It processes values in vectors and removes per-row overhead",
+            "It skips the WHERE clause",
+            "It stores all rows in strings"
+          ],
+          "answerIndex": 1,
+          "explanation": "Vectorized execution runs tight loops over arrays of values, often 2,048 at a time. That lets the compiler generate fast code and hides branch and call costs that dominate row-by-row loops.",
+          "difficulty": "medium",
+          "tags": [
+            "execution"
+          ]
+        },
+        {
+          "id": "q-deep-3",
+          "type": "scenario",
+          "prompt": "A load writes new Parquet files, then the process crashes before the table metadata pointer moves to a new snapshot. What do readers see, and what happens on retry?",
+          "options": [
+            "Readers see half of the new files; no retry is needed",
+            "Readers see the old snapshot; the orphan files are ignored and a retry commits a new snapshot",
+            "The table is corrupted and must be rebuilt from backups",
+            "Readers see the new files because Parquet files are atomic"
+          ],
+          "answerIndex": 1,
+          "explanation": "The commit point is the metadata swap. Until the pointer moves, the old snapshot is the current table. The new files are orphans that cleanup can remove, and a retry builds a fresh snapshot.",
+          "difficulty": "hard",
+          "tags": [
+            "transactions",
+            "iceberg"
+          ]
+        },
+        {
+          "id": "q-deep-4",
+          "type": "code-output",
+          "prompt": "The sink wrote 300 rows and committed its data, but the acknowledgment to the task runner was lost, so the task runs again with the same 300 rows. The write is MERGE keyed on order_id. What is the row count after the retry?",
+          "options": [
+            "600 rows, because MERGE always inserts",
+            "300 rows, because matched keys are updated instead of inserted again",
+            "0 rows, because MERGE deletes duplicates",
+            "The query fails because a key matches twice"
+          ],
+          "answerIndex": 1,
+          "explanation": "With a unique key and a deterministic source, the second MERGE updates the same 300 rows to the same values. This is effectively-once delivery.",
+          "difficulty": "medium",
+          "tags": [
+            "idempotency",
+            "transactions"
+          ]
+        },
+        {
+          "id": "q-deep-5",
+          "type": "mcq",
+          "prompt": "A stream window covers 12:00 to 12:05 with a 10-minute watermark bound. An event stamped 12:03 arrives when the current watermark is 12:07. What happens to the event?",
+          "options": [
+            "It reopens the 12:00 window and changes the result",
+            "It is dropped as late and can be counted in a metric or side output",
+            "It crashes the stream processor",
+            "It creates a new window at 12:03"
+          ],
+          "answerIndex": 1,
+          "explanation": "A watermark of 12:07 promises the engine will not accept events older than 12:07 for closed windows. The event at 12:03 is behind the watermark, so it is dropped or routed to a side output.",
+          "difficulty": "hard",
+          "tags": [
+            "streaming",
+            "watermarks"
+          ]
+        },
+        {
+          "id": "q-deep-6",
+          "type": "mcq",
+          "prompt": "Which change keeps an Avro schema backward compatible?",
+          "options": [
+            "Removing a required field",
+            "Adding a field that has a default value",
+            "Changing a field type from int to string",
+            "Renaming a field with no alias"
+          ],
+          "answerIndex": 1,
+          "explanation": "Backward compatibility means a new reader can read old data. Old data lacks the new field, so the reader resolves it from the default. A default is what makes the addition safe.",
+          "difficulty": "medium",
+          "tags": [
+            "schema"
+          ]
+        },
+        {
+          "id": "q-deep-7",
+          "type": "mcq",
+          "prompt": "How does Iceberg keep old Parquet files readable after a column rename?",
+          "options": [
+            "It rewrites every Parquet file",
+            "It tracks columns by numeric field id in the table metadata and files",
+            "It asks readers to guess the new name",
+            "It copies all rows into a single CSV"
+          ],
+          "answerIndex": 1,
+          "explanation": "Parquet files store field ids, and Iceberg metadata maps ids to current names. A rename changes only the metadata, so no data file is rewritten.",
+          "difficulty": "medium",
+          "tags": [
+            "schema",
+            "iceberg"
+          ]
+        },
+        {
+          "id": "q-deep-8",
+          "type": "scenario",
+          "prompt": "A mini ELT engine runs all four models on every invocation even when only one SQL file changed. Which missing component fixes that with the smallest change?",
+          "options": [
+            "A fingerprint state store that skips models whose SQL and input hashes are unchanged",
+            "A bigger DuckDB thread count",
+            "A second warehouse database",
+            "A new cron entry"
+          ],
+          "answerIndex": 0,
+          "explanation": "Fingerprints of SQL and upstream inputs tell the engine which models changed. Skipping unchanged models is the same idea as dbt State, and it needs no cluster or schedule change.",
+          "difficulty": "medium",
+          "tags": [
+            "engine"
+          ]
+        }
+      ]
+    }
+  ]
+}

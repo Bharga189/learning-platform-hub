@@ -1,0 +1,855 @@
+{
+  "id": "deep",
+  "title": "Deep — JVM and Platform Internals",
+  "level": 3,
+  "summary": "After this tier you can explain what the JVM does to your class files, read a garbage-collection log, diagnose a stalled thread, and use the modern platform APIs that replace reflection, JNI, and hand-written concurrency.",
+  "assumes": "You write Java 17+ code with streams, records, and virtual threads, and you have used a profiler at least once.",
+  "modules": [
+    {
+      "id": "d1-class-loading-bytecode-and-jit",
+      "title": "Class Loading, Bytecode, and the JIT",
+      "plainSummary": "Your source code becomes class files that the JVM loads, checks, and then compiles to machine code while the program runs.",
+      "analogy": "A class file is a recipe card that the JVM reads, checks against the kitchen rules, and then rewrites into a faster form the first time the dish is ordered. The comparison stops at caching: the JVM can throw away the fast version and go back to the recipe.",
+      "estimatedMinutes": 22,
+      "tags": ["jvm", "bytecode", "jit", "classloading"],
+      "explanation": [
+        {
+          "type": "p",
+          "text": "`javac` does not produce machine code. It produces class files: instructions for the JVM instruction set, plus a constant pool of names and literals. Loading and running those files is a separate chain of steps, and every step has a cost and a failure mode."
+        },
+        {
+          "type": "h",
+          "text": "Loading, linking, initializing"
+        },
+        {
+          "type": "p",
+          "text": "Loading finds the bytes. Linking then does three jobs: verification checks that the bytecode obeys the type rules, preparation allocates and zeroes static fields, and resolution turns symbolic names in the constant pool into direct references. Initialization runs the static initializer (`<clinit>`), and it happens only once, on first active use."
+        },
+        {
+          "type": "code",
+          "lang": "java",
+          "caption": "Initialization is lazy and happens once",
+          "code": "class Config {\n    static final int SIZE = 32;          // compile-time constant: no init needed\n    static final List<String> NAMES =\n            List.of(\"a\", \"b\");           // runs <clinit> on first access\n    static { System.out.println(\"init\"); }\n}\n\nSystem.out.println(Config.SIZE);   // prints nothing: inlined constant\nSystem.out.println(Config.NAMES);  // prints \"init\" once, then the list"
+        },
+        {
+          "type": "p",
+          "text": "Class loaders form a tree. The bootstrap loader loads `java.base`; the platform loader loads modules such as `java.sql`; the application loader reads the class path. Each loader asks its parent first and only defines a class when the parent cannot. Two classes with the same name loaded by different loader instances are different types, and a cast between them throws `ClassCastException`."
+        },
+        {
+          "type": "code",
+          "lang": "java",
+          "caption": "Print the loader chain for one class",
+          "code": "Class<?> c = java.sql.Driver.class;\nfor (ClassLoader l = c.getClassLoader(); l != null; l = l.getParent()) {\n    System.out.println(l.getName());\n}\n// platform  ->  null (bootstrap is not a Java object in most builds)"
+        },
+        {
+          "type": "h",
+          "text": "Reading the bytecode"
+        },
+        {
+          "type": "p",
+          "text": "`javap -c` disassembles a class. The operand stack is the key idea: almost every instruction pushes or pops values. `invokedynamic` is the one to watch, because lambdas, string concatenation, and records all use it."
+        },
+        {
+          "type": "code",
+          "lang": "bash",
+          "caption": "See what javac emitted for one method",
+          "linux": "javap -c -p build/classes/java/main/App.class",
+          "windows": "javap -c -p build\\classes\\java\\main\\App.class"
+        },
+        {
+          "type": "h",
+          "text": "Tiered compilation"
+        },
+        {
+          "type": "p",
+          "text": "The JIT starts interpreting and counts invocations. A method that runs often is compiled by C1 with quick, cheap optimizations; a hot loop is compiled by C2 with inlining, escape analysis, and loop unrolling. When an assumption breaks, for example a new class makes a call site polymorphic, the JVM deoptimizes: it returns to the interpreter and recompiles later."
+        },
+        {
+          "type": "list",
+          "ordered": false,
+          "items": [
+            "`-Xint` runs interpreted only — useful to prove a timing difference is compilation.",
+            "`-XX:+PrintCompilation` logs each compilation and deoptimization.",
+            "`-XX:CompileThreshold` changes how soon C2 engages (tiered mode usually ignores it).",
+            "`-Xlog:class+load` shows which loader defined each class and from where."
+          ]
+        },
+        {
+          "type": "callout",
+          "variant": "warning",
+          "text": "A microbenchmark without warm-up measures the interpreter, not your code. Use JMH, or at minimum run long enough that the JIT has compiled the hot path before you time anything."
+        },
+        {
+          "type": "callout",
+          "variant": "info",
+          "text": "JDK 25 ships an ahead-of-time cache for loaded classes (JEP 483). `-XX:AOTCache` records startup work from a training run, and later runs start faster. It caches class loading and linking, not your data."
+        }
+      ],
+      "diagram": {
+        "engine": "animated-svg",
+        "title": "From source file to compiled machine code",
+        "caption": "Each stage can fail or be skipped; only the last one makes code fast.",
+        "steps": [
+          { "label": "Compile", "detail": "javac writes a class file with a constant pool and stack-based bytecode." },
+          { "label": "Load", "detail": "A class loader finds the bytes and asks the parent loaders first." },
+          { "label": "Verify", "detail": "The verifier proves the bytecode cannot break type rules or the operand stack." },
+          { "label": "Initialize", "detail": "Static fields get their values and <clinit> runs once." },
+          { "label": "Interpret", "detail": "The first calls run in the interpreter and increment invocation counters." },
+          { "label": "JIT", "detail": "C1 then C2 compile hot methods; deoptimization sends them back when assumptions break." }
+        ],
+        "staticFrame": "Compile → Load → Verify → Initialize → Interpret → C1 → C2, with a return arrow from C2 to Interpret."
+      },
+      "examples": [
+        {
+          "title": "Force a class to initialize and show it happens once",
+          "lang": "java",
+          "explain": "`Class.forName` triggers initialization, while a reference to a compile-time constant does not.",
+          "code": "public class InitProbe {\n    static { System.out.println(\"InitProbe loaded\"); }\n    public static void main(String[] args) throws Exception {\n        Class.forName(\"InitProbe\");   // already initializing: prints nothing extra\n        Class.forName(\"java.util.ArrayList\");   // prints nothing: no static init side effect\n        System.out.println(\"done\");\n    }\n}",
+          "output": "InitProbe loaded\ndone"
+        },
+        {
+          "title": "Watch a method get compiled",
+          "lang": "bash",
+          "explain": "The trailing `%` marks an OSR compilation: a loop that is already running when it gets hot.",
+          "linux": "java -XX:+PrintCompilation Loop.java 2>&1 | head -20",
+          "windows": "java -XX:+PrintCompilation Loop.java 2>&1 | Select-Object -First 20"
+        }
+      ],
+      "terminal": {
+        "welcome": "Inspect classes and compilation on a JDK 25 install. Output is simulated; nothing runs on your machine.",
+        "cwd": { "linux": "~/java-lab", "windows": "C:\\Users\\learner\\java-lab" },
+        "commands": [
+          {
+            "name": "java -version",
+            "description": "Print the runtime version.",
+            "linux": "java -version",
+            "windows": "java -version",
+            "output": "openjdk version \"25.0.1\" 2025-10-21 LTS\nOpenJDK Runtime Environment (build 25.0.1+8-LTS)\nOpenJDK 64-Bit Server VM (build 25.0.1+8-LTS, mixed mode, sharing)"
+          },
+          {
+            "name": "javap -c -p Hello.class",
+            "description": "Disassemble the class, including private members.",
+            "linux": "javac Hello.java && javap -c -p Hello.class",
+            "windows": "javac Hello.java; javap -c -p Hello.class",
+            "output": "Compiled from \"Hello.java\"\nclass Hello {\n  Hello();\n    Code:\n       0: aload_0\n       1: invokespecial #1  // Method java/lang/Object.\"<init>\":()V\n       4: return\n\n  public static void main(java.lang.String[]);\n    Code:\n       0: getstatic     #7  // Field java/lang/System.out:Ljava/io/PrintStream;\n       3: ldc           #13 // String Hello\n       5: invokevirtual #15 // Method java/io/PrintStream.println:(Ljava/lang/String;)V\n       8: return\n}"
+          },
+          {
+            "name": "java -Xlog:class+load=info Hello",
+            "description": "Log which class loader defined each class.",
+            "linux": "java -Xlog:class+load=info Hello",
+            "windows": "java -Xlog:class+load=info Hello",
+            "output": "[0.012s][info][class,load] java.lang.Object source: shared objects file\n[0.038s][info][class,load] Hello source: file:/home/learner/java-lab/\n[0.041s][info][class,load] java.lang.System$2 source: shared objects file"
+          },
+          {
+            "name": "java -XX:+PrintCompilation Loop.java",
+            "description": "Show methods as the JIT compiles them.",
+            "linux": "java -XX:+PrintCompilation Loop.java",
+            "windows": "java -XX:+PrintCompilation Loop.java",
+            "output": "    121   46       3       Loop::sum (20 bytes)\n    143   47       4       Loop::sum (20 bytes)\n    158   48 %     4       Loop::main @ 5 (35 bytes)   made not entrant",
+            "note": "The `%` entry is an on-stack replacement; `made not entrant` means the code was deoptimized."
+          },
+          {
+            "name": "java --list-modules",
+            "description": "List the modules in this JDK image.",
+            "linux": "java --list-modules | head -5",
+            "windows": "java --list-modules | Select-Object -First 5",
+            "output": "java.base@25.0.1\njava.compiler@25.0.1\njava.datatransfer@25.0.1\njava.desktop@25.0.1\njava.instrument@25.0.1"
+          }
+        ]
+      },
+      "useCases": {
+        "good": [
+          "Startup tuning for short-lived CLI tools and serverless handlers",
+          "Diagnosing `ClassNotFoundException` and `NoSuchMethodError` at deployment",
+          "Understanding why a library behaves differently in two containers"
+        ],
+        "avoid": [
+          {
+            "when": "A timing claim is based on one run in a fresh JVM",
+            "instead": "JMH with warm-up iterations and forked runs",
+            "why": "Single-run numbers measure interpretation and class loading, not steady-state code."
+          },
+          {
+            "when": "You want to speed up code that has not been profiled",
+            "instead": "Take a JFR profile or a sampling profile first",
+            "why": "Manual micro-optimization usually targets code that is not hot."
+          }
+        ]
+      },
+      "alternatives": {
+        "baseline": "HotSpot C2 JIT",
+        "rows": [
+          {
+            "approach": "GraalVM native image",
+            "pros": ["Instant start, low memory", "No JIT warm-up"],
+            "cons": ["Closed-world build must see every path", "Reflection needs configuration"],
+            "performance": "Fast start, sometimes lower peak throughput",
+            "ecosystem": "Good for servers and CLIs, weaker for dynamic frameworks",
+            "bestFor": "Serverless and command-line tools"
+          },
+          {
+            "approach": "OpenJ9 (shared classes, AOT)",
+            "pros": ["Low footprint", "Fast repeat starts with class sharing"],
+            "cons": ["Different tuning flags", "Smaller community"],
+            "performance": "Lower peak throughput than C2 on many workloads",
+            "ecosystem": "Mature, strong in IBM stacks",
+            "bestFor": "Memory-constrained containers"
+          },
+          {
+            "approach": "Ahead-of-time cache on HotSpot (JDK 25)",
+            "pros": ["Keeps the normal JIT", "No new binary format"],
+            "cons": ["Only caches startup work", "Training run must match the deployment"],
+            "performance": "Shorter startup, same steady state",
+            "ecosystem": "New in JDK 25",
+            "bestFor": "Services that must start quickly without giving up the JIT"
+          }
+        ]
+      },
+      "references": [
+        {
+          "title": "JVM Specification, chapter 5: Loading, Linking, and Initializing",
+          "url": "https://docs.oracle.com/javase/specs/jvms/se25/html/jvms-5.html",
+          "kind": "spec"
+        },
+        {
+          "title": "JEP 483: Ahead-of-Time Class Loading & Linking",
+          "url": "https://openjdk.org/jeps/483",
+          "kind": "spec"
+        },
+        {
+          "title": "HotSpot Glossary of VM options",
+          "url": "https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html",
+          "kind": "official"
+        },
+        {
+          "title": "Java Language and Virtual Machine Specifications, SE 25",
+          "url": "https://docs.oracle.com/javase/specs/",
+          "kind": "spec"
+        }
+      ]
+    },
+    {
+      "id": "d2-memory-and-garbage-collection",
+      "title": "Memory, Garbage Collection, and Profiling",
+      "plainSummary": "The JVM splits memory into regions it manages, and a garbage collector frees objects that your program can no longer reach.",
+      "analogy": "The heap is a shared office where you can leave papers and never clean up yourself. A cleaner walks through a few times a day and throws away everything nobody can still reach. The comparison stops at cost: cleaning pauses the whole office for a moment, and the pause is what you tune.",
+      "estimatedMinutes": 23,
+      "tags": ["gc", "memory", "jfr", "tuning"],
+      "explanation": [
+        {
+          "type": "p",
+          "text": "An object lives on the heap. References come from the stack, static fields, and other objects. The collector starts from roots (thread stacks, statics, JNI handles, monitor objects) and marks everything reachable. Everything else is garbage. Java does not use reference counting, so cycles are collected too."
+        },
+        {
+          "type": "h",
+          "text": "The regions you actually tune"
+        },
+        {
+          "type": "list",
+          "ordered": false,
+          "items": [
+            "Young generation (eden plus survivor spaces): new objects, collected often and cheaply.",
+            "Old generation: objects that survived several young collections.",
+            "Metaspace: class metadata, outside the heap, bounded by `-XX:MaxMetaspaceSize`.",
+            "Code cache: JIT-compiled code; a full cache silently drops back to the interpreter.",
+            "Direct buffers: native memory from `ByteBuffer.allocateDirect` and `MemorySegment`."
+          ]
+        },
+        {
+          "type": "p",
+          "text": "G1 is the default in modern JDKs. It splits the heap into equal regions and collects the ones with the most garbage first, aiming to hit `-XX:MaxGCPauseMillis`. ZGC and Shenandoah are concurrent collectors that keep pauses under about a millisecond even on very large heaps, at the cost of some throughput."
+        },
+        {
+          "type": "code",
+          "lang": "bash",
+          "caption": "Turn on GC logging and keep it readable",
+          "linux": "java -Xlog:gc*:file=gc.log:time,uptime,level,tags -XX:+HeapDumpOnOutOfMemoryError -jar app.jar",
+          "windows": "java -Xlog:gc*:file=gc.log:time,uptime,level,tags -XX:+HeapDumpOnOutOfMemoryError -jar app.jar"
+        },
+        {
+          "type": "p",
+          "text": "Read the log for three things: the pause time per collection, the heap before and after each collection (did it actually shrink?), and the frequency. If the heap after collection keeps rising, you have a leak or a cache with no bound. If pauses are long but the heap shrinks, the collector needs tuning, not the code."
+        },
+        {
+          "type": "h",
+          "text": "Flight Recorder instead of guessing"
+        },
+        {
+          "type": "p",
+          "text": "JDK Flight Recorder (JFR) is built into the JDK. It records allocation samples, GC pauses, thread states, and lock contention with low overhead, and `jcmd` can start it on a running process."
+        },
+        {
+          "type": "code",
+          "lang": "bash",
+          "caption": "Record 60 seconds of a running JVM and write a heap histogram",
+          "linux": "jcmd 4711 JFR.start duration=60s filename=rec.jfr\njcmd 4711 GC.class_histogram",
+          "windows": "jcmd 4711 JFR.start duration=60s filename=rec.jfr\njcmd 4711 GC.class_histogram"
+        },
+        {
+          "type": "callout",
+          "variant": "warning",
+          "text": "`-Xmx` must leave room for the JVM itself. In a container, the JVM reads the cgroup limit and defaults the heap to about a quarter of it, but native memory (metaspace, threads, direct buffers, code cache) lives outside the heap. A container killed with exit code 137 is usually the OOM killer, not a Java `OutOfMemoryError`."
+        },
+        {
+          "type": "callout",
+          "variant": "info",
+          "text": "JDK 25 includes compact object headers (JEP 519). A 64-bit class pointer shrinks to 32 bits inside the mark word, so small objects take less heap. It is a product feature; verify that your monitoring and any pointer-poking agent supports it before you rely on the layout."
+        }
+      ],
+      "diagram": {
+        "engine": "animated-svg",
+        "title": "Allocation, promotion, and collection",
+        "caption": "Most objects die in eden; survivors move up and older regions get collected less often.",
+        "steps": [
+          { "label": "Allocate", "detail": "A new object lands in a thread-local allocation buffer inside eden." },
+          { "label": "Young GC", "detail": "Reachable eden objects are copied to a survivor space; the rest is reclaimed in one step." },
+          { "label": "Promote", "detail": "Objects that survive enough young collections move to old-generation regions." },
+          { "label": "Mixed GC", "detail": "G1 collects the old regions with the most garbage, inside the pause target." },
+          { "label": "Concurrent mark", "detail": "ZGC and Shenandoah mark and relocate while the application runs, keeping pauses short." }
+        ],
+        "staticFrame": "Eden → Survivor → Old → Mixed collection, with a concurrent-mark lane for ZGC."
+      },
+      "examples": [
+        {
+          "title": "A bounded cache instead of an unbounded map",
+          "lang": "java",
+          "explain": "`LinkedHashMap` with `removeEldestEntry` gives you a fixed ceiling without a third-party library.",
+          "code": "import java.util.LinkedHashMap;\nimport java.util.Map;\n\npublic final class BoundedCache<K, V> extends LinkedHashMap<K, V> {\n    private final int maxEntries;\n\n    public BoundedCache(int maxEntries) {\n        super(16, 0.75f, true);          // access-order\n        this.maxEntries = maxEntries;\n    }\n\n    @Override\n    protected boolean removeEldestEntry(Map.Entry<K, V> eldest) {\n        return size() > maxEntries;\n    }\n}",
+          "output": "Size stays at or below maxEntries; the least recently used entry is dropped."
+        },
+        {
+          "title": "Show that finalizers and cleaners are the wrong fix",
+          "lang": "java",
+          "explain": "A finalizer delays reclamation by at least one cycle and can resurrect the object. Use `Cleaner` only as a backstop for native resources, and close resources explicitly.",
+          "code": "try (var in = Files.newInputStream(path)) {\n    in.transferTo(out);\n}   // closed here, before GC is involved at all",
+          "output": "The file handle is released at the end of the block, not whenever the collector runs."
+        }
+      ],
+      "terminal": {
+        "welcome": "Inspect heap and GC behavior with JDK tools. Output is simulated.",
+        "cwd": { "linux": "~/java-lab/app", "windows": "C:\\Users\\learner\\java-lab\\app" },
+        "commands": [
+          {
+            "name": "jps -l",
+            "description": "List running Java processes and their main classes.",
+            "linux": "jps -l",
+            "windows": "jps -l",
+            "output": "4711 com.example.notesd.Server\n4890 jdk.jcmd/sun.tools.jps.Jps"
+          },
+          {
+            "name": "jcmd 4711 VM.flags",
+            "description": "Show the flags the process is actually running with.",
+            "linux": "jcmd 4711 VM.flags",
+            "windows": "jcmd 4711 VM.flags",
+            "output": "4711:\n-XX:CICompilerCount=4 -XX:ConcGCThreads=2 -XX:G1HeapRegionSize=4194304 -XX:InitialHeapSize=1073741824 -XX:MaxHeapSize=4294967296 -XX:+UseG1GC"
+          },
+          {
+            "name": "jstat -gc 4711 1000 3",
+            "description": "Print three GC statistic samples, one per second.",
+            "linux": "jstat -gc 4711 1000 3",
+            "windows": "jstat -gc 4711 1000 3",
+            "output": " S0C    S1C    S0U    S1U      EC       EU        OC         OU       MC     MU    CCSC   CCSU   YGC     YGCT    FGC    FGCT    CGC    CGCT     GCT\n 1024   1024    0.0  512.0  16384.0  8192.0   32768.0    12048.5   5120.0 4800.2 768.0  640.1      7    0.031   0      0.000   0      0.000    0.031"
+          },
+          {
+            "name": "jcmd 4711 GC.heap_info",
+            "description": "Show heap usage by region and collector.",
+            "linux": "jcmd 4711 GC.heap_info",
+            "windows": "jcmd 4711 GC.heap_info",
+            "output": "4711:\n garbage-first heap   total 4096K, used 1536K [0x0000000700000000, 0x0000000740000000)\n  region size 4096K, 1 young (4096K), 0 survivors (0K)\n Metaspace       used 21440K, committed 21824K, reserved 1114112K"
+          },
+          {
+            "name": "jcmd 4711 GC.heap_dump /tmp/notes.hprof",
+            "description": "Write a heap dump for offline analysis.",
+            "linux": "jcmd 4711 GC.heap_dump /tmp/notes.hprof",
+            "windows": "jcmd 4711 GC.heap_dump C:\\Temp\\notes.hprof",
+            "output": "Heap dump file created [214748364 bytes in 0.842 secs]",
+            "note": "Heap dumps are large and can contain personal data. Delete them after analysis."
+          }
+        ]
+      },
+      "useCases": {
+        "good": [
+          "Explaining a rising old-generation occupancy on a long-running service",
+          "Sizing `-Xmx` against a container memory limit",
+          "Finding a cache that never evicts"
+        ],
+        "avoid": [
+          {
+            "when": "You are choosing a collector for a short batch job",
+            "instead": "Keep the default G1 and measure once",
+            "why": "Concurrent collectors trade throughput; a batch job gains nothing from low pauses."
+          },
+          {
+            "when": "The heap is small and the process is restarted often",
+            "instead": "Fix the startup path or use an AOT cache",
+            "why": "GC tuning changes steady-state behavior and cannot fix cold-start cost."
+          }
+        ]
+      },
+      "alternatives": {
+        "baseline": "G1 (default)",
+        "rows": [
+          {
+            "approach": "ZGC",
+            "pros": ["Sub-millisecond pauses", "Scales to very large heaps"],
+            "cons": ["Lower throughput than G1 on small heaps", "More memory for barriers and metadata"],
+            "performance": "Excellent tail latency, slightly lower peak throughput",
+            "ecosystem": "Production-ready since JDK 15, generational since 21",
+            "bestFor": "Large heaps where p99 latency matters"
+          },
+          {
+            "approach": "Parallel GC",
+            "pros": ["Highest throughput on batch work", "Simple behavior"],
+            "cons": ["Full stop-the-world pauses can be seconds"],
+            "performance": "Best raw throughput",
+            "ecosystem": "Mature, still a good default for batch jobs",
+            "bestFor": "Offline data processing"
+          },
+          {
+            "approach": "Shenandoah",
+            "pros": ["Low pauses", "Works on smaller heaps too"],
+            "cons": ["Third-party build in some distributions", "Extra barrier cost"],
+            "performance": "Low pauses, throughput between G1 and ZGC",
+            "ecosystem": "Widely available in OpenJDK builds",
+            "bestFor": "Latency-sensitive services that cannot use ZGC"
+          }
+        ]
+      },
+      "references": [
+        {
+          "title": "HotSpot Virtual Machine Garbage Collection Tuning Guide (JDK 25)",
+          "url": "https://docs.oracle.com/en/java/javase/25/gctuning/",
+          "kind": "official"
+        },
+        {
+          "title": "JEP 439: Generational ZGC",
+          "url": "https://openjdk.org/jeps/439",
+          "kind": "spec"
+        },
+        {
+          "title": "JEP 519: Compact Object Headers",
+          "url": "https://openjdk.org/jeps/519",
+          "kind": "spec"
+        },
+        {
+          "title": "JFR: Java Flight Recorder runtime guide",
+          "url": "https://docs.oracle.com/javacomponents/jmc-5-5/jfr-runtime-guide/about.htm",
+          "kind": "official"
+        }
+      ]
+    },
+    {
+      "id": "d3-concurrency-internals",
+      "title": "Concurrency Internals: Memory Model, Executors, Virtual Threads",
+      "plainSummary": "The JVM defines when one thread sees another thread's writes, and the libraries build locks, pools, and virtual threads on top of that rule.",
+      "analogy": "The Java memory model is a contract about shared notebooks: only certain events force a page to be copied between desks. Without the contract, two people read different versions of the same page. The comparison stops at timing: the model promises ordering, not speed.",
+      "estimatedMinutes": 24,
+      "tags": ["concurrency", "jmm", "virtual-threads", "executors"],
+      "explanation": [
+        {
+          "type": "p",
+          "text": "Threads share the heap but not registers or caches. The Java Memory Model (JMM) defines a happens-before relation: a write that happens-before a read is guaranteed visible. Without such an edge, a reader may see a stale value forever, not just briefly."
+        },
+        {
+          "type": "list",
+          "ordered": false,
+          "items": [
+            "Program order within one thread.",
+            "Unlock happens-before a later lock on the same monitor.",
+            "A write to a `volatile` field happens-before every later read of it.",
+            "`Thread.start()` happens-before the new thread's first action; `join()` happens-before code after it.",
+            "Actions in `java.util.concurrent` follow the same rules (queues, executors, atomics)."
+          ]
+        },
+        {
+          "type": "code",
+          "lang": "java",
+          "caption": "Why a plain boolean flag can hang",
+          "code": "class Worker extends Thread {\n    boolean stop;                 // broken: no visibility guarantee\n    volatile boolean stopSafe;    // correct\n\n    public void run() {\n        while (!stopSafe) { /* do work */ }\n    }\n}\n// The JIT may hoist the plain field read out of the loop: the thread\n// never observes the write, and the loop never ends."
+        },
+        {
+          "type": "h",
+          "text": "Locks are built from atomics"
+        },
+        {
+          "type": "p",
+          "text": "`AbstractQueuedSynchronizer` (AQS) is the base of `ReentrantLock`, `Semaphore`, `CountDownLatch`, and `ReentrantReadWriteLock`. It keeps one `volatile int state` and a queue of parked threads. `compareAndSet` changes state without a lock; losers park and are unparked by the releasing thread. That is why an uncontended `ReentrantLock` costs about the same as a `synchronized` block."
+        },
+        {
+          "type": "code",
+          "lang": "java",
+          "caption": "The core of a spin-free lock, in one line",
+          "code": "if (state.compareAndSet(0, 1)) return;   // acquired\n// otherwise enqueue, park, and wait for an unpark"
+        },
+        {
+          "type": "h",
+          "text": "Platform threads, pools, and virtual threads"
+        },
+        {
+          "type": "p",
+          "text": "A platform thread is an operating-system thread: about one megabyte of stack and an expensive context switch. A pool reuses them, which works well for CPU-bound tasks. Blocking tasks hold a thread idle, and pool sizing becomes a guess."
+        },
+        {
+          "type": "p",
+          "text": "A virtual thread is scheduled by the JVM onto a small carrier pool. When it blocks on I/O or a `LockSupport.park`, it unmounts from its carrier and frees it, then continues later. Thousands of virtual threads can run on a handful of carriers, so write blocking code and let the runtime scale it."
+        },
+        {
+          "type": "code",
+          "lang": "java",
+          "caption": "One virtual thread per request",
+          "code": "try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {\n    for (var request : requests) {\n        executor.submit(() -> handle(request));   // blocking calls are fine\n    }\n}   // close() waits for all tasks, then returns"
+        },
+        {
+          "type": "callout",
+          "variant": "warning",
+          "text": "Do not pool virtual threads. Each task gets a fresh one; a fixed pool defeats the scheduler. Also avoid `ThreadLocal` caches sized per thread, because a million virtual threads means a million copies. Use `ScopedValue` for request context."
+        },
+        {
+          "type": "callout",
+          "variant": "info",
+          "text": "Before JDK 24, a virtual thread that blocked inside a `synchronized` block stayed pinned to its carrier. JEP 491 fixed that, so most ordinary blocking code now unmounts. Native calls and some `Object.wait` uses can still pin; JFR reports pinning events."
+        }
+      ],
+      "diagram": {
+        "engine": "animated-svg",
+        "title": "A virtual thread unmounting from a carrier",
+        "caption": "The carrier is a platform thread; the virtual thread's stack moves to the heap while it waits.",
+        "steps": [
+          { "label": "Mount", "detail": "The scheduler picks an idle carrier and copies the virtual thread's stack onto it." },
+          { "label": "Run", "detail": "The virtual thread executes on the carrier like a normal thread." },
+          { "label": "Block", "detail": "A socket read has no data, so the virtual thread yields and its stack is saved to the heap." },
+          { "label": "Reuse", "detail": "The freed carrier immediately runs another virtual thread." },
+          { "label": "Resume", "detail": "When the socket is ready, the virtual thread is queued and mounted again." }
+        ],
+        "staticFrame": "Carrier pool ↔ virtual thread states: Mounted → Blocked (stack on heap) → Runnable → Mounted."
+      },
+      "examples": [
+        {
+          "title": "ScopedValue instead of a request ThreadLocal",
+          "lang": "java",
+          "explain": "The binding is visible only inside the lambda and is inherited by child virtual threads, then discarded.",
+          "code": "import java.lang.ScopedValue;\n\npublic final class RequestContext {\n    public static final ScopedValue<String> REQUEST_ID = ScopedValue.newInstance();\n\n    public static void handle(String id, Runnable work) {\n        ScopedValue.where(REQUEST_ID, id).run(work);\n    }\n}",
+          "output": "Inside handle, RequestContext.REQUEST_ID.get() returns id; outside it, get() throws."
+        },
+        {
+          "title": "Structured concurrency, still in preview",
+          "lang": "java",
+          "explain": "The parent waits for both children and cancels the sibling if one fails, so no task outlives its request.",
+          "code": "try (var scope = new StructuredTaskScope.ShutdownOnFailure()) {\n    var user = scope.fork(() -> users.find(id));\n    var orders = scope.fork(() -> orders.forUser(id));\n    scope.join().throwIfFailed();\n    return new Page(user.get(), orders.get());\n}",
+          "output": "Either both results are produced, or the first failure cancels the other subtask and is rethrown."
+        }
+      ],
+      "terminal": {
+        "welcome": "Observe threads and locks with JDK tools. Output is simulated.",
+        "cwd": { "linux": "~/java-lab/app", "windows": "C:\\Users\\learner\\java-lab\\app" },
+        "commands": [
+          {
+            "name": "jcmd 4711 Thread.print",
+            "description": "Dump all thread stacks, including virtual thread carriers.",
+            "linux": "jcmd 4711 Thread.print",
+            "windows": "jcmd 4711 Thread.print",
+            "output": "\"main\" #1 [1234] prio=5 os_prio=0 cpu=420.11ms elapsed=12.03s\n   java.lang.Thread.State: TIMED_WAITING (sleeping)\n        at java.base/java.lang.Thread.sleep(Native Method)\n\n\"VirtualThread-unmounted\" #24 virtual\n   java.lang.Thread.State: WAITING\n        at java.base/java.lang.Thread.yield(Thread.java:1247)"
+          },
+          {
+            "name": "jcmd 4711 JFR.start settings=profile",
+            "description": "Start a profile recording on the running JVM.",
+            "linux": "jcmd 4711 JFR.start settings=profile filename=concurrency.jfr",
+            "windows": "jcmd 4711 JFR.start settings=profile filename=concurrency.jfr",
+            "output": "Started recording 2. The result will be written to:\n\nconcurrency.jfr"
+          },
+          {
+            "name": "java -XX:ActiveProcessorCount=2 App",
+            "description": "Pretend the machine has two CPUs so the carrier pool stays small.",
+            "linux": "java -XX:ActiveProcessorCount=2 App",
+            "windows": "java -XX:ActiveProcessorCount=2 App",
+            "output": "(no output: the JVM sizes ForkJoinPool and GC threads for 2 CPUs)"
+          },
+          {
+            "name": "jcmd 4711 JFR.view jdk.JavaMonitorEnter",
+            "description": "List monitor contention events from the running recording.",
+            "linux": "jcmd 4711 JFR.view jdk.JavaMonitorEnter",
+            "windows": "jcmd 4711 JFR.view jdk.JavaMonitorEnter",
+            "output": "jdk.JavaMonitorEnter\n\nStart Time  Duration  Monitor Class   Thread\n12:04:11    3.41 ms   com.example.Cache  worker-3\n12:04:12    1.02 ms   com.example.Cache  worker-7"
+          }
+        ]
+      },
+      "useCases": {
+        "good": [
+          "I/O-heavy services that need tens of thousands of concurrent requests",
+          "Replacing a fixed thread pool whose size was chosen by trial and error",
+          "Explaining a visibility bug that only appears on one machine"
+        ],
+        "avoid": [
+          {
+            "when": "The work is CPU-bound arithmetic",
+            "instead": "A fixed pool sized to available processors",
+            "why": "Virtual threads do not add CPU cores, and the scheduler adds a small overhead."
+          },
+          {
+            "when": "A library caches per-thread state in a large map",
+            "instead": "Fix the library usage or use `ScopedValue`",
+            "why": "One thread per task multiplies every per-thread cache and can exhaust memory."
+          }
+        ]
+      },
+      "alternatives": {
+        "baseline": "Virtual threads (JDK 21+)",
+        "rows": [
+          {
+            "approach": "Platform thread pool",
+            "pros": ["Predictable resource use", "Simple to reason about for CPU work"],
+            "cons": ["Sizing is guesswork", "Blocking wastes a thread"],
+            "performance": "Best for CPU-bound tasks",
+            "ecosystem": "Universal",
+            "bestFor": "Frameworks not yet updated for virtual threads"
+          },
+          {
+            "approach": "Reactive streams (Project Reactor, RxJava)",
+            "pros": ["No blocking, few threads", "Back-pressure built in"],
+            "cons": ["Stack traces lose meaning", "Debugging requires new mental models"],
+            "performance": "Lowest memory per connection",
+            "ecosystem": "Mature, wide server support",
+            "bestFor": "Teams already fluent in reactive composition"
+          },
+          {
+            "approach": "Actor and Fibers from Kotlin or Scala",
+            "pros": ["Ergonomic syntax", "Rich ecosystem"],
+            "cons": ["Another language", "Interop costs at boundaries"],
+            "performance": "Comparable on the JVM",
+            "ecosystem": "Strong in Kotlin services",
+            "bestFor": "Projects that already use the language"
+          }
+        ]
+      },
+      "references": [
+        {
+          "title": "JEP 444: Virtual Threads",
+          "url": "https://openjdk.org/jeps/444",
+          "kind": "spec"
+        },
+        {
+          "title": "JEP 491: Synchronize Virtual Threads without Pinning",
+          "url": "https://openjdk.org/jeps/491",
+          "kind": "spec"
+        },
+        {
+          "title": "JEP 506: Scoped Values",
+          "url": "https://openjdk.org/jeps/506",
+          "kind": "spec"
+        },
+        {
+          "title": "Java Language Specification, chapter 17: Threads and Locks",
+          "url": "https://docs.oracle.com/javase/specs/jls/se25/html/jls-17.html",
+          "kind": "spec"
+        }
+      ]
+    },
+    {
+      "id": "d4-reflection-modules-and-ffm",
+      "title": "Reflection, Modules, and Foreign Memory",
+      "plainSummary": "The platform gives you safe ways to inspect classes, isolate code into modules, and use memory outside the Java heap without writing C.",
+      "analogy": "Reflection is looking at a building through a wired-glass window: you can see the shape but not change the wiring. The Foreign Function and Memory API is a door into the machine room, and the JVM keeps the key so it can still clean up. The comparison stops at safety: a bad memory access is a Java exception, not a process crash.",
+      "estimatedMinutes": 22,
+      "tags": ["reflection", "jpms", "ffm", "methodhandles"],
+      "explanation": [
+        {
+          "type": "p",
+          "text": "Reflection is the old, powerful, slow path: `Class.getDeclaredMethod`, `setAccessible`, `invoke`. It still works, but since Java 9 strong encapsulation hides JDK internals unless you open them explicitly, and since Java 17 the platform refuses illegal deep reflection."
+        },
+        {
+          "type": "code",
+          "lang": "java",
+          "caption": "Reflection that respects encapsulation",
+          "code": "Class<?> type = Class.forName(\"com.example.Plugin\");\nvar ctor = type.getDeclaredConstructor();\nvar instance = ctor.newInstance();\nvar method = type.getMethod(\"run\");\nmethod.invoke(instance);   // public members: no setAccessible needed"
+        },
+        {
+          "type": "p",
+          "text": "Method handles are the modern replacement inside the JDK and in frameworks. `findVirtual`, `findStatic`, and `findConstructor` give you a `MethodHandle` that can be bound, composed with `MethodHandles.lookup()`, and inlined by the JIT. `VarHandle` adds volatile and atomic access to fields and array elements."
+        },
+        {
+          "type": "code",
+          "lang": "java",
+          "caption": "A VarHandle gives you a volatile field without the field",
+          "code": "import java.lang.invoke.MethodHandles;\nimport java.lang.invoke.VarHandle;\n\npublic final class Counter {\n    private volatile int value;\n    private static final VarHandle VALUE;\n\n    static {\n        try {\n            VALUE = MethodHandles.lookup().findVarHandle(Counter.class, \"value\", int.class);\n        } catch (ReflectiveOperationException e) {\n            throw new ExceptionInInitializerError(e);\n        }\n    }\n\n    public boolean compareAndSet(int expected, int update) {\n        return VALUE.compareAndSet(this, expected, update);\n    }\n}",
+          "output": "compareAndSet is atomic and visible to other threads, with no synchronized block."
+        },
+        {
+          "type": "h",
+          "text": "Modules as an API boundary"
+        },
+        {
+          "type": "p",
+          "text": "A `module-info.java` declares what a module exports and what it needs. The JDK itself is modular, which is why `jlink` can build a runtime image with only the modules you use."
+        },
+        {
+          "type": "code",
+          "lang": "java",
+          "caption": "A small module declaration",
+          "code": "module com.example.notes {\n    requires java.net.http;\n    exports com.example.notes.api;\n    provides com.example.plugin.Plugin with com.example.notes.internal.NotesPlugin;\n}"
+        },
+        {
+          "type": "p",
+          "text": "JNI is not gone, but it is no longer the default way to call native code. The Foreign Function and Memory API (final in Java 22) lets you call C functions and work with off-heap memory from Java. `MemorySegment` replaces `sun.misc.Unsafe`; the segment carries its bounds, and the arena decides when it is freed, so a wrong offset throws `IndexOutOfBoundsException` instead of corrupting memory."
+        },
+        {
+          "type": "code",
+          "lang": "java",
+          "caption": "Call strlen without JNI",
+          "code": "import java.lang.foreign.*;\nimport java.lang.foreign.ValueLayout;\n\nimport static java.lang.foreign.Linker.Option.*;\n\npublic class Strlen {\n    public static void main(String[] args) throws Throwable {\n        Linker linker = Linker.nativeLinker();\n        var lookup = linker.defaultLookup();\n        var address = lookup.find(\"strlen\").orElseThrow();\n        var strlen = linker.downcallHandle(address,\n                FunctionDescriptor.of(ValueLayout.JAVA_LONG, ValueLayout.ADDRESS));\n\n        try (Arena arena = Arena.ofConfined()) {\n            MemorySegment text = arena.allocateFrom(\"hello\");\n            long len = (long) strlen.invoke(text);\n            System.out.println(len);   // 5\n        }\n    }\n}",
+          "output": "5"
+        },
+        {
+          "type": "callout",
+          "variant": "warning",
+          "text": "A call through a downcall handle trusts the C function's signature. A wrong `FunctionDescriptor` now corrupts memory without a warning. Check the header and keep the declaration next to a test that calls the real library."
+        },
+        {
+          "type": "callout",
+          "variant": "info",
+          "text": "`--enable-preview` changes between releases and a class file compiled with it will not run on another JDK version. Keep preview features out of shared build artifacts; JDK 25 uses them for structured concurrency and primitive patterns, not for FFM."
+        }
+      ],
+      "diagram": {
+        "engine": "animated-svg",
+        "title": "A call from Java to a C function",
+        "caption": "The linker builds a stub; the arena owns the memory and frees it deterministically.",
+        "steps": [
+          { "label": "Declare", "detail": "You describe the C signature once with a FunctionDescriptor." },
+          { "label": "Lookup", "detail": "The default lookup finds strlen in the process's loaded symbols." },
+          { "label": "Bind", "detail": "The linker creates a downcall handle and an optimized stub." },
+          { "label": "Allocate", "detail": "An arena allocates an off-heap segment and copies the string in." },
+          { "label": "Invoke", "detail": "Java calls the stub; the C function reads the segment's memory." },
+          { "label": "Close", "detail": "The arena is closed, the memory is freed at once, and the segment becomes unusable." }
+        ],
+        "staticFrame": "Java segment → linker stub → C function, with an arena that owns the memory lifetime."
+      },
+      "examples": [
+        {
+          "title": "Check what a module exports at run time",
+          "lang": "java",
+          "explain": "`Module` is a runtime object, so you can log the boundary instead of guessing it.",
+          "code": "Module m = String.class.getModule();\nSystem.out.println(m.getName());\nSystem.out.println(m.getPackages().size());\nSystem.out.println(m.isExported(\"java.lang\"));   // true",
+          "output": "java.base\n652\ntrue"
+        },
+        {
+          "title": "Describe a runtime image with jlink",
+          "lang": "bash",
+          "explain": "The image contains `java.base` plus the HTTP client, and nothing else. It starts faster and is far smaller than a full JDK.",
+          "linux": "jlink --add-modules java.base,java.net.http --strip-debug --no-man-pages --output notes-runtime",
+          "windows": "jlink --add-modules java.base,java.net.http --strip-debug --no-man-pages --output notes-runtime"
+        }
+      ],
+      "terminal": {
+        "welcome": "Explore modules and native interop with the JDK tools. Output is simulated.",
+        "cwd": { "linux": "~/java-lab/notes", "windows": "C:\\Users\\learner\\java-lab\\notes" },
+        "commands": [
+          {
+            "name": "jdeps --module-path lib --print-module-deps",
+            "description": "Compute the modules an application needs.",
+            "linux": "jdeps --print-module-deps --multi-release 25 build/notes.jar",
+            "windows": "jdeps --print-module-deps --multi-release 25 build\\notes.jar",
+            "output": "java.base,java.logging,java.net.http"
+          },
+          {
+            "name": "java --describe-module com.example.notes",
+            "description": "Show a module's requires, exports, and services.",
+            "linux": "java --describe-module com.example.notes --module-path mods",
+            "windows": "java --describe-module com.example.notes --module-path mods",
+            "output": "com.example.notes file:mods/com.example.notes-1.0.jar\nrequires java.base mandated\nrequires java.net.http\nprovides com.example.plugin.Plugin with com.example.notes.internal.NotesPlugin\nexports com.example.notes.api"
+          },
+          {
+            "name": "jlink --output runtime",
+            "description": "Build a small runtime image for the application.",
+            "linux": "jlink --add-modules java.base,java.net.http --strip-debug --no-man-pages --output runtime",
+            "windows": "jlink --add-modules java.base,java.net.http --strip-debug --no-man-pages --output runtime",
+            "output": "Warning: The resulting runtime image only includes modules listed.\n(no further output on success)"
+          },
+          {
+            "name": "java --add-opens",
+            "description": "Open a package for deep reflection as a temporary migration step.",
+            "linux": "java --add-opens java.base/java.lang=com.example.notes com.example.notes.Main",
+            "windows": "java --add-opens java.base/java.lang=com.example.notes com.example.notes.Main",
+            "output": "warning: java.lang is open to com.example.notes; remove the flag after migration\nnotes started"
+          },
+          {
+            "name": "jextract --source",
+            "description": "Generate Java bindings from a C header.",
+            "linux": "jextract --source --output generated -t notes.native -l sqlite3 /usr/include/sqlite3.h",
+            "windows": "jextract --source --output generated -t notes.native -l sqlite3 C:\\sqlite\\sqlite3.h",
+            "output": "WARNING: Using incubator modules: jdk.incubator.clang\nParsing /usr/include/sqlite3.h\n(no further output: classes are written to generated/)"
+          }
+        ]
+      },
+      "useCases": {
+        "good": [
+          "Calling a C library with no JNI build step",
+          "Building a small runtime image for a CLI tool",
+          "Frameworks that inspect annotations at startup"
+        ],
+        "avoid": [
+          {
+            "when": "You are deciding a normal class boundary",
+            "instead": "A plain interface and a constructor",
+            "why": "Reflection moves errors from compile time to run time for no gain."
+          },
+          {
+            "when": "You want shared off-heap memory between threads",
+            "instead": "`Arena.ofShared()` and immutable segments, or the heap",
+            "why": "A confined arena's memory must not be touched from another thread."
+          }
+        ]
+      },
+      "alternatives": {
+        "baseline": "Reflection",
+        "rows": [
+          {
+            "approach": "Method handles and VarHandle",
+            "pros": ["JIT-inlinable", "Checked at lookup time", "Fine-grained atomic access"],
+            "cons": ["More setup code", "Lookup can throw at run time"],
+            "performance": "Close to direct calls after warm-up",
+            "ecosystem": "Used by the JDK and major frameworks",
+            "bestFor": "Hot paths that must stay dynamic"
+          },
+          {
+            "approach": "Annotation processing / code generation",
+            "pros": ["Failures at compile time", "No runtime lookup cost"],
+            "cons": ["Extra build step", "Generated code to read"],
+            "performance": "Fastest at run time",
+            "ecosystem": "Mature (Dagger, MapStruct, AutoService)",
+            "bestFor": "Stable APIs that change rarely"
+          },
+          {
+            "approach": "JNI with a native library",
+            "pros": ["Maximum control and speed", "Access to all C libraries"],
+            "cons": ["Unsafe by default", "Build per platform", "JVM crash if a pointer is wrong"],
+            "performance": "Best raw call cost, worst safety",
+            "ecosystem": "Legacy integration",
+            "bestFor": "Existing native code you cannot change"
+          }
+        ]
+      },
+      "references": [
+        {
+          "title": "JEP 454: Foreign Function and Memory API",
+          "url": "https://openjdk.org/jeps/454",
+          "kind": "spec"
+        },
+        {
+          "title": "JEP 484: Class-File API",
+          "url": "https://openjdk.org/jeps/484",
+          "kind": "spec"
+        },
+        {
+          "title": "The Java Module System: JPMS in practice",
+          "url": "https://openjdk.org/projects/jigsaw/",
+          "kind": "official"
+        },
+        {
+          "title": "Package java.lang.invoke",
+          "url": "https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/invoke/package-summary.html",
+          "kind": "official"
+        }
+      ]
+    }
+  ]
+}

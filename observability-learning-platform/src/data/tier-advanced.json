@@ -1,0 +1,1103 @@
+{
+  "meta": {
+    "topic": "Microservices Observability and Logging",
+    "slug": "observability",
+    "versions": "Logs, metrics and traces with OpenTelemetry 1.x; Prometheus 2.x; Loki 3.x; Tempo 2.x; Jaeger 1.x; Fluent Bit 3.x; Elasticsearch/OpenSearch 8.x",
+    "generatedAt": "2026-12-12"
+  },
+  "tiers": [
+    {
+      "id": "advanced",
+      "label": "Advanced",
+      "tagline": "Logging approaches compared, pipelines, tooling, OpenTelemetry, and the context choice guide.",
+      "modules": [
+        {
+          "id": "a1-logging-approaches-compared",
+          "title": "Logging approaches compared: text, JSON, events, audit",
+          "category": "logging",
+          "plainSummary": "Teams log in different ways. The right way depends on who reads the log, how long it must live, and what the law requires.",
+          "analogy": "Think of four notebooks: a diary (text), a form (JSON), a receipt book (events), and a stamped register (audit). Each answers different questions. The limit: using a diary where the law needs a register fails an audit.",
+          "estimatedMinutes": 15,
+          "tags": [
+            "logging approaches",
+            "audit",
+            "events"
+          ],
+          "explanation": [
+            {
+              "type": "p",
+              "text": "Logging approach means the shape, destination, and owner of log records. Four approaches cover most systems. Many teams mix two."
+            },
+            {
+              "type": "h",
+              "text": "1. Text logs to stdout"
+            },
+            {
+              "type": "p",
+              "text": "Human lines, collected by the platform. Best for small teams and local debugging. Weak at scale: no reliable fields."
+            },
+            {
+              "type": "h",
+              "text": "2. Structured JSON to a log store"
+            },
+            {
+              "type": "p",
+              "text": "Fields indexed by service, level, trace_id. Best default for microservices. Costs storage and needs a shared field contract."
+            },
+            {
+              "type": "h",
+              "text": "3. Domain events as logs"
+            },
+            {
+              "type": "p",
+              "text": "Business facts: OrderPlaced, PaymentFailed. Events use event sourcing stores or Kafka. They rebuild state, so treat them as data, not debug text. Exactly-once handling and schema evolution matter."
+            },
+            {
+              "type": "h",
+              "text": "4. Audit logs"
+            },
+            {
+              "type": "p",
+              "text": "Who did what, when, before/after. Append-only, tamper-evident, often legally required (finance, health). Never sample or drop audit records. Store separately with retention rules."
+            },
+            {
+              "type": "callout",
+              "variant": "warning",
+              "text": "Sampling debug logs is fine. Sampling audit logs is a compliance fault. Decide the approach per record type, not per service."
+            },
+            {
+              "type": "code",
+              "lang": "json",
+              "caption": "Same payment failure, four shapes",
+              "code": "text:  ERROR payment_failed order=8841\njson:  {\"level\":\"ERROR\",\"event\":\"payment_failed\",\"order\":\"8841\"}\nevent: {\"type\":\"PaymentFailed\",\"order\":\"8841\",\"reason\":\"bank_timeout\",\"at\":\"...\"}\naudit:{\"actor\":\"clerk7\",\"action\":\"payment.retry\",\"order\":\"8841\",\"before\":2,\"after\":3}",
+              "note": "Four readers, four shapes, one failure."
+            }
+          ],
+          "diagram": {
+            "engine": "animated-svg",
+            "title": "Four notebooks, four readers",
+            "caption": "Text for humans, JSON for search, events for state, audit for proof.",
+            "steps": [
+              {
+                "label": "1. Human debug",
+                "detail": "Text or JSON, fast to read."
+              },
+              {
+                "label": "2. Team search",
+                "detail": "JSON fields filter in seconds."
+              },
+              {
+                "label": "3. State rebuild",
+                "detail": "Events replay to rebuild orders."
+              },
+              {
+                "label": "4. Legal proof",
+                "detail": "Audit chain proves who changed what."
+              }
+            ],
+            "staticFrame": "four shapes -> four stores -> four questions answered"
+          },
+          "examples": [
+            {
+              "title": "Kafka event record",
+              "lang": "json",
+              "code": "{\"type\":\"PaymentFailed\",\"v\":2,\"order\":\"8841\",\"reason\":\"bank_timeout\"}",
+              "explain": "Version the schema. Consumers handle v1 and v2.",
+              "output": "Replays rebuild order state"
+            },
+            {
+              "title": "Audit append with hash chain",
+              "lang": "text",
+              "code": "prev=9f2a record actor=clerk7 action=retry hash=41bc",
+              "explain": "Each record hashes the previous. Tampering breaks the chain.",
+              "output": "Audit verifier passes"
+            }
+          ],
+          "useCases": {
+            "good": [
+              "Operators search faults daily (JSON).",
+              "Finance or health rules demand proof (audit, separate store).",
+              "State must rebuild after loss (events)."
+            ],
+            "avoid": [
+              {
+                "when": "You use events as debug logs",
+                "instead": "Separate debug JSON from domain events",
+                "why": "Events carry retention and schema duties."
+              },
+              {
+                "when": "You keep audit in the app log store",
+                "instead": "Dedicated append-only store",
+                "why": "App admins could edit history."
+              }
+            ]
+          },
+          "alternatives": {
+            "baseline": "One text log for everything",
+            "rows": [
+              {
+                "approach": "Text stdout",
+                "pros": [
+                  "Humans first"
+                ],
+                "cons": [
+                  "Fields unreliable at scale"
+                ],
+                "performance": "Low",
+                "ecosystem": "Any platform",
+                "bestFor": "Local and tiny services"
+              },
+              {
+                "approach": "Structured JSON to store",
+                "pros": [
+                  "Searchable, joins traces"
+                ],
+                "cons": [
+                  "Storage cost, field discipline"
+                ],
+                "performance": "Medium",
+                "ecosystem": "Loki, OpenSearch, CloudWatch",
+                "bestFor": "Default for services"
+              },
+              {
+                "approach": "Domain events (Kafka/store)",
+                "pros": [
+                  "Rebuildable truth"
+                ],
+                "cons": [
+                  "Schema and ordering work"
+                ],
+                "performance": "Medium",
+                "ecosystem": "Kafka, EventStoreDB",
+                "bestFor": "Event-driven systems"
+              },
+              {
+                "approach": "Audit log (separate)",
+                "pros": [
+                  "Legal proof, tamper-evident"
+                ],
+                "cons": [
+                  "Strict retention, no sampling"
+                ],
+                "performance": "Medium",
+                "ecosystem": "Immutable object lock, dedicated DB",
+                "bestFor": "Regulated actions"
+              }
+            ]
+          },
+          "references": [
+            {
+              "title": "OpenTelemetry logs",
+              "url": "https://opentelemetry.io/docs/concepts/signals/logs/",
+              "kind": "docs"
+            },
+            {
+              "title": "NIST SP 800-92 log management",
+              "url": "https://csrc.nist.gov/pubs/sp/800/92/r2/upd2/final",
+              "kind": "docs"
+            },
+            {
+              "title": "OpenTelemetry logs",
+              "url": "https://opentelemetry.io/docs/concepts/signals/logs/",
+              "kind": "docs"
+            }
+          ],
+          "terminal": {
+            "welcome": "Approach comparison practice.",
+            "cwd": {
+              "linux": "~/shop",
+              "windows": "C:\\shop"
+            },
+            "commands": [
+              {
+                "name": "diff <(jq -c . text.log) json.log | head",
+                "description": "diff <(jq -c . text.log) json.log | head",
+                "linux": "Compare-Objects (Get-Content text.log) (Get-Content json.log) | Select-Object -First 10",
+                "windows": "JSON: fields parse cleanly at 1M lines/min",
+                "output": "Forms beat paragraphs at scale."
+              },
+              {
+                "name": "sha256sum audit.log",
+                "description": "sha256sum audit.log",
+                "linux": "Get-FileHash audit.log -Algorithm SHA256",
+                "windows": "9f2a... audit chain head intact",
+                "output": "Hash proves no silent edits."
+              },
+              {
+                "name": "echo done",
+                "description": "echo done",
+                "linux": "echo done",
+                "windows": "done",
+                "output": "Simulator only."
+              }
+            ]
+          }
+        },
+        {
+          "id": "a2-log-pipelines-and-stores",
+          "title": "Log pipelines and stores: agents, collectors, Loki vs Elasticsearch",
+          "category": "logging",
+          "plainSummary": "A pipeline moves logs from the app to a store. Loki indexes labels only; Elasticsearch indexes full text. That one choice drives cost and speed.",
+          "analogy": "Think of a post room. One clerk files envelopes by country only (labels); another reads every letter (full text). The limit: reading every letter is slow and expensive at millions per day.",
+          "estimatedMinutes": 14,
+          "tags": [
+            "pipeline",
+            "loki",
+            "elasticsearch",
+            "fluent bit"
+          ],
+          "explanation": [
+            {
+              "type": "p",
+              "text": "Pipeline stages: app writes stdout, agent or collector ships it, store indexes it, query reads it. Agents: Fluent Bit (fast, small), Vector, Grafana Alloy, Filebeat. Cloud options exist per provider."
+            },
+            {
+              "type": "h",
+              "text": "Loki model"
+            },
+            {
+              "type": "p",
+              "text": "Grafana Loki stores compressed chunks and indexes labels only (service, namespace, level). Text search scans chunks. Cheap at huge volume. Queries need labels first."
+            },
+            {
+              "type": "h",
+              "text": "Elasticsearch / OpenSearch model"
+            },
+            {
+              "type": "p",
+              "text": "Full-text inverted index (a word-to-documents map). Fast arbitrary search and aggregations. Heavy CPU and RAM. Cost rises with cardinality (many distinct field values)."
+            },
+            {
+              "type": "h",
+              "text": "Managed middle"
+            },
+            {
+              "type": "p",
+              "text": "CloudWatch Logs, Azure Log Analytics, Stackdriver. Less ops, price per GB ingested. Good for small teams, pricey at high volume, lock-in risk."
+            },
+            {
+              "type": "callout",
+              "variant": "tip",
+              "text": "Rule: start Loki or managed when volume climbs and queries are label-led. Choose OpenSearch when analysts run full-text and aggregation questions daily."
+            },
+            {
+              "type": "code",
+              "lang": "yaml",
+              "caption": "Fluent Bit tail to Loki (sketch)",
+              "code": "pipeline:\n  inputs:  tail /var/log/containers/*.log\n  filters: kubernetes metadata + JSON parse\n  outputs: loki https://loki:3100/loki/api/v1/push",
+              "note": "One config ships every container stdout."
+            }
+          ],
+          "diagram": {
+            "engine": "animated-svg",
+            "title": "Ship, index, search",
+            "caption": "Agent collects, store indexes by labels or words, query returns lines.",
+            "steps": [
+              {
+                "label": "1. App stdout",
+                "detail": "JSON lines leave the process."
+              },
+              {
+                "label": "2. Collector enriches",
+                "detail": "Adds pod, namespace, trace fields."
+              },
+              {
+                "label": "3. Store indexes",
+                "detail": "Labels (Loki) or words (OpenSearch)."
+              },
+              {
+                "label": "4. Query answers",
+                "detail": "Filter then grep, or full-text search."
+              }
+            ],
+            "staticFrame": "stdout -> Fluent Bit -> Loki/OpenSearch -> Grafana/Kibana"
+          },
+          "examples": [
+            {
+              "title": "Loki label query",
+              "lang": "text",
+              "code": "{service=\"orders\", level=\"ERROR\"} |= \"payment_failed\"",
+              "explain": "Labels first, stream filter second. Fast and cheap.",
+              "output": "3 lines from 40 GB"
+            },
+            {
+              "title": "OpenSearch DSL sketch",
+              "lang": "json",
+              "code": "{\"query\":{\"bool\":{\"must\":[{\"term\":{\"service\":\"orders\"}},{\"match\":{\"message\":\"payment_failed\"}}]}}}",
+              "explain": "Term on fields, match on text.",
+              "output": "Aggregations by reason follow"
+            }
+          ],
+          "useCases": {
+            "good": [
+              "Volume is high and queries start from service/time (Loki).",
+              "Analysts need free text and aggregations (OpenSearch)."
+            ],
+            "avoid": [
+              {
+                "when": "You index every field including user ids",
+                "instead": "Keep cardinality low; ids in body not labels",
+                "why": "Index explodes in size."
+              },
+              {
+                "when": "You ship raw files with no enrichment",
+                "instead": "Collector adds k8s metadata",
+                "why": "Orphan lines lack service context."
+              }
+            ]
+          },
+          "alternatives": {
+            "baseline": "scp log files to one server",
+            "rows": [
+              {
+                "approach": "Loki (+ Tempo/Grafana)",
+                "pros": [
+                  "Cheap labels, one stack with metrics"
+                ],
+                "cons": [
+                  "Full-text search slower"
+                ],
+                "performance": "Low CPU, high disk",
+                "ecosystem": "Grafana, Prometheus community",
+                "bestFor": "Label-led queries, big volume"
+              },
+              {
+                "approach": "OpenSearch / Elasticsearch",
+                "pros": [
+                  "Full text + aggregations"
+                ],
+                "cons": [
+                  "RAM/CPU heavy"
+                ],
+                "performance": "High",
+                "ecosystem": "Elastic, AWS OpenSearch",
+                "bestFor": "Log analytics, SIEM-like needs"
+              },
+              {
+                "approach": "Managed cloud logs",
+                "pros": [
+                  "Zero ops"
+                ],
+                "cons": [
+                  "Per-GB bill, lock-in"
+                ],
+                "performance": "None",
+                "ecosystem": "CloudWatch, Azure Monitor",
+                "bestFor": "Small teams, low volume"
+              },
+              {
+                "approach": "Plain files + grep",
+                "pros": [
+                  "Zero setup"
+                ],
+                "cons": [
+                  "No scale, no retention"
+                ],
+                "performance": "Low",
+                "ecosystem": "Local disk",
+                "bestFor": "Dev only"
+              }
+            ]
+          },
+          "references": [
+            {
+              "title": "Grafana Loki documentation",
+              "url": "https://grafana.com/docs/loki/latest/",
+              "kind": "docs"
+            },
+            {
+              "title": "Fluent Bit documentation",
+              "url": "https://docs.fluentbit.io/",
+              "kind": "docs"
+            },
+            {
+              "title": "Elasticsearch documentation",
+              "url": "https://www.elastic.co/docs",
+              "kind": "docs"
+            },
+            {
+              "title": "Grafana Loki documentation",
+              "url": "https://grafana.com/docs/loki/latest/",
+              "kind": "docs"
+            }
+          ],
+          "terminal": {
+            "welcome": "Pipeline practice.",
+            "cwd": {
+              "linux": "~/shop",
+              "windows": "C:\\shop"
+            },
+            "commands": [
+              {
+                "name": "kubectl logs deploy/orders --tail=20",
+                "description": "kubectl logs deploy/orders --tail=20",
+                "linux": "kubectl logs deploy/orders --tail=20",
+                "windows": "JSON lines with pod and trace_id fields",
+                "output": "Kubernetes ships stdout to the collector."
+              },
+              {
+                "name": "curl -G -s localhost:3100/loki/api/v1/query_range --data-urlencode 'query={service=\"orders\"}'",
+                "description": "curl -G -s localhost:3100/loki/api/v1/query_range --data-urlencode 'query={service=\"orders\"}'",
+                "linux": "curl.exe -G -s localhost:3100/loki/api/v1/query_range --data-urlencode 'query={service=\"orders\"}'",
+                "windows": "streams returned with ERROR lines",
+                "output": "Label query hits the index first."
+              },
+              {
+                "name": "echo done",
+                "description": "echo done",
+                "linux": "echo done",
+                "windows": "done",
+                "output": "Simulator only."
+              }
+            ]
+          }
+        },
+        {
+          "id": "a3-metrics-and-tracing-tooling",
+          "title": "Metrics and tracing tooling: Prometheus, Tempo, Jaeger, APM",
+          "category": "metrics",
+          "plainSummary": "Prometheus pulls metrics, Tempo stores traces by id, Jaeger shows waterfalls, and APM vendors sell the bundle. Pick by query style and bill.",
+          "analogy": "Think of a hospital chart. Vitals stream to a monitor (metrics), one operation produces a detailed film (trace), and a premium service sells both with a doctor on call (APM). The limit: you pay for the film only when needed.",
+          "estimatedMinutes": 14,
+          "tags": [
+            "prometheus",
+            "tempo",
+            "jaeger",
+            "apm"
+          ],
+          "explanation": [
+            {
+              "type": "p",
+              "text": "Prometheus model: pull-based scrape every 15 s, time-series DB, PromQL query language. Remote write sends to Thanos/Mimir for scale and long retention."
+            },
+            {
+              "type": "h",
+              "text": "Trace backends"
+            },
+            {
+              "type": "list",
+              "ordered": false,
+              "items": [
+                "Tempo: stores by trace id, cheap object storage, query needs id or traceql. Pairs with Loki/Grafana.",
+                "Jaeger: search by service/operation, good during incidents. Storage via Elasticsearch/Cassandra.",
+                "X-Ray / cloud APM: managed, tied to one cloud.",
+                "Honeycomb style: wide events, high-cardinality search, SaaS bill."
+              ]
+            },
+            {
+              "type": "h",
+              "text": "APM bundles"
+            },
+            {
+              "type": "p",
+              "text": "Datadog, New Relic, Dynatrace, Sentry. Agents or OTel exporters, dashboards, alerts, profiling. Fast start, per-host/per-GB pricing. Watch the bill at scale."
+            },
+            {
+              "type": "callout",
+              "variant": "warning",
+              "text": "Sampling decides cost. Head sampling (decide at start) drops 99% early. Tail sampling (decide at end, keep errors) keeps the interesting traces. See d3."
+            },
+            {
+              "type": "code",
+              "lang": "text",
+              "caption": "PromQL burn query",
+              "code": "sum(rate(http_errors_total{service=\"orders\"}[5m])) / sum(rate(http_requests_total{service=\"orders\"}[5m]))",
+              "note": "Error ratio over five minutes. Alert at 2% for 1h = fast burn."
+            }
+          ],
+          "diagram": {
+            "engine": "animated-svg",
+            "title": "Pull metrics, push traces",
+            "caption": "Scraper pulls numbers, services push spans, backends answer different questions.",
+            "steps": [
+              {
+                "label": "1. Scrape",
+                "detail": "Prometheus pulls /metrics every 15 s."
+              },
+              {
+                "label": "2. Push spans",
+                "detail": "OTel SDK batches spans to collector."
+              },
+              {
+                "label": "3. Store",
+                "detail": "Tempo by id; Jaeger by service/tags."
+              },
+              {
+                "label": "4. Query",
+                "detail": "PromQL for trends, waterfall for one request."
+              }
+            ],
+            "staticFrame": "Prometheus pull + OTel push -> Grafana/Jaeger views"
+          },
+          "examples": [
+            {
+              "title": "OTel collector batch",
+              "lang": "yaml",
+              "code": "processors: [batch] exporters: [otlp/tempo]",
+              "explain": "Collector buffers and forwards spans.",
+              "output": "No app code talks to backend direct"
+            },
+            {
+              "title": "PromQL in one line",
+              "lang": "text",
+              "code": "histogram_quantile(0.95, rate(http_duration_bucket[5m]))",
+              "explain": "p95 latency from buckets.",
+              "output": "p95 = 0.42s"
+            }
+          ],
+          "useCases": {
+            "good": [
+              "You need cheap, self-hosted metrics (Prometheus).",
+              "You want one-id trace lookup at scale (Tempo).",
+              "You cannot staff a platform team (managed APM)."
+            ],
+            "avoid": [
+              {
+                "when": "You buy APM per host at 500 hosts with no sampling plan",
+                "instead": "Cap with OTel collector sampling",
+                "why": "Bill becomes the incident."
+              },
+              {
+                "when": "You store traces by service search at huge span rate",
+                "instead": "Id-first store + log correlation",
+                "why": "Search backends melt."
+              }
+            ]
+          },
+          "alternatives": {
+            "baseline": "One vendor for everything by default",
+            "rows": [
+              {
+                "approach": "Prometheus + Grafana (metrics)",
+                "pros": [
+                  "Open, cheap, PromQL standard"
+                ],
+                "cons": [
+                  "You run upgrades and HA"
+                ],
+                "performance": "Low-Med",
+                "ecosystem": "Prometheus, Thanos, Mimir",
+                "bestFor": "Default metrics"
+              },
+              {
+                "approach": "Tempo traces",
+                "pros": [
+                  "Object storage, very cheap at scale"
+                ],
+                "cons": [
+                  "Needs trace id from logs"
+                ],
+                "performance": "Low",
+                "ecosystem": "Grafana Tempo",
+                "bestFor": "Log-linked incidents"
+              },
+              {
+                "approach": "Jaeger traces",
+                "pros": [
+                  "Service/operation search"
+                ],
+                "cons": [
+                  "Storage backend cost"
+                ],
+                "performance": "Medium",
+                "ecosystem": "Jaeger + ES/Cassandra",
+                "bestFor": "Incident-led debugging"
+              },
+              {
+                "approach": "APM SaaS bundle",
+                "pros": [
+                  "Fast, support included"
+                ],
+                "cons": [
+                  "Per-GB/host bill, lock-in"
+                ],
+                "performance": "High variable",
+                "ecosystem": "Datadog, New Relic, Dynatrace",
+                "bestFor": "Small teams, fast start"
+              }
+            ]
+          },
+          "references": [
+            {
+              "title": "Prometheus documentation",
+              "url": "https://prometheus.io/docs/",
+              "kind": "docs"
+            },
+            {
+              "title": "Grafana Tempo documentation",
+              "url": "https://grafana.com/docs/tempo/latest/",
+              "kind": "docs"
+            },
+            {
+              "title": "Jaeger documentation",
+              "url": "https://www.jaegertracing.io/docs/",
+              "kind": "docs"
+            },
+            {
+              "title": "Prometheus documentation",
+              "url": "https://prometheus.io/docs/",
+              "kind": "docs"
+            }
+          ],
+          "terminal": {
+            "welcome": "Tooling practice.",
+            "cwd": {
+              "linux": "~/shop",
+              "windows": "C:\\shop"
+            },
+            "commands": [
+              {
+                "name": "curl -s localhost:9090/api/v1/query?query=up",
+                "description": "curl -s localhost:9090/api/v1/query?query=up",
+                "linux": "curl.exe -s 'localhost:9090/api/v1/query?query=up'",
+                "windows": "1 = instance orders up 3m",
+                "output": "Query the scraper target health."
+              },
+              {
+                "name": "tempo-cli query trace-id 4f2a",
+                "description": "tempo-cli query trace-id 4f2a",
+                "linux": "tempo-cli query trace-id 4f2a",
+                "windows": "trace found: 3 spans, 1 error",
+                "output": "Id lookup is the fast path."
+              },
+              {
+                "name": "echo done",
+                "description": "echo done",
+                "linux": "echo done",
+                "windows": "done",
+                "output": "Simulator only."
+              }
+            ]
+          }
+        },
+        {
+          "id": "a4-opentelemetry-standard",
+          "title": "OpenTelemetry: one standard for logs, metrics, traces",
+          "category": "signals",
+          "plainSummary": "OpenTelemetry is the shared standard and libraries that emit logs, metrics, and traces in one format to any backend.",
+          "analogy": "Think of a universal plug. Every tool maker agrees the socket shape. The limit: the plug fits, but each socket still needs power wiring (collector config).",
+          "estimatedMinutes": 13,
+          "tags": [
+            "opentelemetry",
+            "collector",
+            "otel"
+          ],
+          "explanation": [
+            {
+              "type": "p",
+              "text": "OpenTelemetry (OTel) provides APIs, SDKs per language, semantic conventions (standard field names), and a collector that receives, processes, and exports signals."
+            },
+            {
+              "type": "h",
+              "text": "Collector pipeline"
+            },
+            {
+              "type": "list",
+              "ordered": false,
+              "items": [
+                "Receivers: OTLP, Jaeger, Prometheus scrape.",
+                "Processors: batch, attributes, sampling, resource enrichment.",
+                "Exporters: Loki, Tempo, Prometheus remote write, Jaeger, cloud."
+              ]
+            },
+            {
+              "type": "p",
+              "text": "Apps send OTLP to a local collector. The collector owns backend credentials and sampling policy. Swap backends by config, not code."
+            },
+            {
+              "type": "h",
+              "text": "Semantic conventions pay off"
+            },
+            {
+              "type": "p",
+              "text": "Standard names: http.request.method, db.system, error.type. Dashboards and queries become portable across services and languages."
+            },
+            {
+              "type": "callout",
+              "variant": "tip",
+              "text": "Start with auto-instrumentation for HTTP/DB libraries. Add manual spans only for business steps (place_order, reserve_stock)."
+            },
+            {
+              "type": "code",
+              "lang": "yaml",
+              "caption": "Collector: traces to Tempo, logs to Loki",
+              "code": "receivers: {otlp: {protocols: {grpc: {}, http: {}}}}\nprocessors: [batch, attributes]\nexporters: {otlp/tempo: {endpoint: tempo:4317}, loki: {endpoint: http://loki:3100}}\nservice: {pipelines: {traces: {receivers: [otlp], processors: [batch], exporters: [otlp/tempo]}}}",
+              "note": "One collector, two backends, zero app change."
+            }
+          ],
+          "diagram": {
+            "engine": "animated-svg",
+            "title": "Apps emit, collector routes",
+            "caption": "SDKs emit OTLP, collector enriches and samples, exporters deliver.",
+            "steps": [
+              {
+                "label": "1. SDK emits",
+                "detail": "App builds spans/logs/metrics."
+              },
+              {
+                "label": "2. Collector receives",
+                "detail": "OTLP on 4317/4318."
+              },
+              {
+                "label": "3. Process",
+                "detail": "Batch, add service/version, sample."
+              },
+              {
+                "label": "4. Export",
+                "detail": "Tempo, Loki, Prometheus at once."
+              }
+            ],
+            "staticFrame": "app SDK -> OTel collector -> backends"
+          },
+          "examples": [
+            {
+              "title": "Java agent zero-code",
+              "lang": "bash",
+              "code": "java -javaagent:otel.jar -jar orders.jar",
+              "explain": "Agent instruments servlet/JDBC/Kafka.",
+              "output": "Spans without code change"
+            },
+            {
+              "title": "Go manual span",
+              "lang": "go",
+              "code": "ctx, span := tracer.Start(ctx, \"reserve_stock\"); defer span.End()",
+              "explain": "Business step gets its own span.",
+              "output": "reserve_stock nests under handler"
+            }
+          ],
+          "useCases": {
+            "good": [
+              "Many languages, many backends: one standard.",
+              "You may switch vendor within a year."
+            ],
+            "avoid": [
+              {
+                "when": "You hand-roll vendor agents per service",
+                "instead": "OTel SDK + collector",
+                "why": "Agents lock formats and sampling in app code."
+              },
+              {
+                "when": "You skip semantic conventions",
+                "instead": "Adopt the standard names",
+                "why": "Every dashboard becomes bespoke."
+              }
+            ]
+          },
+          "alternatives": {
+            "baseline": "Vendor SDK per signal",
+            "rows": [
+              {
+                "approach": "OpenTelemetry + collector",
+                "pros": [
+                  "Portable, one pipeline"
+                ],
+                "cons": [
+                  "Collector needs ops care"
+                ],
+                "performance": "Low-Med",
+                "ecosystem": "OTel SDKs, Kafka/Jaeger receivers",
+                "bestFor": "Default for new systems"
+              },
+              {
+                "approach": "Vendor APM agents",
+                "pros": [
+                  "Fastest start"
+                ],
+                "cons": [
+                  "Lock-in, opaque"
+                ],
+                "performance": "Medium bill",
+                "ecosystem": "Datadog/New Relic agents",
+                "bestFor": "Proof of concept, tiny estate"
+              },
+              {
+                "approach": "Hand JSON + custom shipper",
+                "pros": [
+                  "Full control"
+                ],
+                "cons": [
+                  "You own parsing/schema drift"
+                ],
+                "performance": "Medium",
+                "ecosystem": "Your scripts",
+                "bestFor": "Embedded/edge niches"
+              }
+            ]
+          },
+          "references": [
+            {
+              "title": "OpenTelemetry documentation",
+              "url": "https://opentelemetry.io/docs/",
+              "kind": "docs"
+            },
+            {
+              "title": "OTel collector reference",
+              "url": "https://opentelemetry.io/docs/collector/",
+              "kind": "docs"
+            },
+            {
+              "title": "OpenTelemetry documentation",
+              "url": "https://opentelemetry.io/docs/",
+              "kind": "docs"
+            }
+          ],
+          "terminal": {
+            "welcome": "OTel practice.",
+            "cwd": {
+              "linux": "~/shop",
+              "windows": "C:\\shop"
+            },
+            "commands": [
+              {
+                "name": "otelcol-contrib validate --config collector.yaml",
+                "description": "otelcol-contrib validate --config collector.yaml",
+                "linux": "otelcol-contrib validate --config collector.yaml",
+                "windows": "config accepted: 3 pipelines",
+                "output": "Validate before deploy."
+              },
+              {
+                "name": "curl -s localhost:8888/metrics | grep otelcol_receiver",
+                "description": "curl -s localhost:8888/metrics | grep otelcol_receiver",
+                "linux": "curl.exe -s localhost:8888/metrics | Select-String otelcol_receiver",
+                "windows": "receiver_accepted_spans rising",
+                "output": "Collector self-metrics prove flow."
+              },
+              {
+                "name": "echo done",
+                "description": "echo done",
+                "linux": "echo done",
+                "windows": "done",
+                "output": "Simulator only."
+              }
+            ]
+          }
+        },
+        {
+          "id": "a5-choose-by-context",
+          "title": "Choose the best approach for your context",
+          "category": "choosing",
+          "plainSummary": "No single logging stack wins everywhere. Team size, volume, budget, and law pick the winner. This module gives you the decision table.",
+          "analogy": "Think of choosing a vehicle. City errands, farm work, and highways need different wheels. The limit: one vehicle can do all three badly. The limit: switching later costs, so choose with change in mind.",
+          "estimatedMinutes": 16,
+          "tags": [
+            "decision",
+            "context",
+            "choosing"
+          ],
+          "explanation": [
+            {
+              "type": "p",
+              "text": "Context drivers: team size and ops skill, log volume (GB/day), retention law, query style (id lookup vs free text), cloud rules, budget shape (fixed infra vs per-GB)."
+            },
+            {
+              "type": "h",
+              "text": "Decision table"
+            },
+            {
+              "type": "list",
+              "ordered": false,
+              "items": [
+                "Tiny team, <10 GB/day, no ops time: managed cloud logs + OTel. Pay per GB, sleep well.",
+                "Growing team, label-led queries, >50 GB/day: Loki + Tempo + Prometheus (Grafana stack). Cheap at scale, one query language family.",
+                "Analysts run full-text/aggregations daily: OpenSearch. Pay RAM, gain questions.",
+                "Regulated (finance/health): JSON logs + separate audit store with lock. Compliance picks first.",
+                "Edge/offline sites: local spool + Fluent Bit forward. Store-and-forward beats live push."
+              ]
+            },
+            {
+              "type": "h",
+              "text": "Signals per context"
+            },
+            {
+              "type": "p",
+              "text": "Always: metrics for alarms (cheap). Logs for explanation. Traces when latency crosses services. Tail-sample traces, keep errors 100%. Audit separate when law applies (a1)."
+            },
+            {
+              "type": "callout",
+              "variant": "warning",
+              "text": "Revisit the choice at 10x volume or first audit. A cheap start tolls later if fields and ids are missing. Emit structured JSON + trace_id from day one, whichever backend wins."
+            },
+            {
+              "type": "code",
+              "lang": "text",
+              "caption": "Five contexts, five winners",
+              "code": "startup  -> managed logs + OTel, sample traces 10%\ngrowth   -> Loki/Tempo/Prometheus, tail sampling\nanalytics-> OpenSearch full text + Tempo\nregulated-> + audit store, no sampling there\nedge     -> spool locally, forward when online",
+              "note": "Same app signals. Different store and sampling choices."
+            }
+          ],
+          "diagram": {
+            "engine": "animated-svg",
+            "title": "Context picks the stack",
+            "caption": "Drivers score, table suggests, day-one fields keep doors open.",
+            "steps": [
+              {
+                "label": "1. Measure volume",
+                "detail": "GB/day and spans/sec today and at 10x."
+              },
+              {
+                "label": "2. Name query style",
+                "detail": "Id lookup, label filter, or free text?"
+              },
+              {
+                "label": "3. Check law",
+                "detail": "Retention/audit duties per record type."
+              },
+              {
+                "label": "4. Score table",
+                "detail": "Pick winner, note revisit trigger."
+              }
+            ],
+            "staticFrame": "volume + queries + law -> stack choice"
+          },
+          "examples": [
+            {
+              "title": "Cost sketch per GB",
+              "lang": "text",
+              "code": "managed $0.50/GB ingest vs Loki storage $0.02/GB-month + ops time",
+              "explain": "Cheap storage loses if no one runs it.",
+              "output": "Team time is the hidden price"
+            },
+            {
+              "title": "Sampling policy sketch",
+              "lang": "yaml",
+              "code": "tail_sampling: keep error traces 100%, slow 100%, normal 10%",
+              "explain": "Errors and slow calls always survive.",
+              "output": "Budget traces by value"
+            }
+          ],
+          "useCases": {
+            "good": [
+              "A startup that must ship today (managed).",
+              "A scale-up drowning in per-GB bills (self-host Loki).",
+              "A bank with audit law (separate audit store)."
+            ],
+            "avoid": [
+              {
+                "when": "You pick by fashion",
+                "instead": "Run the five drivers first",
+                "why": "Fashion bills arrive monthly."
+              },
+              {
+                "when": "You delay structured fields",
+                "instead": "Emit JSON + trace_id now",
+                "why": "Migration at 10x hurts."
+              }
+            ]
+          },
+          "alternatives": {
+            "baseline": "One stack forever by default",
+            "rows": [
+              {
+                "approach": "Managed cloud logs",
+                "pros": [
+                  "Zero ops, fast alarms"
+                ],
+                "cons": [
+                  "Per-GB bill at scale"
+                ],
+                "performance": "Variable",
+                "ecosystem": "CloudWatch/Azure/GCP logging",
+                "bestFor": "Tiny teams, low volume"
+              },
+              {
+                "approach": "Grafana stack (Loki/Tempo/Prometheus)",
+                "pros": [
+                  "Cheap at scale, cohesive"
+                ],
+                "cons": [
+                  "You staff upgrades/HA"
+                ],
+                "performance": "Low infra",
+                "ecosystem": "Grafana Labs OSS",
+                "bestFor": "Growth, label queries"
+              },
+              {
+                "approach": "OpenSearch + Jaeger/Tempo",
+                "pros": [
+                  "Best search/aggregations"
+                ],
+                "cons": [
+                  "Heavy RAM, ops skill"
+                ],
+                "performance": "High infra",
+                "ecosystem": "Elastic/OpenSearch",
+                "bestFor": "Analytics-led teams"
+              },
+              {
+                "approach": "APM SaaS",
+                "pros": [
+                  "Support + profiling"
+                ],
+                "cons": [
+                  "Bill per host/GB"
+                ],
+                "performance": "High variable",
+                "ecosystem": "Datadog et al.",
+                "bestFor": "Small estate, fast start"
+              },
+              {
+                "approach": "Hybrid: managed now, OTel always",
+                "pros": [
+                  "Exit path kept open"
+                ],
+                "cons": [
+                  "Two configs to care"
+                ],
+                "performance": "Medium",
+                "ecosystem": "OTel collector",
+                "bestFor": "Uncertain future volume"
+              }
+            ]
+          },
+          "references": [
+            {
+              "title": "OpenTelemetry - choosing a backend",
+              "url": "https://opentelemetry.io/docs/concepts/signals/",
+              "kind": "docs"
+            },
+            {
+              "title": "Grafana Loki sizing",
+              "url": "https://grafana.com/docs/loki/latest/fully-distributed/",
+              "kind": "docs"
+            },
+            {
+              "title": "OpenTelemetry - choosing a backend",
+              "url": "https://opentelemetry.io/docs/concepts/signals/",
+              "kind": "docs"
+            }
+          ],
+          "terminal": {
+            "welcome": "Context scoring practice.",
+            "cwd": {
+              "linux": "~/shop",
+              "windows": "C:\\shop"
+            },
+            "commands": [
+              {
+                "name": "du -sh /var/log/shop/*.log",
+                "description": "du -sh /var/log/shop/*.log",
+                "linux": "Get-ChildItem C:\\shop\\*.log | Measure-Object Length -Sum",
+                "windows": "4.2 GB/day projected 40 GB at 10x",
+                "output": "Volume driver in one number."
+              },
+              {
+                "name": "echo 'queries: id-led, team: 3, law: none -> managed + OTel'",
+                "description": "echo 'queries: id-led, team: 3, law: none -> managed + OTel'",
+                "linux": "echo 'queries: id-led, team: 3, law: none -> managed + OTel'",
+                "windows": "choice recorded with revisit at 10x",
+                "output": "Write the trigger down."
+              },
+              {
+                "name": "echo done",
+                "description": "echo done",
+                "linux": "echo done",
+                "windows": "done",
+                "output": "Simulator only."
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

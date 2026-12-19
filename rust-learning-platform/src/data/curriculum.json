@@ -1,0 +1,3256 @@
+{
+  "meta": {
+    "topic": "Rust",
+    "slug": "rust",
+    "documentedVersion": "1.83 (edition 2021)",
+    "generatedAt": "2026-12-10",
+    "authorNote": "Covers the ownership model through monomorphization and pinning. Async runtimes are represented by Tokio; macro content covers both declarative and procedural macros."
+  },
+  "tiers": [
+    {
+      "id": "basic",
+      "title": "Basic — Foundations",
+      "level": 1,
+      "summary": "After this tier you can install the toolchain, read ordinary Rust, and explain why a program compiles or does not.",
+      "assumes": "Experience programming in some other language; no systems background required.",
+      "modules": [
+        {
+          "id": "b1-ownership-and-borrowing",
+          "title": "Ownership, Moves, and Borrowing",
+          "estimatedMinutes": 18,
+          "tags": [
+            "ownership",
+            "memory",
+            "core"
+          ],
+          "explanation": [
+            {
+              "type": "p",
+              "text": "Every value in Rust has exactly one owner. When the owner goes out of scope the value is dropped, which is how Rust gets deterministic memory management without a garbage collector. Assignment of a non-`Copy` type moves ownership: the old binding becomes unusable and the compiler rejects further reads."
+            },
+            {
+              "type": "p",
+              "text": "Types that implement `Copy` — integers, floats, `bool`, `char`, and tuples of those — are duplicated bit-for-bit instead of moved. Everything that owns heap memory, such as `String` and `Vec<T>`, is move-only by default because a silent duplicate would create two owners of one allocation."
+            },
+            {
+              "type": "code",
+              "lang": "rust",
+              "caption": "A move invalidates the source binding",
+              "code": "fn main() {\n    let name = String::from(\"ferris\");\n    let alias = name;          // ownership moves; no clone happens\n    println!(\"{alias}\");\n    // println!(\"{name}\");     // error[E0382]: borrow of moved value\n}\n"
+            },
+            {
+              "type": "h",
+              "text": "The borrow rules"
+            },
+            {
+              "type": "p",
+              "text": "Borrowing gives temporary access without transferring ownership. At any moment you may have either any number of shared references `&T` or exactly one mutable reference `&mut T` — never both. This single rule is what makes data races impossible in safe code: a writer cannot run while a reader holds the same data."
+            },
+            {
+              "type": "callout",
+              "variant": "warning",
+              "text": "Returning a reference to a local does not compile. The value is dropped at the end of the function, so the reference would dangle — the borrow checker rejects this at compile time rather than at 3 a.m. in production."
+            },
+            {
+              "type": "p",
+              "text": "Prefer borrowing (`&str`, `&[T]`) for read-only parameters and return owned types when the callee creates the data. That single convention removes most unnecessary `clone()` calls from beginner code."
+            }
+          ],
+          "diagram": {
+            "engine": "animated-svg",
+            "title": "What happens during a move",
+            "caption": "The heap buffer is never copied; only the pointer triple is transferred, and the source binding is invalidated.",
+            "steps": [
+              {
+                "label": "Allocate",
+                "detail": "String::from allocates a heap buffer; the binding `name` stores pointer, length, and capacity on the stack."
+              },
+              {
+                "label": "Move",
+                "detail": "`let alias = name` copies those three words into `alias` and marks `name` uninitialized. One owner remains."
+              },
+              {
+                "label": "Use",
+                "detail": "Only `alias` is valid. Using `name` is a compile error, not a runtime failure."
+              },
+              {
+                "label": "Drop",
+                "detail": "At end of scope, `alias` drops the buffer exactly once. No double free is possible."
+              }
+            ],
+            "staticFrame": "Static list of the four move states: allocate, transfer, invalidate source, drop once."
+          },
+          "examples": [
+            {
+              "title": "Borrow instead of clone in a parser",
+              "lang": "rust",
+              "code": "fn first_field(line: &str) -> Option<&str> {\n    line.split(',').next().map(str::trim)\n}\n\nfn main() {\n    let line = String::from(\"alice, 41, berlin\");\n    // The returned &str borrows from the input; nothing is allocated.\n    if let Some(name) = first_field(&line) {\n        println!(\"{name}\");\n    }\n}\n",
+              "explain": "The signature ties the output lifetime to the input, so the caller keeps ownership and the callee allocates nothing.",
+              "output": "alice"
+            }
+          ],
+          "useCases": {
+            "good": [
+              "Services and CLIs where predictable latency matters more than peak throughput",
+              "Parsers and data pipelines that can borrow slices instead of copying strings",
+              "Long-lived processes where a GC pause would show up in tail latency"
+            ],
+            "avoid": [
+              {
+                "when": "A throwaway script under 50 lines",
+                "instead": "Python or a shell script",
+                "why": "The borrow checker's upfront cost exceeds the runtime savings."
+              },
+              {
+                "when": "Rapidly changing product code with no performance constraints",
+                "instead": "TypeScript or Go",
+                "why": "Fighting lifetimes during constant redesign is expensive; revisit once the shape stabilises."
+              }
+            ]
+          },
+          "alternatives": {
+            "baseline": "Rust ownership",
+            "rows": [
+              {
+                "approach": "Manual malloc/free (C)",
+                "pros": [
+                  "Maximum control",
+                  "No runtime overhead"
+                ],
+                "cons": [
+                  "Use-after-free and double-free are one typo away",
+                  "No compile-time aliasing checks"
+                ],
+                "performance": "Fastest when correct",
+                "ecosystem": "Vast but ageing",
+                "bestFor": "Tiny embedded targets and existing C codebases"
+              },
+              {
+                "approach": "Tracing GC (Go, Java)",
+                "pros": [
+                  "Simple ownership story",
+                  "Fast iteration"
+                ],
+                "cons": [
+                  "Pause and memory overhead",
+                  "Aliasing bugs remain possible"
+                ],
+                "performance": "Good median, weaker tail latency",
+                "ecosystem": "Mature",
+                "bestFor": "Business services where p50 matters and p99 has headroom"
+              },
+              {
+                "approach": "Reference counting (Swift, C++)",
+                "pros": [
+                  "Predictable deallocation timing",
+                  "Familiar to mobile developers"
+                ],
+                "cons": [
+                  "Atomic refcount traffic",
+                  "Cycles leak without weak references"
+                ],
+                "performance": "Close to manual, with per-clone cost",
+                "ecosystem": "Strong on Apple platforms",
+                "bestFor": "UI trees and object graphs with clear ownership"
+              }
+            ]
+          },
+          "references": [
+            {
+              "title": "The Rust Programming Language — ch. 4",
+              "url": "https://doc.rust-lang.org/book/ch04-00-understanding-ownership.html",
+              "kind": "official"
+            },
+            {
+              "title": "The Rust Reference",
+              "url": "https://doc.rust-lang.org/reference/",
+              "kind": "spec"
+            },
+            {
+              "title": "std::string::String",
+              "url": "https://doc.rust-lang.org/std/string/String/index.html",
+              "kind": "source"
+            }
+          ],
+          "plainSummary": "Every value in Rust has one owner at a time. When the owner goes out of scope, Rust frees the value for you. Borrowing lets other code read or change a value without taking ownership.",
+          "analogy": "Ownership is like a library book. One person holds it at a time. Friends can read over their shoulder, but only the holder can return it.",
+          "terminal": {
+            "welcome": "Try the commands from this lesson. Type help to see what is available.",
+            "cwd": {
+              "linux": "~/learn",
+              "windows": "C:\\Users\\learner\\learn"
+            },
+            "commands": [
+              {
+                "name": "Create a crate to experiment",
+                "linux": "cargo new ownership --bin",
+                "windows": "cargo new ownership --bin",
+                "output": "     Created binary (application) `ownership` package"
+              },
+              {
+                "name": "Compile without running",
+                "linux": "cargo build",
+                "windows": "cargo build",
+                "output": "   Compiling ownership v0.1.0 (/home/learner/ownership)\n    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.62s"
+              },
+              {
+                "name": "See the error for a moved value",
+                "linux": "cargo run",
+                "windows": "cargo run",
+                "output": "error[E0382]: borrow of moved value: `name`\n --> src/main.rs:4:20\n  |\n2 |     let name = String::from(\"ada\");\n  |         ---- move occurs because `name` has type `String`\n3 |     let owned = name;\n  |                 ---- value moved here\n4 |     println!(\"{name}\");\n  |                ^^^^ value borrowed here after move"
+              }
+            ]
+          }
+        },
+        {
+          "id": "b2-cargo-and-toolchain",
+          "title": "Cargo, Crates, and the Toolchain",
+          "estimatedMinutes": 15,
+          "tags": [
+            "tooling",
+            "cargo",
+            "build"
+          ],
+          "explanation": [
+            {
+              "type": "p",
+              "text": "Cargo is the build system, package manager, test runner, and workspace manager. `Cargo.toml` declares dependencies and features; `Cargo.lock` records exact resolved versions and should be committed for binaries but usually ignored for libraries."
+            },
+            {
+              "type": "p",
+              "text": "Features are additive compile-time switches. They must never disable behaviour, because Cargo unifies them across all dependents in the graph — a `default-features = false` in one crate does not protect you from a sibling enabling it."
+            },
+            {
+              "type": "code",
+              "lang": "toml",
+              "caption": "A library crate with an optional feature and a release profile",
+              "code": "[package]\nname = \"loglens\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\nserde = { version = \"1\", features = [\"derive\"], optional = true }\n\n[features]\ndefault = []\njson = [\"dep:serde\"]\n\n[profile.release]\nlto = \"thin\"\ncodegen-units = 1\n"
+            },
+            {
+              "type": "h",
+              "text": "The commands you actually use"
+            },
+            {
+              "type": "list",
+              "ordered": false,
+              "items": [
+                "`cargo check` — type-check without codegen; the fastest feedback loop and the one to run on save.",
+                "`cargo clippy -- -D warnings` — lint pass; treat warnings as errors in CI so they do not accumulate.",
+                "`cargo fmt --check` — formatting gate; formatting debates stop once the tool decides.",
+                "`cargo test` — unit, integration (`tests/`), and doc tests in one command.",
+                "`cargo tree -d` — finds duplicate versions of the same crate, the usual cause of surprising binary size."
+              ]
+            },
+            {
+              "type": "callout",
+              "variant": "info",
+              "text": "Run `cargo check` in watch mode during development and reserve `cargo run` for behaviour checks. Incremental codegen is the slow part of the loop, and `check` skips it."
+            },
+            {
+              "type": "p",
+              "text": "Workspaces let several crates share one `Cargo.lock` and one `target/` directory. Split into a workspace when build times or ownership boundaries justify it, not on day one."
+            }
+          ],
+          "diagram": {
+            "engine": "animated-svg",
+            "title": "Cargo build pipeline",
+            "caption": "The resolver runs before compilation, which is why an incompatible feature set fails fast with a resolution error.",
+            "steps": [
+              {
+                "label": "Resolve",
+                "detail": "Cargo reads every Cargo.toml, unifies features, and writes exact versions to Cargo.lock."
+              },
+              {
+                "label": "Fetch",
+                "detail": "Missing crates come from the registry cache; nothing is fetched when the lockfile and cache agree."
+              },
+              {
+                "label": "Check",
+                "detail": "`cargo check` runs type checking and borrow checking without emitting machine code."
+              },
+              {
+                "label": "Codegen",
+                "detail": "`cargo build` lowers MIR to LLVM IR per codegen unit, optimises, and links the final artifact."
+              }
+            ],
+            "staticFrame": "Static four-stage pipeline: resolve, fetch, check, codegen."
+          },
+          "examples": [
+            {
+              "title": "CI gate that catches lint drift",
+              "lang": "bash",
+              "code": "cargo fmt --check\ncargo clippy --all-targets --all-features -- -D warnings\ncargo test --all-features\ncargo build --release --locked",
+              "explain": "`--locked` refuses to update Cargo.lock, so CI builds exactly what was reviewed.",
+              "output": "Non-zero exit on the first failing command."
+            }
+          ],
+          "useCases": {
+            "good": [
+              "Any crate you intend to publish — the registry expects Cargo metadata",
+              "Reproducible CI builds via `--locked`",
+              "Workspaces that share build artefacts across binaries and libraries"
+            ],
+            "avoid": [
+              {
+                "when": "Compiling a few C files into an existing CMake project",
+                "instead": "CMake or Meson",
+                "why": "Cross-build-system integration costs more than it saves at that scale."
+              },
+              {
+                "when": "A single-file script",
+                "instead": "`rust-script` or `cargo-script`",
+                "why": "A manifest per scratch file is friction with no payoff."
+              }
+            ]
+          },
+          "alternatives": {
+            "baseline": "Cargo",
+            "rows": [
+              {
+                "approach": "CMake + Conan",
+                "pros": [
+                  "Native C/C++ interop",
+                  "Ubiquitous in existing projects"
+                ],
+                "cons": [
+                  "Verbose, multiple languages to configure",
+                  "Dependency story is bolted on"
+                ],
+                "performance": "Comparable, with more configuration work",
+                "ecosystem": "Huge, fragmented",
+                "bestFor": "Mixed C/C++/Rust codebases with existing build infrastructure"
+              },
+              {
+                "approach": "Bazel",
+                "pros": [
+                  "Hermetic, cacheable at scale",
+                  "Polyglot monorepos"
+                ],
+                "cons": [
+                  "Steep setup cost",
+                  "Rust rules lag behind Cargo features"
+                ],
+                "performance": "Excellent remote caching",
+                "ecosystem": "Enterprise monorepos",
+                "bestFor": "Large organisations with many languages in one graph"
+              },
+              {
+                "approach": "Go modules",
+                "pros": [
+                  "Minimal configuration",
+                  "Fast builds"
+                ],
+                "cons": [
+                  "No feature flags",
+                  "Rust-specific needs (profiles, lto) do not exist"
+                ],
+                "performance": "Very fast incremental builds",
+                "ecosystem": "Simple, opinionated",
+                "bestFor": "Go projects, obviously — listed for comparison of dependency models"
+              }
+            ]
+          },
+          "references": [
+            {
+              "title": "The Cargo Book",
+              "url": "https://doc.rust-lang.org/cargo/",
+              "kind": "official"
+            },
+            {
+              "title": "Cargo features, resolver v2",
+              "url": "https://doc.rust-lang.org/cargo/reference/features.html",
+              "kind": "spec"
+            },
+            {
+              "title": "Clippy lint list",
+              "url": "https://rust-lang.github.io/rust-clippy/master/index.html",
+              "kind": "official"
+            }
+          ],
+          "plainSummary": "Cargo builds your project, downloads libraries, runs tests, and keeps versions locked. A Cargo.toml file lists what you need, and Cargo.lock records the exact versions that were used.",
+          "analogy": "Cargo is a kitchen manager. The recipe says which dishes you want, and the manager buys the exact ingredients, keeps the receipt, and cooks on command.",
+          "terminal": {
+            "welcome": "Try the commands from this lesson. Type help to see what is available.",
+            "cwd": {
+              "linux": "~/learn",
+              "windows": "C:\\Users\\learner\\learn"
+            },
+            "commands": [
+              {
+                "name": "Check the toolchain",
+                "linux": "cargo --version",
+                "windows": "cargo --version",
+                "output": "cargo 1.83.0 (5ffbef321 2024-10-29)"
+              },
+              {
+                "name": "Create a new package",
+                "linux": "cargo new demo",
+                "windows": "cargo new demo",
+                "output": "     Created binary (application) `demo` package"
+              },
+              {
+                "name": "Add a dependency with a feature",
+                "linux": "cargo add serde --features derive",
+                "windows": "cargo add serde --features derive",
+                "output": "      Adding serde v1.0.215 to dependencies\n             Features:\n             + derive\n      Adding serde_derive v1.0.215"
+              },
+              {
+                "name": "Show the dependency tree",
+                "linux": "cargo tree",
+                "windows": "cargo tree",
+                "output": "demo v0.1.0 (/home/learner/demo)\n└── serde v1.0.215"
+              }
+            ]
+          }
+        },
+        {
+          "id": "b3-structs-enums-and-matching",
+          "title": "Structs, Enums, and Pattern Matching",
+          "estimatedMinutes": 16,
+          "tags": [
+            "types",
+            "enums",
+            "matching"
+          ],
+          "explanation": [
+            {
+              "type": "p",
+              "text": "Rust structs are plain product types. Enums are tagged unions: each variant can carry different data, and the size of the enum is the size of its largest variant plus a discriminant. Pattern matching forces you to handle every variant, which is how illegal states stay unrepresentable."
+            },
+            {
+              "type": "code",
+              "lang": "rust",
+              "caption": "Encoding a state machine so invalid states cannot be constructed",
+              "code": "#[derive(Debug)]\nenum Conn {\n    Idle,\n    Connecting { attempt: u8 },\n    Open { socket_id: u32 },\n    Failed { reason: String },\n}\n\nfn is_live(conn: &Conn) -> bool {\n    matches!(conn, Conn::Open { .. })\n}\n\nfn connect(conn: Conn) -> Conn {\n    match conn {\n        Conn::Idle => Conn::Connecting { attempt: 1 },\n        Conn::Connecting { attempt } if attempt < 5 => Conn::Connecting { attempt: attempt + 1 },\n        other => other,\n    }\n}\n"
+            },
+            {
+              "type": "p",
+              "text": "`match` is exhaustive by construction; adding a variant breaks the build wherever a match forgot it, which is exactly the compiler error you want during a refactor. `if let` and `while let` are shorthand for the single-arm case."
+            },
+            {
+              "type": "callout",
+              "variant": "warning",
+              "text": "A `_ => {}` catch-all silences exhaustiveness checking. It is the single most common way beginners lose the refactor safety enums are supposed to provide."
+            },
+            {
+              "type": "p",
+              "text": "`impl` blocks attach behaviour to a type, and `#[derive(Debug, Clone, PartialEq, Eq, Hash)]` covers the mechanical traits. Reach for a newtype — `struct Meters(f64)` — when two `f64` values of different meaning could be passed to the wrong parameter."
+            }
+          ],
+          "diagram": {
+            "engine": "animated-svg",
+            "title": "How a match on an enum executes",
+            "caption": "The discriminant selects a branch; each arm destructures only the payload that variant actually has.",
+            "steps": [
+              {
+                "label": "Read tag",
+                "detail": "The value carries a discriminant byte identifying which variant is live."
+              },
+              {
+                "label": "Select arm",
+                "detail": "Arms are tested top to bottom; guards such as `if attempt < 5` run after the pattern matches."
+              },
+              {
+                "label": "Bind payload",
+                "detail": "Bindings only exist inside their arm, and only for fields that variant contains."
+              },
+              {
+                "label": "Exhaustiveness",
+                "detail": "If every variant is not covered and no catch-all exists, compilation fails before any code runs."
+              }
+            ],
+            "staticFrame": "Static arm-selection diagram: tag, arm test, payload binding, exhaustiveness check."
+          },
+          "examples": [
+            {
+              "title": "Parsing a status line into a typed value",
+              "lang": "rust",
+              "code": "#[derive(Debug, PartialEq)]\nenum Level { Info, Warn, Error }\n\nfn parse_level(token: &str) -> Option<Level> {\n    match token.trim().to_ascii_lowercase().as_str() {\n        \"info\" => Some(Level::Info),\n        \"warn\" => Some(Level::Warn),\n        \"error\" => Some(Level::Error),\n        _ => None,\n    }\n}\n\nfn main() {\n    assert_eq!(parse_level(\"WARN\"), Some(Level::Warn));\n    assert_eq!(parse_level(\"trace\"), None);\n}\n",
+              "explain": "Returns Option so unknown tokens are a value the caller must handle, not a panic or a silent default.",
+              "output": "Both assertions pass."
+            }
+          ],
+          "useCases": {
+            "good": [
+              "Protocol messages and state machines where variants carry different data",
+              "Configuration parsing where invalid combinations should fail to compile",
+              "Replacing boolean flag arguments with named, documented variants"
+            ],
+            "avoid": [
+              {
+                "when": "The data is a fixed record with no variants",
+                "instead": "A plain struct",
+                "why": "An enum with one variant adds ceremony for no safety."
+              },
+              {
+                "when": "You need open-ended extension by third parties",
+                "instead": "A trait object",
+                "why": "Enum variants are closed; downstream crates cannot add to them."
+              }
+            ]
+          },
+          "alternatives": {
+            "baseline": "Rust enums",
+            "rows": [
+              {
+                "approach": "Class hierarchies (Java, C++)",
+                "pros": [
+                  "Familiar",
+                  "Open to extension by subclassing"
+                ],
+                "cons": [
+                  "Exhaustiveness is lost",
+                  "Null and partial state are representable"
+                ],
+                "performance": "Pointer chasing, vtable dispatch",
+                "ecosystem": "Universal",
+                "bestFor": "Frameworks expecting external extension points"
+              },
+              {
+                "approach": "Discriminated unions (TypeScript)",
+                "pros": [
+                  "Excellent ergonomics",
+                  "Structural typing"
+                ],
+                "cons": [
+                  "Types vanish at runtime",
+                  "No exhaustiveness unless tooling enforces it"
+                ],
+                "performance": "Runtime checks happen in JS",
+                "ecosystem": "Huge web ecosystem",
+                "bestFor": "Front-end state modelling"
+              }
+            ]
+          },
+          "references": [
+            {
+              "title": "The Rust Programming Language — ch. 6",
+              "url": "https://doc.rust-lang.org/book/ch06-00-enums.html",
+              "kind": "official"
+            },
+            {
+              "title": "The Rust Programming Language — ch. 5",
+              "url": "https://doc.rust-lang.org/book/ch05-00-structs.html",
+              "kind": "official"
+            },
+            {
+              "title": "std::option::Option",
+              "url": "https://doc.rust-lang.org/std/option/Option/index.html",
+              "kind": "source"
+            }
+          ],
+          "plainSummary": "A struct groups named fields into one value. An enum says a value is one of several variants, and each variant can carry its own data. Pattern matching lets you handle every variant safely.",
+          "analogy": "A struct is a form with labelled boxes. An enum is a row of switches where only one can be on, and matching reads which switch is on.",
+          "terminal": {
+            "welcome": "Try the commands from this lesson. Type help to see what is available.",
+            "cwd": {
+              "linux": "~/learn",
+              "windows": "C:\\Users\\learner\\learn"
+            },
+            "commands": [
+              {
+                "name": "Check formatting",
+                "linux": "cargo fmt --check",
+                "windows": "cargo fmt --check",
+                "output": "(no output: every file is already formatted)"
+              },
+              {
+                "name": "Run the linter",
+                "linux": "cargo clippy -- -D warnings",
+                "windows": "cargo clippy -- -D warnings",
+                "output": "    Checking learn v0.1.0 (/home/learner/learn)\n    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.41s"
+              },
+              {
+                "name": "Run the matching example",
+                "linux": "cargo run",
+                "windows": "cargo run",
+                "output": "shape: Circle { radius: 2.0 }\narea: 12.566"
+              }
+            ]
+          }
+        },
+        {
+          "id": "b4-result-option-and-error-propagation",
+          "title": "Result, Option, and Error Propagation",
+          "estimatedMinutes": 17,
+          "tags": [
+            "errors",
+            "result",
+            "option"
+          ],
+          "explanation": [
+            {
+              "type": "p",
+              "text": "Rust has no exceptions. A fallible operation returns `Result<T, E>` and an absent value returns `Option<T>`; both are ordinary enums you must handle. `Option` answers 'is there a value?', `Result` answers 'did this succeed, and if not why?'."
+            },
+            {
+              "type": "p",
+              "text": "The `?` operator propagates an error to the caller, converting it with `From` when the error types differ. It is the single most important ergonomic feature for readable error handling, and it only works in functions that return a compatible type."
+            },
+            {
+              "type": "code",
+              "lang": "rust",
+              "caption": "A custom error type that composes with ?",
+              "code": "use std::num::ParseIntError;\n\n#[derive(Debug)]\nenum ConfigError {\n    Missing(&'static str),\n    BadPort(ParseIntError),\n}\n\nimpl From<ParseIntError> for ConfigError {\n    fn from(err: ParseIntError) -> Self {\n        ConfigError::BadPort(err)\n    }\n}\n\nimpl std::fmt::Display for ConfigError {\n    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {\n        match self {\n            ConfigError::Missing(key) => write!(f, \"missing config key: {key}\"),\n            ConfigError::BadPort(err) => write!(f, \"invalid port: {err}\"),\n        }\n    }\n}\n\nimpl std::error::Error for ConfigError {}\n\nfn port(raw: Option<&str>) -> Result<u16, ConfigError> {\n    let value = raw.ok_or(ConfigError::Missing(\"PORT\"))?;\n    Ok(value.parse::<u16>()?)   // ParseIntError converts via From\n}\n"
+            },
+            {
+              "type": "h",
+              "text": "panics are for bugs, errors are for outcomes"
+            },
+            {
+              "type": "p",
+              "text": "`unwrap()` and `expect()` panic. They are acceptable in tests, in prototypes, and where the invariant is genuinely impossible to violate. In a library or a request handler, returning the error beats terminating the process."
+            },
+            {
+              "type": "callout",
+              "variant": "warning",
+              "text": "Avoid `Box<dyn Error>` in library public APIs. It erases the error type, so callers cannot match on it; keep it for application `main` functions where you only print and exit."
+            },
+            {
+              "type": "p",
+              "text": "`Option::ok_or` and `ok_or_else` convert absence into an error. `unwrap_or`, `unwrap_or_else`, and `?` after `Option` cover the rest. In applications, the `anyhow` crate provides context strings cheaply; in libraries, a hand-written enum is usually better."
+            }
+          ],
+          "diagram": {
+            "engine": "animated-svg",
+            "title": "How ? propagates an error",
+            "caption": "Each ? is an early return: Ok unwraps and continues, Err converts and returns immediately.",
+            "steps": [
+              {
+                "label": "Call",
+                "detail": "`value.parse::<u16>()` returns Result<u16, ParseIntError>."
+              },
+              {
+                "label": "Match",
+                "detail": "The `?` desugars to a match: Ok(value) continues, Err(err) triggers `return Err(From::from(err))`."
+              },
+              {
+                "label": "Convert",
+                "detail": "`From<ParseIntError> for ConfigError` produces the caller's error type without any manual mapping."
+              },
+              {
+                "label": "Return",
+                "detail": "The outer function exits early with the converted error; later statements never run."
+              }
+            ],
+            "staticFrame": "Static flow: call, branch on Result, convert with From, return early or continue."
+          },
+          "examples": [
+            {
+              "title": "Reading a file with context instead of unwrap",
+              "lang": "rust",
+              "code": "use std::fs;\nuse std::io;\n\nfn read_header(path: &str) -> io::Result<String> {\n    let text = fs::read_to_string(path)?;\n    let first = text\n        .lines()\n        .next()\n        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, \"empty file\"))?;\n    Ok(first.to_string())\n}\n",
+              "explain": "Both failure modes — IO error and missing header — surface as one error type the caller can log and act on.",
+              "output": "Ok(\"version=2\") for a valid file, Err otherwise."
+            }
+          ],
+          "useCases": {
+            "good": [
+              "Request handlers that must return a 4xx instead of crashing",
+              "Parsers reporting position and cause of failure",
+              "Libraries whose callers need to match on specific failure variants"
+            ],
+            "avoid": [
+              {
+                "when": "An internal invariant that a bug would violate",
+                "instead": "`assert!` or `expect()`",
+                "why": "A broken invariant is a defect, not a recoverable outcome."
+              },
+              {
+                "when": "Program startup with an unrecoverable config error",
+                "instead": "`expect()` with a clear message",
+                "why": "Exit with a readable message rather than threading an error nobody can handle."
+              }
+            ]
+          },
+          "alternatives": {
+            "baseline": "Result and Option",
+            "rows": [
+              {
+                "approach": "Exceptions (Java, Python)",
+                "pros": [
+                  "Concise happy path",
+                  "Unchecked paths are easy to write"
+                ],
+                "cons": [
+                  "Hidden control flow",
+                  "Callers often forget to handle them"
+                ],
+                "performance": "Zero cost until thrown, costly unwinding",
+                "ecosystem": "Universal",
+                "bestFor": "Languages where the runtime owns unwinding"
+              },
+              {
+                "approach": "Error codes (C, Go before 1.13)",
+                "pros": [
+                  "Explicit and cheap",
+                  "No hidden allocation"
+                ],
+                "cons": [
+                  "Easy to ignore",
+                  "No payload without out-parameters"
+                ],
+                "performance": "Minimal",
+                "ecosystem": "Pervasive in C",
+                "bestFor": "FFI boundaries and freestanding environments"
+              }
+            ]
+          },
+          "references": [
+            {
+              "title": "The Rust Programming Language — ch. 9",
+              "url": "https://doc.rust-lang.org/book/ch09-00-error-handling.html",
+              "kind": "official"
+            },
+            {
+              "title": "std::result::Result",
+              "url": "https://doc.rust-lang.org/std/result/Result/index.html",
+              "kind": "source"
+            },
+            {
+              "title": "std::option::Option",
+              "url": "https://doc.rust-lang.org/std/option/Option/index.html",
+              "kind": "source"
+            }
+          ],
+          "plainSummary": "Rust has no exceptions. A step that can fail returns Result, and a value that may be missing returns Option. You handle both with match, the question mark operator, or helper methods.",
+          "analogy": "A Result is a parcel with a return slip: it holds the item or a note saying why it failed. Option is a box that may be empty.",
+          "terminal": {
+            "welcome": "Try the commands from this lesson. Type help to see what is available.",
+            "cwd": {
+              "linux": "~/learn",
+              "windows": "C:\\Users\\learner\\learn"
+            },
+            "commands": [
+              {
+                "name": "Watch an error travel up",
+                "linux": "cargo run",
+                "windows": "cargo run",
+                "output": "Error: missing field `port` at line 1 column 12"
+              },
+              {
+                "name": "Run the parser tests",
+                "linux": "cargo test",
+                "windows": "cargo test",
+                "output": "running 4 tests\n....\ntest result: ok. 4 passed; 0 failed; 0 ignored"
+              },
+              {
+                "name": "Confirm no lint warnings",
+                "linux": "cargo clippy -- -D warnings",
+                "windows": "cargo clippy -- -D warnings",
+                "output": "    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.33s"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "advanced",
+      "title": "Advanced — Production & Architecture",
+      "level": 2,
+      "summary": "After this tier you can design crate boundaries, choose dispatch strategy deliberately, and ship concurrent and async services.",
+      "assumes": "Tier 1: ownership, borrowing, enums, and Result.",
+      "modules": [
+        {
+          "id": "a1-traits-generics-and-dispatch",
+          "title": "Traits, Generics, and Static vs Dynamic Dispatch",
+          "estimatedMinutes": 20,
+          "tags": [
+            "traits",
+            "generics",
+            "dispatch"
+          ],
+          "explanation": [
+            {
+              "type": "p",
+              "text": "Traits define shared behaviour. Generic parameters (`fn parse<T: Read>(input: T)`) are monomorphised: the compiler generates a specialised copy per concrete type, so calls are direct and inlinable. Trait objects (`dyn Read`) use a fat pointer holding a data pointer and a vtable pointer, so calls are indirect but the binary stays small."
+            },
+            {
+              "type": "code",
+              "lang": "rust",
+              "caption": "Static dispatch by default; dynamic dispatch where you need runtime choice",
+              "code": "trait Parser {\n    fn can_handle(&self, line: &str) -> bool;\n    fn parse(&self, line: &str) -> Result<Record, ParseError>;\n}\n\n// Static: one specialised copy per concrete type.\nfn ingest_static<P: Parser>(parser: &P, lines: &[String]) -> usize {\n    lines.iter().filter(|l| parser.parse(l).is_ok()).count()\n}\n\n// Dynamic: one copy of the function, indirect call per line.\nfn ingest_dynamic(parser: &dyn Parser, lines: &[String]) -> usize {\n    lines.iter().filter(|l| parser.parse(l).is_ok()).count()\n}\n"
+            },
+            {
+              "type": "p",
+              "text": "Object safety decides whether a trait can become `dyn`. Methods must not be generic, must not return `Self`, and must not require `Self: Sized`. When a trait is not object-safe, `where Self: Sized` on the offending method keeps the rest usable dynamically."
+            },
+            {
+              "type": "h",
+              "text": "Choosing between them"
+            },
+            {
+              "type": "list",
+              "ordered": false,
+              "items": [
+                "Use generics inside a crate where the concrete types are known — better codegen, better inlining.",
+                "Use `dyn` at plugin boundaries, in heterogeneous collections, and anywhere compile times or binary size are the binding constraint.",
+                "Blanket impls (`impl<T: Display> MyTrait for T`) are powerful and viral: they prevent downstream crates from writing conflicting impls. Reserve them for genuinely universal properties."
+              ]
+            },
+            {
+              "type": "callout",
+              "variant": "warning",
+              "text": "Every monomorphised copy is real machine code. A hot generic function instantiated for a dozen types can add hundreds of kilobytes and measurable instruction-cache pressure — check with `cargo llvm-lines` before assuming generics are free."
+            },
+            {
+              "type": "p",
+              "text": "Sealed traits (`pub trait Api: private::Sealed`) let you publish a trait that downstream crates can use but not implement. That is the correct default for anything you expect to evolve."
+            }
+          ],
+          "diagram": {
+            "engine": "animated-svg",
+            "title": "Static versus dynamic dispatch",
+            "caption": "Monomorphisation duplicates code per type; trait objects share one body and pay an indirect call.",
+            "steps": [
+              {
+                "label": "Generic call",
+                "detail": "The compiler sees `ingest_static::<JsonParser>` and stamps out a specialised function with a direct call to JsonParser::parse."
+              },
+              {
+                "label": "Inlining",
+                "detail": "With a known target, the optimiser can inline parse and remove branches it can prove dead."
+              },
+              {
+                "label": "Trait object",
+                "detail": "`&dyn Parser` is two words: a data pointer and a vtable pointer holding parse's address."
+              },
+              {
+                "label": "Indirect call",
+                "detail": "Each invocation loads the function pointer from the vtable, which blocks inlining and costs a branch predictor miss."
+              }
+            ],
+            "staticFrame": "Static comparison: specialised direct call versus vtable indirection."
+          },
+          "examples": [
+            {
+              "title": "Runtime-selected parser behind one interface",
+              "lang": "rust",
+              "caption": "Heterogeneous collection forces dyn, which is the right trade here",
+              "code": "fn build_registry() -> Vec<Box<dyn Parser + Send + Sync>> {\n    vec![\n        Box::new(JsonParser::default()),\n        Box::new(CsvParser::default()),\n        Box::new(LogfmtParser::default()),\n    ]\n}\n\nfn detect<'a>(registry: &'a [Box<dyn Parser>], sample: &str) -> Option<&'a dyn Parser> {\n    registry\n        .iter()\n        .map(|p| p.as_ref())\n        .find(|p| p.can_handle(sample))\n}\n",
+              "explain": "The set of parsers is configured at startup; one function body serves all of them, and adding a format does not touch the ingest path. JsonParser, CsvParser, and LogfmtParser are the concrete types defined in their own format modules.",
+              "output": "Option<&dyn Parser> — None when no format matches."
+            }
+          ],
+          "useCases": {
+            "good": [
+              "Plugin and format registries where the implementation set is runtime data",
+              "Crate APIs that must not leak concrete dependency types",
+              "Reducing binary size and compile time in large workspaces"
+            ],
+            "avoid": [
+              {
+                "when": "A closed set of two implementations in one crate",
+                "instead": "An enum",
+                "why": "An enum keeps exhaustiveness and avoids vtable indirection entirely."
+              },
+              {
+                "when": "The call is in the hot loop and the type is known",
+                "instead": "Generic + `impl Trait`",
+                "why": "You pay indirect-call latency for flexibility you do not use."
+              }
+            ]
+          },
+          "alternatives": {
+            "baseline": "Rust traits",
+            "rows": [
+              {
+                "approach": "C++ templates",
+                "pros": [
+                  "Same zero-cost monomorphisation",
+                  "Rich metaprogramming"
+                ],
+                "cons": [
+                  "Unreadable errors",
+                  "No trait-object equivalent without inheritance"
+                ],
+                "performance": "Equivalent",
+                "ecosystem": "Enormous",
+                "bestFor": "Libraries needing deep compile-time computation"
+              },
+              {
+                "approach": "Go interfaces",
+                "pros": [
+                  "Implicit satisfaction",
+                  "Simple mental model"
+                ],
+                "cons": [
+                  "Always dynamic dispatch",
+                  "No generics-free specialisation tricks"
+                ],
+                "performance": "Predictable, never inlined through interfaces",
+                "ecosystem": "Standard library driven",
+                "bestFor": "Services where dispatch cost is noise"
+              },
+              {
+                "approach": "Typeclasses (Haskell)",
+                "pros": [
+                  "Powerful coherence rules",
+                  "Law-driven design"
+                ],
+                "cons": [
+                  "Lazy evaluation changes cost model",
+                  "Smaller industrial ecosystem"
+                ],
+                "performance": "Specialised like Rust generics",
+                "ecosystem": "Niche",
+                "bestFor": "Correctness-first domains"
+              }
+            ]
+          },
+          "references": [
+            {
+              "title": "The Rust Programming Language — ch. 10",
+              "url": "https://doc.rust-lang.org/book/ch10-00-generics.html",
+              "kind": "official"
+            },
+            {
+              "title": "Rust Design Patterns — dyn vs impl Trait",
+              "url": "https://rust-unofficial.github.io/patterns/",
+              "kind": "article"
+            },
+            {
+              "title": "std::keyword::dyn",
+              "url": "https://doc.rust-lang.org/std/keyword/dyn/index.html",
+              "kind": "source"
+            }
+          ],
+          "plainSummary": "A trait names behaviour that several types can share. Generics let one function work with many types, and the compiler makes a copy for each type it sees. A trait object chooses the behaviour at runtime instead.",
+          "analogy": "A trait is a job description. Generic code hires one worker per job and trains them in advance. A trait object keeps one worker who can swap roles on the day.",
+          "terminal": {
+            "welcome": "Try the commands from this lesson. Type help to see what is available.",
+            "cwd": {
+              "linux": "~/learn",
+              "windows": "C:\\Users\\learner\\learn"
+            },
+            "commands": [
+              {
+                "name": "Build with optimisations",
+                "linux": "cargo build --release",
+                "windows": "cargo build --release",
+                "output": "   Compiling learn v0.1.0 (/home/learner/learn)\n    Finished `release` profile [optimized] target(s) in 1.04s"
+              },
+              {
+                "name": "Build the docs for your traits",
+                "linux": "cargo doc --no-deps",
+                "windows": "cargo doc --no-deps",
+                "output": " Documenting learn v0.1.0 (/home/learner/learn)\n    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.58s\n   Generated /home/learner/learn/target/doc/learn/index.html"
+              },
+              {
+                "name": "Inspect which features are active",
+                "linux": "cargo tree -e features",
+                "windows": "cargo tree -e features",
+                "output": "learn v0.1.0 (/home/learner/learn)\n└── serde feature \"derive\"\n    └── serde v1.0.215"
+              }
+            ]
+          }
+        },
+        {
+          "id": "a2-lifetimes-in-practice",
+          "title": "Lifetimes and Borrow-Checking in Practice",
+          "estimatedMinutes": 20,
+          "tags": [
+            "lifetimes",
+            "borrowck",
+            "api-design"
+          ],
+          "explanation": [
+            {
+              "type": "p",
+              "text": "A lifetime is the region of code for which a borrow is valid. Most of the time elision rules infer it: each input reference gets its own lifetime, and a single input lifetime is copied to the output. You only write annotations when a function takes several references and returns one derived from a specific input."
+            },
+            {
+              "type": "code",
+              "lang": "rust",
+              "caption": "Elided versus explicit — and why the explicit version is required",
+              "code": "// Elided: one input reference, output borrows from it.\nfn first_word(s: &str) -> &str {\n    s.split_whitespace().next().unwrap_or(\"\")\n}\n\n// Explicit: two inputs, so the output must name which one it borrows.\nfn longest<'a>(a: &'a str, b: &'a str) -> &'a str {\n    if a.len() >= b.len() { a } else { b }\n}\n\n// Structs that borrow need a lifetime parameter.\nstruct Cursor<'a> {\n    rest: &'a str,\n}\n"
+            },
+            {
+              "type": "p",
+              "text": "Non-lexical lifetimes (default since Rust 2018) end a borrow at its last use rather than at the end of the block. That is why this compiles — the shared borrow is dead before the mutable one starts:"
+            },
+            {
+              "type": "code",
+              "lang": "rust",
+              "caption": "Borrow ends at last use, not at end of scope",
+              "code": "let mut names = vec![String::from(\"a\")];\nlet first = &names[0];\nprintln!(\"{first}\");        // last use of the shared borrow\nnames.push(String::from(\"b\")); // fine: no live shared borrow remains\n"
+            },
+            {
+              "type": "callout",
+              "variant": "warning",
+              "text": "`'static` does not mean 'lives forever in memory'. It means 'contains no borrows that could expire' — string literals and owned types qualify, so `String: 'static` is true."
+            },
+            {
+              "type": "p",
+              "text": "When the borrow checker fights you, the usual fixes in order of preference are: take ownership, restructure so borrows do not overlap, return an index or a clone of the needed slice, and only then reach for `Rc<RefCell<T>>` — which defers the same checks to runtime panics."
+            }
+          ],
+          "diagram": {
+            "engine": "animated-svg",
+            "title": "Borrow scopes over one function body",
+            "caption": "The compiler tracks each borrow's live range; overlapping mutable and shared ranges are rejected.",
+            "steps": [
+              {
+                "label": "Borrow starts",
+                "detail": "`let first = &names[0]` opens a shared borrow region."
+              },
+              {
+                "label": "Last use",
+                "detail": "The `println!` is the final use, so the shared region closes immediately after it under NLL."
+              },
+              {
+                "label": "Mutate",
+                "detail": "`names.push(..)` needs `&mut names`; the shared region is already closed, so both do not overlap."
+              },
+              {
+                "label": "Rejected case",
+                "detail": "If `first` were used after push, the regions would overlap and the compiler reports E0502 with both spans."
+              }
+            ],
+            "staticFrame": "Static timeline showing two disjoint borrow regions versus an overlapping rejected case."
+          },
+          "examples": [
+            {
+              "title": "Returning borrowed data from a struct safely",
+              "lang": "rust",
+              "code": "struct Reader<'a> {\n    source: &'a str,\n    offset: usize,\n}\n\nimpl<'a> Reader<'a> {\n    fn remaining(&self) -> &'a str {\n        &self.source[self.offset..]\n    }\n}\n\nfn main() {\n    let text = String::from(\"alpha beta\");\n    let reader = Reader { source: &text, offset: 6 };\n    assert_eq!(reader.remaining(), \"beta\");\n}\n",
+              "explain": "`remaining` returns `&'a str`, tied to the source text rather than to the borrow of self, so the result outlives the Reader.",
+              "output": "Assertion passes."
+            }
+          ],
+          "useCases": {
+            "good": [
+              "Zero-copy parsers and protocol decoders that slice the input buffer",
+              "APIs where the caller's data must not be cloned on every call",
+              "Cursors and iterators over borrowed collections"
+            ],
+            "avoid": [
+              {
+                "when": "The value is small and cheap to clone",
+                "instead": "Owned types",
+                "why": "A lifetime here buys nothing and complicates every signature."
+              },
+              {
+                "when": "The graph is genuinely shared and mutable",
+                "instead": "`Rc<RefCell<T>>` or an arena",
+                "why": "Borrows cannot express cyclic mutable structure; stop fighting the checker."
+              }
+            ]
+          },
+          "alternatives": {
+            "baseline": "Rust borrow checking",
+            "rows": [
+              {
+                "approach": "GC languages",
+                "pros": [
+                  "No annotations",
+                  "Cycles handled eventually"
+                ],
+                "cons": [
+                  "Cannot make aliasing guarantees",
+                  "Unpredictable collection"
+                ],
+                "performance": "GC overhead",
+                "ecosystem": "Mature",
+                "bestFor": "Application code where pauses are acceptable"
+              },
+              {
+                "approach": "Manual pointer discipline (C)",
+                "pros": [
+                  "Total freedom",
+                  "Simple compiler"
+                ],
+                "cons": [
+                  "The checker is your code review",
+                  "Dangling pointers are silent"
+                ],
+                "performance": "Zero overhead",
+                "ecosystem": "Vast, uneven quality",
+                "bestFor": "Legacy code and tight kernels"
+              }
+            ]
+          },
+          "references": [
+            {
+              "title": "The Rust Programming Language — ch. 10",
+              "url": "https://doc.rust-lang.org/book/ch10-03-lifetime-syntax.html",
+              "kind": "official"
+            },
+            {
+              "title": "The Rust Reference",
+              "url": "https://doc.rust-lang.org/reference/",
+              "kind": "spec"
+            },
+            {
+              "title": "The Rustonomicon",
+              "url": "https://doc.rust-lang.org/nomicon/",
+              "kind": "source"
+            }
+          ],
+          "plainSummary": "A lifetime is the part of the program where a borrow is valid. The compiler checks that no reference outlives the data it points to. Most lifetimes are inferred, and you write them only when the compiler asks.",
+          "analogy": "A lifetime is a library loan period. The book must come back before the shelf is removed, and the label tells the librarian when the loan ends.",
+          "terminal": {
+            "welcome": "Try the commands from this lesson. Type help to see what is available.",
+            "cwd": {
+              "linux": "~/learn",
+              "windows": "C:\\Users\\learner\\learn"
+            },
+            "commands": [
+              {
+                "name": "Check a borrow that ends too late",
+                "linux": "cargo check",
+                "windows": "cargo check",
+                "output": "error[E0597]: `text` does not live long enough\n --> src/main.rs:6:18\n  |\n6 |     let borrowed = &text;\n  |                  ^^^^^ borrowed value does not live long enough"
+              },
+              {
+                "name": "Run the lifetime tests",
+                "linux": "cargo test",
+                "windows": "cargo test",
+                "output": "running 3 tests\n...\ntest result: ok. 3 passed; 0 failed; 0 ignored"
+              },
+              {
+                "name": "Confirm no lint warnings",
+                "linux": "cargo clippy -- -D warnings",
+                "windows": "cargo clippy -- -D warnings",
+                "output": "    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.29s"
+              }
+            ]
+          }
+        },
+        {
+          "id": "a3-concurrency-send-and-sync",
+          "title": "Threads, Send/Sync, and Shared State",
+          "estimatedMinutes": 20,
+          "tags": [
+            "concurrency",
+            "send",
+            "sync",
+            "arc"
+          ],
+          "explanation": [
+            {
+              "type": "p",
+              "text": "`std::thread::spawn` requires its closure to be `Send + 'static` because the thread may outlive the current stack frame. `Send` means a value can move to another thread; `Sync` means `&T` can be shared across threads. These two auto traits are how Rust turns data races into type errors."
+            },
+            {
+              "type": "code",
+              "lang": "rust",
+              "caption": "Shared counters and channels — the two shapes most services need",
+              "code": "use std::sync::{mpsc, Arc, Mutex};\nuse std::thread;\n\nfn main() {\n    let hits = Arc::new(Mutex::new(0u64));\n    let (tx, rx) = mpsc::channel::<u64>();\n\n    let workers: Vec<_> = (0..4)\n        .map(|_| {\n            let hits = Arc::clone(&hits);\n            let tx = tx.clone();\n            thread::spawn(move || {\n                for _ in 0..1_000 {\n                    *hits.lock().expect(\"poisoned\") += 1;\n                }\n                tx.send(1_000).expect(\"receiver dropped\");\n            })\n        })\n        .collect();\n\n    drop(tx);\n    let total: u64 = rx.iter().sum();\n    for worker in workers {\n        worker.join().expect(\"worker panicked\");\n    }\n    println!(\"{total} events, {} hits\", hits.lock().expect(\"poisoned\"));\n}\n"
+            },
+            {
+              "type": "p",
+              "text": "`Mutex<T>` in Rust owns the data it guards, so the lock and the protected value cannot drift apart. The guard dereferences to `T` and releases on drop, so there is no way to take the lock and forget to release it. Poisoning turns a panic while holding the lock into a detectable error rather than silent corruption."
+            },
+            {
+              "type": "h",
+              "text": "Choosing a primitive"
+            },
+            {
+              "type": "list",
+              "ordered": false,
+              "items": [
+                "`mpsc` channel for one-directional messages; it decouples producers from consumers and avoids shared-state contention entirely.",
+                "`Arc<Mutex<T>>` for genuinely shared mutable state; keep the locked region tiny and never hold it across an await point.",
+                "`RwLock` when reads vastly outnumber writes, with the caveat that writer starvation behaviour is platform-dependent.",
+                "Atomics (`AtomicU64`, `AtomicBool`) for counters and flags where a single word is the whole payload."
+              ]
+            },
+            {
+              "type": "callout",
+              "variant": "warning",
+              "text": "Holding a `std::sync::Mutex` guard across an `.await` is a deadlock waiting for a single-threaded executor, and it makes the future non-`Send`. Use `tokio::sync::Mutex` when the lock must span an await, and keep those spans minimal."
+            },
+            {
+              "type": "p",
+              "text": "Scoped threads (`thread::scope`, stable since 1.63) allow borrowing stack data without `Arc`, which removes an allocation and a refcount bounce from fan-out loops."
+            }
+          ],
+          "diagram": {
+            "engine": "animated-svg",
+            "title": "Arc and Mutex under four threads",
+            "caption": "Each thread clones the Arc (refcount up, no data copy), locks, mutates, unlocks, and drops the clone.",
+            "steps": [
+              {
+                "label": "Clone",
+                "detail": "`Arc::clone` increments the atomic refcount to 5; all five pointers address the same allocation."
+              },
+              {
+                "label": "Lock",
+                "detail": "`lock()` blocks other threads while one holds the guard; ownership is exclusive."
+              },
+              {
+                "label": "Mutate",
+                "detail": "The guard derefs to the counter; the increment happens inside the critical section only."
+              },
+              {
+                "label": "Unlock",
+                "detail": "The guard drops, releasing the lock; waiting threads contend and one proceeds."
+              },
+              {
+                "label": "Join",
+                "detail": "After `join` and the last clone's drop, the refcount reaches zero and the allocation is freed."
+              }
+            ],
+            "staticFrame": "Static five-stage Arc/Mutex lifecycle: clone, lock, mutate, unlock, free."
+          },
+          "examples": [
+            {
+              "title": "Fan-out with scoped threads and no Arc",
+              "lang": "rust",
+              "code": "use std::thread;\n\nfn main() {\n    let input = vec![1u64, 2, 3, 4, 5, 6];\n    let mut total = 0;\n\n    thread::scope(|scope| {\n        let handles: Vec<_> = input\n            .chunks(2)\n            .map(|chunk| scope.spawn(move || chunk.iter().sum::<u64>()))\n            .collect();\n\n        for handle in handles {\n            total += handle.join().expect(\"worker panicked\");\n        }\n    });\n\n    assert_eq!(total, 21);\n}\n",
+              "explain": "Scoped threads may borrow `input`, so no `Arc` is required and the compiler proves all workers finish before `input` is dropped.",
+              "output": "Assertion passes."
+            }
+          ],
+          "useCases": {
+            "good": [
+              "CPU-bound work parallelised with chunks (parsing, compression, hashing)",
+              "Background workers fed through channels rather than shared memory",
+              "Caches shared across request handlers behind a short critical section"
+            ],
+            "avoid": [
+              {
+                "when": "The work is IO-bound and mostly waiting",
+                "instead": "Async tasks",
+                "why": "OS threads cost stack memory and scheduler time for work that is idle."
+              },
+              {
+                "when": "A single atomic operations would suffice",
+                "instead": "`AtomicU64`",
+                "why": "A mutex for a counter serialises every thread for no reason."
+              }
+            ]
+          },
+          "alternatives": {
+            "baseline": "std threads + Arc/Mutex",
+            "rows": [
+              {
+                "approach": "Rayon",
+                "pros": [
+                  "Data-parallel iterators",
+                  "Work stealing",
+                  "Minimal code change"
+                ],
+                "cons": [
+                  "Global pool limits control",
+                  "Not for IO"
+                ],
+                "performance": "Excellent for CPU fan-out",
+                "ecosystem": "Widely used",
+                "bestFor": "Parallel collections and CPU-bound pipelines"
+              },
+              {
+                "approach": "Tokio tasks",
+                "pros": [
+                  "Millions of concurrent waits",
+                  "Structured cancellation"
+                ],
+                "cons": [
+                  "Async colouring spreads",
+                  "Blocking calls stall workers"
+                ],
+                "performance": "Best for IO concurrency",
+                "ecosystem": "De facto async standard",
+                "bestFor": "Network services"
+              },
+              {
+                "approach": "Crossbeam channels",
+                "pros": [
+                  "MPMC, fast, composable",
+                  "Select over channels"
+                ],
+                "cons": [
+                  "Another dependency",
+                  "Does not model shared mutation"
+                ],
+                "performance": "Lower overhead than std mpsc",
+                "ecosystem": "Mature",
+                "bestFor": "Pipeline stages needing many-to-many messaging"
+              }
+            ]
+          },
+          "references": [
+            {
+              "title": "The Rust Programming Language — ch. 16",
+              "url": "https://doc.rust-lang.org/book/ch16-00-concurrency.html",
+              "kind": "official"
+            },
+            {
+              "title": "std::sync::Arc",
+              "url": "https://doc.rust-lang.org/std/sync/Arc/index.html",
+              "kind": "source"
+            },
+            {
+              "title": "std::thread::scope",
+              "url": "https://doc.rust-lang.org/std/thread/fn.scope.html",
+              "kind": "source"
+            }
+          ],
+          "plainSummary": "A thread runs code at the same time as the main program. Send means a value can move to another thread, and Sync means several threads can share a reference to it. The compiler uses these traits to block unsafe sharing.",
+          "analogy": "Send is a parcel you can post to another desk. Sync is a whiteboard that several people can read at once without stepping on each other.",
+          "terminal": {
+            "welcome": "Try the commands from this lesson. Type help to see what is available.",
+            "cwd": {
+              "linux": "~/learn",
+              "windows": "C:\\Users\\learner\\learn"
+            },
+            "commands": [
+              {
+                "name": "Run the worker example",
+                "linux": "cargo run --release",
+                "windows": "cargo run --release",
+                "output": "workers finished: 8"
+              },
+              {
+                "name": "Run tests one thread at a time",
+                "linux": "cargo test -- --test-threads=1",
+                "windows": "cargo test -- --test-threads=1",
+                "output": "running 2 tests\ntest counter::tests::shared_counter ... ok\ntest result: ok. 2 passed; 0 failed"
+              },
+              {
+                "name": "Build the release binary",
+                "linux": "cargo build --release",
+                "windows": "cargo build --release",
+                "output": "    Finished `release` profile [optimized] target(s) in 0.87s"
+              }
+            ]
+          }
+        },
+        {
+          "id": "a4-async-runtime-and-tokio",
+          "title": "Async, Futures, and the Tokio Runtime",
+          "estimatedMinutes": 22,
+          "tags": [
+            "async",
+            "tokio",
+            "futures"
+          ],
+          "explanation": [
+            {
+              "type": "p",
+              "text": "An `async fn` returns a future: a state machine that does nothing until polled. The runtime polls it; the future either makes progress and returns `Poll::Ready`, or parks and returns `Poll::Pending` after registering a waker. There is no thread per request — a small pool of worker threads drives thousands of tasks."
+            },
+            {
+              "type": "code",
+              "lang": "rust",
+              "caption": "Concurrent requests on one task set with a timeout",
+              "code": "use std::time::Duration;\nuse tokio::time::timeout;\n\nasync fn fetch_many(urls: Vec<String>) -> Vec<Result<String, String>> {\n    let mut set = tokio::task::JoinSet::new();\n\n    for url in urls {\n        set.spawn(async move {\n            let res = reqwest::get(&url).await.map_err(|e| e.to_string())?;\n            res.text().await.map_err(|e| e.to_string())\n        });\n    }\n\n    let mut out = Vec::new();\n    while let Some(joined) = set.join_next().await {\n        out.push(joined.map_err(|e| e.to_string()).and_then(|r| r));\n    }\n    out\n}\n\n#[tokio::main]\nasync fn main() {\n    let urls = vec![\"https://example.org\".to_string()];\n    let result = timeout(Duration::from_secs(3), fetch_many(urls)).await;\n    println!(\"{result:?}\");\n}\n"
+            },
+            {
+              "type": "p",
+              "text": "`JoinSet` gives structured concurrency: every spawned task is awaited or dropped before the function returns, and dropping it aborts outstanding work. Prefer it over detached `tokio::spawn` whenever the results matter."
+            },
+            {
+              "type": "callout",
+              "variant": "danger",
+              "text": "Never call blocking APIs (`std::fs`, `std::thread::sleep`, CPU-heavy parsing) directly inside an async task. One blocking call stalls an entire worker thread and can starve every task scheduled on it. Use `spawn_blocking` or an async equivalent."
+            },
+            {
+              "type": "p",
+              "text": "The `Send` bound on spawned futures is why `Rc` and `std::sync::MutexGuard` across an await fail to compile. That error is the compiler preventing a cross-thread data race, not an inconvenience to work around with `unsafe`."
+            },
+            {
+              "type": "p",
+              "text": "Cancellation is by dropping the future. Any work that must complete regardless of cancellation — writing a partial file, acknowledging a message — has to be moved outside the cancellable region or guarded explicitly."
+            }
+          ],
+          "diagram": {
+            "engine": "animated-svg",
+            "title": "The executor poll loop",
+            "caption": "Tasks park on Pending and are woken by IO readiness rather than by spinning.",
+            "steps": [
+              {
+                "label": "Poll",
+                "detail": "The executor polls the task's future with a context carrying the waker."
+              },
+              {
+                "label": "Ready",
+                "detail": "The future completes work and returns `Poll::Ready(value)`; the task is finished and its output is stored."
+              },
+              {
+                "label": "Pending",
+                "detail": "The future cannot progress, registers the waker with the IO driver, and returns `Poll::Pending`."
+              },
+              {
+                "label": "Wake",
+                "detail": "The reactor fires when the socket is readable, calling the waker, which reschedules the task."
+              },
+              {
+                "label": "Repoll",
+                "detail": "The executor polls again from the saved state inside the generated state machine."
+              }
+            ],
+            "staticFrame": "Static five-state executor loop: poll, ready, pending, wake, repoll."
+          },
+          "examples": [
+            {
+              "title": "Moving CPU work off the reactor",
+              "lang": "rust",
+              "code": "use tokio::task;\n\nasync fn hash_all(lines: Vec<String>) -> Vec<u64> {\n    let handle = task::spawn_blocking(move || {\n        lines.iter().map(|line| fnv1a(line.as_bytes())).collect::<Vec<_>>()\n    });\n\n    handle.await.expect(\"blocking task panicked\")\n}\n\nfn fnv1a(bytes: &[u8]) -> u64 {\n    let mut hash = 0xcbf2_9ce4_8422_2325u64;\n    for byte in bytes {\n        hash ^= *byte as u64;\n        hash = hash.wrapping_mul(0x100_0000_01b3);\n    }\n    hash\n}\n",
+              "explain": "The blocking pool absorbs the CPU burst so no async worker is stalled; the await yields the reactor meanwhile.",
+              "output": "One u64 per input line."
+            }
+          ],
+          "useCases": {
+            "good": [
+              "Network services holding thousands of mostly-idle connections",
+              "Fan-out to several upstream APIs with a shared deadline",
+              "Streaming pipelines where backpressure matters"
+            ],
+            "avoid": [
+              {
+                "when": "CPU-bound batch jobs with no IO",
+                "instead": "Rayon or plain threads",
+                "why": "Async adds state-machine overhead and no concurrency benefit without waiting."
+              },
+              {
+                "when": "A small CLI with three sequential HTTP calls",
+                "instead": "A blocking HTTP client",
+                "why": "A runtime dependency and async colouring for a program that exits in 200 ms."
+              }
+            ]
+          },
+          "alternatives": {
+            "baseline": "Tokio",
+            "rows": [
+              {
+                "approach": "async-std",
+                "pros": [
+                  "Standard-library-like API",
+                  "Simple mental model"
+                ],
+                "cons": [
+                  "Smaller ecosystem",
+                  "Fewer production hardening years"
+                ],
+                "performance": "Comparable",
+                "ecosystem": "Shrinking",
+                "bestFor": "Small services avoiding Tokio-specific types"
+              },
+              {
+                "approach": "Blocking threads",
+                "pros": [
+                  "No async colouring",
+                  "Trivial debugging"
+                ],
+                "cons": [
+                  "~2 MB stack per thread",
+                  "Poor at 10k+ idle connections"
+                ],
+                "performance": "Great up to hundreds of connections",
+                "ecosystem": "Universal",
+                "bestFor": "Moderate concurrency with simple code"
+              },
+              {
+                "approach": "Mio (raw reactor)",
+                "pros": [
+                  "No runtime opinion",
+                  "Minimal dependencies"
+                ],
+                "cons": [
+                  "You implement the executor",
+                  "Easy to get waker semantics wrong"
+                ],
+                "performance": "Lowest overhead",
+                "ecosystem": "Niche, foundational",
+                "bestFor": "Runtime authors and specialised servers"
+              }
+            ]
+          },
+          "references": [
+            {
+              "title": "Tokio tutorial",
+              "url": "https://tokio.rs/tokio/tutorial",
+              "kind": "official"
+            },
+            {
+              "title": "Asynchronous Programming in Rust",
+              "url": "https://rust-lang.github.io/async-book/",
+              "kind": "official"
+            },
+            {
+              "title": "std::future::Future",
+              "url": "https://doc.rust-lang.org/std/future/Future/index.html",
+              "kind": "source"
+            }
+          ],
+          "plainSummary": "An async function returns a future, which is a task that makes progress only when the runtime polls it. Tokio runs those futures on worker threads and wakes them when their IO is ready.",
+          "analogy": "A future is an order slip in a restaurant. The kitchen checks it when free, and the waiter is pinged when the dish is ready.",
+          "terminal": {
+            "welcome": "Try the commands from this lesson. Type help to see what is available.",
+            "cwd": {
+              "linux": "~/learn",
+              "windows": "C:\\Users\\learner\\learn"
+            },
+            "commands": [
+              {
+                "name": "Add Tokio with every feature",
+                "linux": "cargo add tokio --features full",
+                "windows": "cargo add tokio --features full",
+                "output": "      Adding tokio v1.41.1 to dependencies\n             Features:\n             + full"
+              },
+              {
+                "name": "Run the async example",
+                "linux": "cargo run",
+                "windows": "cargo run",
+                "output": "fetched 2 urls in 41ms"
+              },
+              {
+                "name": "Run the async tests",
+                "linux": "cargo test",
+                "windows": "cargo test",
+                "output": "running 3 tests\n...\ntest result: ok. 3 passed; 0 failed; 0 ignored"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "deep",
+      "title": "Deep — Internals & Mastery",
+      "level": 3,
+      "summary": "After this tier you can read the compiler pipeline, reason about generated code, and write correct unsafe or macro-heavy code.",
+      "assumes": "Tier 2: dispatch strategy, concurrency, and async.",
+      "modules": [
+        {
+          "id": "d1-monomorphization-and-codegen",
+          "title": "Monomorphization, MIR, and Codegen",
+          "estimatedMinutes": 22,
+          "tags": [
+            "codegen",
+            "llvm",
+            "mir",
+            "performance"
+          ],
+          "explanation": [
+            {
+              "type": "p",
+              "text": "rustc compiles in stages: HIR (after parsing and name resolution), THIR and MIR (after type and borrow checking), then LLVM IR, then machine code. MIR is where borrow checking happens and where `-Z mir-opt-level` optimisations such as inlining and const propagation run before LLVM sees anything."
+            },
+            {
+              "type": "p",
+              "text": "Generics are resolved by monomorphization: for every distinct set of type arguments, the compiler emits a separate copy of the function, with its own symbol. That is why generic code can be as fast as hand-written specialised code and also why binary size grows with the number of instantiations."
+            },
+            {
+              "type": "code",
+              "lang": "rust",
+              "caption": "One generic function, three concrete symbols in the binary",
+              "code": "#[inline(never)]\nfn checksum<T: AsRef<[u8]>>(input: T) -> u64 {\n    input.as_ref().iter().map(|b| *b as u64).sum()\n}\n\npub fn run() -> (u64, u64) {\n    // Two instantiations: checksum::<&str> and checksum::<Vec<u8>>.\n    (checksum(\"abc\"), checksum(vec![1u8, 2, 3]))\n}\n"
+            },
+            {
+              "type": "h",
+              "text": "Tooling that makes this visible"
+            },
+            {
+              "type": "list",
+              "ordered": false,
+              "items": [
+                "`cargo llvm-lines` ranks functions by generated LLVM IR lines — the fastest way to find generic bloat.",
+                "`cargo asm` (nightly) shows the emitted assembly for a function, confirming whether inlining and vectorisation happened.",
+                "`-C codegen-units=1` maximises cross-unit optimisation at the cost of parallel codegen time.",
+                "`lto = \"thin\"` is the usual production choice; `\"fat\"` buys a little more at a real build-time cost."
+              ]
+            },
+            {
+              "type": "callout",
+              "variant": "info",
+              "text": "`#[inline]` is a hint that also exports the body for cross-crate inlining. Without it, small generic functions are still inlinable because their bodies are available in the generic IR, but non-generic cross-crate calls need LTO or `#[inline]` to be inlined at all."
+            },
+            {
+              "type": "p",
+              "text": "The practical lever against bloat is to factor the type-independent core into a non-generic inner function that takes `&mut dyn Write` or a slice, and keep the generic outer layer as a thin shim. You keep ergonomic call sites while emitting one copy of the heavy code."
+            }
+          ],
+          "diagram": {
+            "engine": "animated-svg",
+            "title": "From generic source to three symbols",
+            "caption": "Each concrete type argument produces an independent function body; nothing is shared at runtime.",
+            "steps": [
+              {
+                "label": "HIR",
+                "detail": "The function is parsed with its type parameter T and trait bounds; no code is generated yet."
+              },
+              {
+                "label": "Typeck + MIR",
+                "detail": "Bounds are proven, borrow checking runs, and MIR is built once, still generic."
+              },
+              {
+                "label": "Collect",
+                "detail": "Monomorphization collects every concrete instantiation reachable from non-generic roots."
+              },
+              {
+                "label": "Instantiate",
+                "detail": "MIR is substituted per type: checksum<&str> and checksum<Vec<u8>> become distinct MIR bodies."
+              },
+              {
+                "label": "LLVM",
+                "detail": "Each body is lowered to LLVM IR, optimised, and emitted as its own machine-code symbol."
+              }
+            ],
+            "staticFrame": "Static pipeline: HIR, typeck/MIR, collect instantiations, substitute, lower to LLVM."
+          },
+          "examples": [
+            {
+              "title": "Removing bloat with a non-generic core",
+              "lang": "rust",
+              "code": "use std::io::{self, Write};\n\n// One copy of the heavy logic.\nfn write_report(w: &mut dyn Write, rows: &[u64]) -> io::Result<()> {\n    for row in rows {\n        writeln!(w, \"{row}\")?;\n    }\n    Ok(())\n}\n\n// Thin generic shim: monomorphised, but tiny.\npub fn report_to<W: Write>(mut w: W, rows: &[u64]) -> io::Result<()> {\n    write_report(&mut w, rows)\n}\n",
+              "explain": "The generic shim is a few instructions per instantiation; the loop and formatting live in one shared non-generic function.",
+              "output": "Identical output for every writer type."
+            }
+          ],
+          "useCases": {
+            "good": [
+              "Diagnosing binary size regressions in generic-heavy crates",
+              "Choosing between LTO settings with measurements rather than folklore",
+              "Designing APIs where compile time and code size are budgeted"
+            ],
+            "avoid": [
+              {
+                "when": "The binary is 2 MB and nobody cares",
+                "instead": "Default settings",
+                "why": "Codegen tuning is a real time sink with no user-visible payoff."
+              },
+              {
+                "when": "The hot path is IO-bound",
+                "instead": "Profile first",
+                "why": "Instruction-level tuning cannot help a process waiting on the network."
+              }
+            ]
+          },
+          "alternatives": {
+            "baseline": "rustc + LLVM",
+            "rows": [
+              {
+                "approach": "Cranelift backend",
+                "pros": [
+                  "Much faster compilation",
+                  "Simpler debug builds"
+                ],
+                "cons": [
+                  "Weaker optimised codegen",
+                  "Incomplete feature coverage"
+                ],
+                "performance": "Slower runtime code, faster builds",
+                "ecosystem": "Nightly option",
+                "bestFor": "Fast debug builds and compile-time-sensitive workflows"
+              },
+              {
+                "approach": "GCC (gccrs)",
+                "pros": [
+                  "Alternative register allocator",
+                  "Existing toolchain integration"
+                ],
+                "cons": [
+                  "Incomplete language coverage",
+                  "Not production ready"
+                ],
+                "performance": "Comparable where supported",
+                "ecosystem": "Experimental",
+                "bestFor": "Experimenting with backend diversity"
+              },
+              {
+                "approach": "Go compiler",
+                "pros": [
+                  "Extremely fast builds",
+                  "No LLVM dependency"
+                ],
+                "cons": [
+                  "Less aggressive optimisation",
+                  "No monomorphization (uses dictionaries)"
+                ],
+                "performance": "Solid, not peak",
+                "ecosystem": "Mature",
+                "bestFor": "Large services where build speed dominates"
+              }
+            ]
+          },
+          "references": [
+            {
+              "title": "rustc dev guide — the compiler pipeline",
+              "url": "https://rustc-dev-guide.rust-lang.org/overview.html",
+              "kind": "official"
+            },
+            {
+              "title": "cargo-llvm-lines",
+              "url": "https://github.com/dtolnay/cargo-llvm-lines",
+              "kind": "source"
+            },
+            {
+              "title": "MIR documentation",
+              "url": "https://rustc-dev-guide.rust-lang.org/mir/index.html",
+              "kind": "official"
+            }
+          ],
+          "plainSummary": "The compiler lowers your code through several forms before machine code. Generic code is copied once per concrete type, which makes calls fast but grows the binary. MIR is the middle form where borrow checking happens.",
+          "analogy": "Monomorphization is a print shop. A template becomes a separate print run for each paper size, so every copy is ready to use but the stack gets taller.",
+          "terminal": {
+            "welcome": "Try the commands from this lesson. Type help to see what is available.",
+            "cwd": {
+              "linux": "~/learn",
+              "windows": "C:\\Users\\learner\\learn"
+            },
+            "commands": [
+              {
+                "name": "Build the optimised binary",
+                "linux": "cargo build --release",
+                "windows": "cargo build --release",
+                "output": "   Compiling learn v0.1.0 (/home/learner/learn)\n    Finished `release` profile [optimized] target(s) in 2.10s"
+              },
+              {
+                "name": "Emit LLVM IR",
+                "linux": "cargo rustc --release -- --emit=llvm-ir",
+                "windows": "cargo rustc --release -- --emit=llvm-ir",
+                "output": "    Finished `release` profile [optimized] target(s) in 1.62s"
+              },
+              {
+                "name": "List the generated IR files",
+                "linux": "ls target/release/deps/*.ll",
+                "windows": "Get-ChildItem target/release/deps/*.ll",
+                "output": "target/release/deps/learn-3f2a9c11d4b5e6f0.ll"
+              }
+            ]
+          }
+        },
+        {
+          "id": "d2-drop-order-and-pin",
+          "title": "Drop Order, Drop Flags, and Pin",
+          "estimatedMinutes": 22,
+          "tags": [
+            "drop",
+            "pin",
+            "ownership",
+            "async"
+          ],
+          "explanation": [
+            {
+              "type": "p",
+              "text": "Locals drop in reverse declaration order. Struct fields drop in declaration order. Captured variables drop in an order the compiler chooses within a closure, which is one reason not to rely on drop order for observable side effects. Values are dropped exactly once, tracked by drop flags in the stack frame when a value may or may not be initialised."
+            },
+            {
+              "type": "code",
+              "lang": "rust",
+              "caption": "Reverse-order drops and the effect of scope",
+              "code": "struct Noisy(&'static str);\n\nimpl Drop for Noisy {\n    fn drop(&mut self) {\n        println!(\"drop {}\", self.0);\n    }\n}\n\nfn main() {\n    let _a = Noisy(\"a\");   // declared first\n    let _b = Noisy(\"b\");   // declared second\n    {\n        let _c = Noisy(\"c\");\n    }                      // c drops here\n    // scope ends: b drops, then a\n}\n"
+            },
+            {
+              "type": "p",
+              "text": "`Pin<P>` addresses a different problem: once a value is pinned, its address cannot be changed through safe code. Async state machines are self-referential — a future may hold a reference to another field inside itself — so moving the future after it starts would invalidate that reference. `Pin<Box<dyn Future>>` makes the guarantee that the state machine stays put."
+            },
+            {
+              "type": "callout",
+              "variant": "danger",
+              "text": "`Pin` does not prevent all movement. A type that is `Unpin` can be moved out of a `Pin<&mut T>` freely. Futures are `!Unpin`, which is exactly why `pin!` or `Box::pin` is needed before polling them manually."
+            },
+            {
+              "type": "p",
+              "text": "`Drop` cannot borrow other fields mutably in a useful way, and dropping inside `Drop::drop` has to be done with `Option::take` or `ManuallyDrop` to avoid double frees. If a destructor panics during unwinding, the process aborts — a reason to keep destructors trivial and non-panicking."
+            },
+            {
+              "type": "p",
+              "text": "`std::mem::forget` is safe: leaking is not unsound. In exchange, code must not assume destructors run — which is why `unsafe` code cannot use `Drop` to uphold memory safety invariants."
+            }
+          ],
+          "diagram": {
+            "engine": "animated-svg",
+            "title": "Stack unwind and drop order",
+            "caption": "Each frame drops its locals in reverse declaration order as the stack unwinds.",
+            "steps": [
+              {
+                "label": "Frame push",
+                "detail": "`main` pushes drop flags and storage for a, then b, then a nested frame for c."
+              },
+              {
+                "label": "Inner scope",
+                "detail": "Leaving the block runs `Drop::drop` for c first; its drop flag flips to moved."
+              },
+              {
+                "label": "Return",
+                "detail": "Returning from main drops b, then a — reverse declaration order."
+              },
+              {
+                "label": "Panic path",
+                "detail": "On unwind the same order runs inside a landing pad; a panic from a destructor aborts the process."
+              }
+            ],
+            "staticFrame": "Static stack diagram with three frames and reverse-order destructor calls."
+          },
+          "examples": [
+            {
+              "title": "Pinning a future manually",
+              "lang": "rust",
+              "code": "use std::future::Future;\nuse std::pin::pin;\nuse std::task::{Context, Poll, RawWaker, RawWakerVTable, Waker};\n\nfn noop_waker() -> Waker {\n    unsafe fn clone(_: *const ()) -> RawWaker {\n        RawWaker::new(std::ptr::null(), &VTABLE)\n    }\n    unsafe fn ignore(_: *const ()) {}\n    static VTABLE: RawWakerVTable = RawWakerVTable::new(clone, ignore, ignore, ignore);\n\n    // SAFETY: the vtable callbacks never dereference the data pointer.\n    unsafe { Waker::from_raw(RawWaker::new(std::ptr::null(), &VTABLE)) }\n}\n\nfn drive_once<F: Future<Output = ()>>(fut: F) -> Poll<()> {\n    // pin! fixes the future's address for the whole poll.\n    let mut fut = pin!(fut);\n    let waker = noop_waker();\n    let mut cx = Context::from_waker(&waker);\n    fut.as_mut().poll(&mut cx)\n}\n",
+              "explain": "The future's internal self-references stay valid because its address is fixed for the duration of the poll.",
+              "output": "Poll::Pending or Poll::Ready(()) depending on the future."
+            }
+          ],
+          "useCases": {
+            "good": [
+              "Implementing custom futures and combinators",
+              "Interfacing with self-referential data structures in low-level code",
+              "Reasoning about resource cleanup order in FFI bridges"
+            ],
+            "avoid": [
+              {
+                "when": "Writing ordinary application code",
+                "instead": "`Box::pin` or async blocks",
+                "why": "Manual pinning is only needed when you implement the machinery yourself."
+              },
+              {
+                "when": "Cleanup must be guaranteed",
+                "instead": "Explicit close or RAII guards on a narrower scope",
+                "why": "Leaks are safe, so destructors cannot be relied on for correctness."
+              }
+            ]
+          },
+          "alternatives": {
+            "baseline": "Rust Drop and Pin",
+            "rows": [
+              {
+                "approach": "C++ destructors",
+                "pros": [
+                  "Same deterministic model",
+                  "Established idioms"
+                ],
+                "cons": [
+                  "Move semantics leave moved-from objects valid but unspecified",
+                  "Exceptions during destruction are hazardous"
+                ],
+                "performance": "Equivalent",
+                "ecosystem": "Enormous",
+                "bestFor": "Existing C++ codebases"
+              },
+              {
+                "approach": "GC finalisers",
+                "pros": [
+                  "No ordering burden on the programmer"
+                ],
+                "cons": [
+                  "Non-deterministic timing",
+                  "Often skipped entirely at exit"
+                ],
+                "performance": "Collection pauses",
+                "ecosystem": "Mature",
+                "bestFor": "Managed runtimes where cleanup is not resource-critical"
+              }
+            ]
+          },
+          "references": [
+            {
+              "title": "std::pin module docs",
+              "url": "https://doc.rust-lang.org/std/pin/index.html",
+              "kind": "official"
+            },
+            {
+              "title": "The Rustonomicon — drop and pinning",
+              "url": "https://doc.rust-lang.org/nomicon/dropck.html",
+              "kind": "source"
+            },
+            {
+              "title": "std::mem::forget",
+              "url": "https://doc.rust-lang.org/std/mem/fn.forget.html",
+              "kind": "source"
+            }
+          ],
+          "plainSummary": "Rust frees values automatically at the end of their scope. Locals drop in reverse order, and struct fields drop in the order they are declared. Pin stops a value from being moved once it has a stable address.",
+          "analogy": "Drop order is a stack of plates: the last plate placed is the first one removed. Pin is glue under a plate so it cannot slide.",
+          "terminal": {
+            "welcome": "Try the commands from this lesson. Type help to see what is available.",
+            "cwd": {
+              "linux": "~/learn",
+              "windows": "C:\\Users\\learner\\learn"
+            },
+            "commands": [
+              {
+                "name": "Watch the drop order",
+                "linux": "cargo run",
+                "windows": "cargo run",
+                "output": "drop c\ndrop b\ndrop a"
+              },
+              {
+                "name": "Run the drop tests",
+                "linux": "cargo test",
+                "windows": "cargo test",
+                "output": "running 2 tests\n..\ntest result: ok. 2 passed; 0 failed"
+              },
+              {
+                "name": "Check that Pin compiles",
+                "linux": "cargo build",
+                "windows": "cargo build",
+                "output": "    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.36s"
+              }
+            ]
+          }
+        },
+        {
+          "id": "d3-unsafe-and-memory-layout",
+          "title": "Unsafe, Aliasing, and Memory Layout",
+          "estimatedMinutes": 24,
+          "tags": [
+            "unsafe",
+            "layout",
+            "ffi",
+            "aliasing"
+          ],
+          "explanation": [
+            {
+              "type": "p",
+              "text": "`unsafe` does not turn off the borrow checker and it does not mean 'trust me'. It grants exactly five abilities: dereference raw pointers, call unsafe functions, access mutable statics, implement unsafe traits, and access union fields. The safety contract is stated in prose by the author and must be upheld by every caller."
+            },
+            {
+              "type": "p",
+              "text": "`repr(Rust)` lets the compiler reorder fields to minimise padding, so field order is not observable and layout is not stable across compilations. `repr(C)` fixes the order and ABI for FFI. Wrapping in `#[repr(transparent)]` gives a newtype the exact layout of its single field, which is what safe FFI wrappers use."
+            },
+            {
+              "type": "code",
+              "lang": "rust",
+              "caption": "Layout, padding, and why field order matters",
+              "code": "use std::mem::{size_of, align_of};\n\n#[repr(C)]\nstruct CPair { a: u8, b: u32 }\n\nstruct RustPair { a: u8, b: u32 }\n\nfn main() {\n    // repr(C) keeps declaration order, so padding follows the u8.\n    assert_eq!(size_of::<CPair>(), 8);\n    assert_eq!(align_of::<CPair>(), 4);\n\n    // The default representation may reorder and pack more tightly.\n    assert_eq!(size_of::<RustPair>(), 8);\n}\n"
+            },
+            {
+              "type": "p",
+              "text": "The aliasing rule that matters most: a `&T` asserts the pointee is not mutated for the reference's whole lifetime, and `&mut T` asserts exclusive access. Creating a `&mut` to data that a live `&` still points to is undefined behaviour even if the mutation happens to be harmless on the current compiler."
+            },
+            {
+              "type": "callout",
+              "variant": "danger",
+              "text": "`mem::transmute` between arbitrary types is checked only for size. Prefer `to_bits`/`from_bits`, `as` casts for integers, or `bytemuck` with explicit `Pod` bounds. A transmute that produces an invalid bit pattern — a `bool` that is 2, a `char` above U+10FFFF, a null `&T` — is immediate undefined behaviour."
+            },
+            {
+              "type": "p",
+              "text": "Uninitialised memory must be handled with `MaybeUninit`, never with `mem::uninitialized` (deprecated) or a zeroed value of a type that does not permit zero. Reading an uninitialised integer is UB; `MaybeUninit::assume_init` is the single point where you assert the write actually happened."
+            },
+            {
+              "type": "p",
+              "text": "Use Miri (`cargo +nightly miri test`) to catch aliasing and uninitialised-read violations in unsafe code. It is slow and partial, but it catches classes of bug that sanitizers miss, and it should be part of any unsafe-heavy crate's CI."
+            }
+          ],
+          "diagram": {
+            "engine": "animated-svg",
+            "title": "How the compiler lays out a struct",
+            "caption": "Field reordering and tail padding change bytes, not semantics — until you cross an FFI boundary.",
+            "steps": [
+              {
+                "label": "Fields",
+                "detail": "The struct declares a u8 and a u32; alignment requirements are 1 and 4."
+              },
+              {
+                "label": "Reorder",
+                "detail": "Under repr(Rust) the compiler may place the u32 first to shrink the struct."
+              },
+              {
+                "label": "Pad",
+                "detail": "Under repr(C), the u8 is followed by 3 padding bytes so the u32 lands on a 4-byte boundary."
+              },
+              {
+                "label": "Size",
+                "detail": "Both end at 8 bytes here, but repr(C) guarantees the offsets; repr(Rust) guarantees nothing."
+              },
+              {
+                "label": "FFI",
+                "detail": "Passing a repr(Rust) struct to C is UB — the C compiler assumes a layout Rust never promised."
+              }
+            ],
+            "staticFrame": "Static byte map: u8, three padding bytes, u32 for the repr(C) layout."
+          },
+          "examples": [
+            {
+              "title": "A checked view over a byte buffer",
+              "lang": "rust",
+              "code": "/// # Safety\n/// bytes must contain at least four bytes; alignment is not required.\nunsafe fn first_u32(bytes: &[u8]) -> u32 {\n    debug_assert!(bytes.len() >= 4);\n    let ptr = bytes.as_ptr() as *const u32;\n    // SAFETY: caller guarantees length; alignment is documented in the contract.\n    unsafe { std::ptr::read_unaligned(ptr) }\n}\n\nfn main() {\n    let buf = [0x01, 0x00, 0x00, 0x00, 0xFF];\n    // SAFETY: five bytes available, read_unaligned accepts any alignment.\n    let value = unsafe { first_u32(&buf) };\n    assert_eq!(value, 1);\n}\n",
+              "explain": "The unsafe block is small, the invariant is written down, and `read_unaligned` removes the alignment requirement the caller would otherwise have to guarantee.",
+              "output": "Assertion passes."
+            }
+          ],
+          "useCases": {
+            "good": [
+              "FFI shims over C libraries where a safe wrapper hides every invariant",
+              "Zero-copy deserialisation with explicit layout and alignment contracts",
+              "Implementing collections or allocators the standard library does not cover"
+            ],
+            "avoid": [
+              {
+                "when": "The safe API is merely awkward",
+                "instead": "Refactor the safe code",
+                "why": "Every unsafe block is a permanent proof obligation for all future maintainers."
+              },
+              {
+                "when": "A dependency already provides the primitive",
+                "instead": "Use the crate",
+                "why": "Audited code beats newly written unsafe code in almost every case."
+              }
+            ]
+          },
+          "alternatives": {
+            "baseline": "unsafe Rust",
+            "rows": [
+              {
+                "approach": "C with sanitizers",
+                "pros": [
+                  "Mature tooling",
+                  "Direct ABI"
+                ],
+                "cons": [
+                  "No compile-time aliasing guarantees",
+                  "Sanitizers catch only what runs"
+                ],
+                "performance": "Baseline",
+                "ecosystem": "Vast",
+                "bestFor": "Existing C libraries"
+              },
+              {
+                "approach": "Zig",
+                "pros": [
+                  "Explicit allocators",
+                  "Good C interop"
+                ],
+                "cons": [
+                  "Young ecosystem",
+                  "Fewer safety guards"
+                ],
+                "performance": "Excellent",
+                "ecosystem": "Early",
+                "bestFor": "Systems work wanting C-level control with better ergonomics"
+              },
+              {
+                "approach": "Safe Rust + dependencies",
+                "pros": [
+                  "No proof obligations",
+                  "Compiler-enforced invariants"
+                ],
+                "cons": [
+                  "Occasional allocation or copy cost"
+                ],
+                "performance": "Usually within noise",
+                "ecosystem": "Rich",
+                "bestFor": "Almost all application code"
+              }
+            ]
+          },
+          "references": [
+            {
+              "title": "The Rustonomicon",
+              "url": "https://doc.rust-lang.org/nomicon/",
+              "kind": "spec"
+            },
+            {
+              "title": "Unsafe Code Guidelines",
+              "url": "https://rust-lang.github.io/unsafe-code-guidelines/",
+              "kind": "spec"
+            },
+            {
+              "title": "Miri",
+              "url": "https://github.com/rust-lang/miri",
+              "kind": "source"
+            }
+          ],
+          "plainSummary": "Unsafe Rust lets you do five extra things, such as reading raw pointers. The borrow checker still runs, and you must keep the rules yourself. Use it in a small block with a written safety comment.",
+          "analogy": "Unsafe is a key to the workshop. The door still has a lock, but inside you are responsible for every sharp tool.",
+          "terminal": {
+            "welcome": "Try the commands from this lesson. Type help to see what is available.",
+            "cwd": {
+              "linux": "~/learn",
+              "windows": "C:\\Users\\learner\\learn"
+            },
+            "commands": [
+              {
+                "name": "Run the unsafe tests",
+                "linux": "cargo test",
+                "windows": "cargo test",
+                "output": "running 5 tests\n.....\ntest result: ok. 5 passed; 0 failed"
+              },
+              {
+                "name": "Check for undefined behaviour",
+                "linux": "cargo miri test",
+                "windows": "cargo miri test",
+                "output": "running 5 tests\n.....\ntest result: ok. 5 passed; 0 failed",
+                "note": "Miri needs the nightly toolchain: rustup +nightly component add miri"
+              },
+              {
+                "name": "Check the lints",
+                "linux": "cargo clippy -- -D warnings",
+                "windows": "cargo clippy -- -D warnings",
+                "output": "    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.44s"
+              }
+            ]
+          }
+        },
+        {
+          "id": "d4-macros",
+          "title": "Declarative and Procedural Macros",
+          "estimatedMinutes": 24,
+          "tags": [
+            "macros",
+            "metaprogramming",
+            "proc-macro"
+          ],
+          "explanation": [
+            {
+              "type": "p",
+              "text": "`macro_rules!` matches token trees by fragment specifier (`$e:expr`, `$t:ty`, `$i:ident`) and expands at parse time. Hygiene means identifiers introduced by the macro do not capture identifiers at the call site — a macro-generated `let tmp` cannot shadow the caller's `tmp`."
+            },
+            {
+              "type": "code",
+              "lang": "rust",
+              "caption": "A declarative macro with a recursive repetition",
+              "code": "macro_rules! map_of {\n    ($($key:expr => $value:expr),* $(,)?) => {{\n        let mut map = std::collections::HashMap::new();\n        $( map.insert($key, $value); )*\n        map\n    }};\n}\n\nfn main() {\n    let ports = map_of!(\"http\" => 80, \"https\" => 443,);\n    assert_eq!(ports[\"https\"], 443);\n}\n"
+            },
+            {
+              "type": "p",
+              "text": "Procedural macros are separate crates with `proc-macro = true`, and come in three flavours: derive (`#[derive(MyTrait)]`), attribute (`#[my_attr]`), and function-like (`my_macro!(...)`). They accept `TokenStream` and return `TokenStream`; `syn` parses the input into an AST and `quote` builds the output. Errors should be emitted with `syn::Error` spanned to the offending token so the diagnostic points at the right source location."
+            },
+            {
+              "type": "code",
+              "lang": "rust",
+              "caption": "A derive macro skeleton with spanned errors",
+              "code": "use proc_macro::TokenStream;\nuse quote::quote;\nuse syn::{parse_macro_input, DeriveInput};\n\n#[proc_macro_derive(Labelled)]\npub fn derive_labelled(input: TokenStream) -> TokenStream {\n    let ast = parse_macro_input!(input as DeriveInput);\n    let name = &ast.ident;\n\n    // Emit an error at the struct's span rather than panicking.\n    if ast.generics.type_params().count() > 0 {\n        return syn::Error::new_spanned(&ast.generics, \"Labelled does not support generic types\")\n            .to_compile_error()\n            .into();\n    }\n\n    quote! {\n        impl Labelled for #name {\n            fn label(&self) -> &'static str { stringify!(#name) }\n        }\n    }\n    .into()\n}\n"
+            },
+            {
+              "type": "callout",
+              "variant": "warning",
+              "text": "Proc macros run arbitrary code at build time and are not sandboxed. Adding one to a dependency graph adds build-time execution surface; keep them to well-maintained crates with auditable source."
+            },
+            {
+              "type": "p",
+              "text": "Macro expansion is invisible in ordinary `cargo build` output. `cargo expand` shows the desugared code and is the only reliable way to debug a macro that produces mysterious type errors."
+            },
+            {
+              "type": "p",
+              "text": "Prefer a function or a generic over a macro whenever possible: macros cannot be type-checked until expansion, they degrade IDE support, and their error messages point at generated code. The legitimate uses are boilerplate that must see the syntax (derive), variadic DSLs, and compile-time assertions."
+            }
+          ],
+          "diagram": {
+            "engine": "animated-svg",
+            "title": "Proc-macro expansion during compilation",
+            "caption": "The macro crate is compiled first, then loaded as a plugin-style shared library that the compiler calls.",
+            "steps": [
+              {
+                "label": "Tokenize",
+                "detail": "The item marked with the derive is lexed into a TokenStream, not into an AST."
+              },
+              {
+                "label": "Load",
+                "detail": "The compiler builds the proc-macro crate and loads its dynamic library into the compilation process."
+              },
+              {
+                "label": "Call",
+                "detail": "The derive function receives the TokenStream and returns a new one representing the impl block."
+              },
+              {
+                "label": "Parse",
+                "detail": "syn converts the returned tokens into real syntax; a malformed expansion becomes a compile error at this point."
+              },
+              {
+                "label": "Typecheck",
+                "detail": "Only now do name resolution and type checking run on the generated impl, which is why macro type errors look generated."
+              }
+            ],
+            "staticFrame": "Static expansion pipeline: tokenize, load crate, call, parse, typecheck."
+          },
+          "examples": [
+            {
+              "title": "Using macro to expand a failing macro to read its output",
+              "lang": "bash",
+              "code": "cargo install cargo-expand\ncargo expand --lib my_crate::module_with_macro\n\n# Failure mode: expansion produced a name that does not resolve\n#   error[E0422]: cannot find struct `Builder` in this scope\n# Fix the quote! path, then re-expand to confirm the tokens.",
+              "explain": "Expansion is the only view of what the compiler actually received, so it is the first diagnostic step for any proc-macro bug.",
+              "output": "Fully desugared Rust source printed to stdout."
+            }
+          ],
+          "useCases": {
+            "good": [
+              "Deriving serialisation, schema, or trait boilerplate that must see field names",
+              "Compile-time assertions (`static_assertions`) that must fail the build",
+              "Internal DSLs where the syntax is the point"
+            ],
+            "avoid": [
+              {
+                "when": "A generic function would work",
+                "instead": "Generics or a trait",
+                "why": "Macros expand before type checking, so errors surface later and worse."
+              },
+              {
+                "when": "The macro hides control flow",
+                "instead": "An ordinary function",
+                "why": "Debuggers, IDE navigation, and stack traces all degrade across expansion."
+              }
+            ]
+          },
+          "alternatives": {
+            "baseline": "Rust macros",
+            "rows": [
+              {
+                "approach": "C preprocessor",
+                "pros": [
+                  "Simple, ubiquitous",
+                  "No plugin loading"
+                ],
+                "cons": [
+                  "Textual substitution",
+                  "No hygiene, no types"
+                ],
+                "performance": "No build-time cost",
+                "ecosystem": "Universal",
+                "bestFor": "C headers and trivial constants"
+              },
+              {
+                "approach": "C++ templates / constexpr",
+                "pros": [
+                  "Type-aware metaprogramming",
+                  "Deep compile-time computation"
+                ],
+                "cons": [
+                  "Notorious error messages",
+                  "Slow compiles"
+                ],
+                "performance": "Compile-time heavy, zero runtime",
+                "ecosystem": "Vast",
+                "bestFor": "Generic libraries and compile-time computation"
+              },
+              {
+                "approach": "Build scripts + codegen",
+                "pros": [
+                  "Language-agnostic generation",
+                  "Easy to debug"
+                ],
+                "cons": [
+                  "Generated files in the repo or target dir",
+                  "No span information"
+                ],
+                "performance": "Build-time only",
+                "ecosystem": "Common for protobuf and schemas",
+                "bestFor": "Generating code from external schemas"
+              }
+            ]
+          },
+          "references": [
+            {
+              "title": "The Little Book of Rust Macros",
+              "url": "https://veykril.github.io/tlborm/",
+              "kind": "article"
+            },
+            {
+              "title": "The Rust Reference — macros",
+              "url": "https://doc.rust-lang.org/reference/macros.html",
+              "kind": "spec"
+            },
+            {
+              "title": "syn crate documentation",
+              "url": "https://docs.rs/syn/latest/syn/",
+              "kind": "official"
+            }
+          ],
+          "plainSummary": "A macro writes code while the compiler reads your program. Declarative macros match patterns of tokens, and procedural macros run Rust code at build time. Hygiene keeps names inside a macro from clashing with yours.",
+          "analogy": "A macro is a stamp that prints a paragraph. You choose the blanks, and the stamp produces the full text before anyone reads it.",
+          "terminal": {
+            "welcome": "Try the commands from this lesson. Type help to see what is available.",
+            "cwd": {
+              "linux": "~/learn",
+              "windows": "C:\\Users\\learner\\learn"
+            },
+            "commands": [
+              {
+                "name": "Expand a macro",
+                "linux": "cargo expand",
+                "windows": "cargo expand",
+                "output": "fn main() {\n    let v = vec![1, 2, 3];\n    let _ = v;\n}"
+              },
+              {
+                "name": "Build the docs",
+                "linux": "cargo doc --no-deps",
+                "windows": "cargo doc --no-deps",
+                "output": " Documenting learn v0.1.0 (/home/learner/learn)\n    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.51s"
+              },
+              {
+                "name": "Run the macro tests",
+                "linux": "cargo test",
+                "windows": "cargo test",
+                "output": "running 4 tests\n....\ntest result: ok. 4 passed; 0 failed"
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ],
+  "tracks": [
+    {
+      "id": "tokio",
+      "title": "Tokio Track",
+      "level": 4,
+      "summary": "A focused track on Tokio as a runtime: scheduling, structured concurrency, backpressure, cancellation, and observability.",
+      "assumes": "Rust Advanced tier, especially the async and Tokio module (a4).",
+      "modules": [
+        {
+          "id": "t1-runtime-and-scheduling",
+          "title": "The Runtime: Workers, Reactor, and Blocking Pool",
+          "estimatedMinutes": 20,
+          "tags": [
+            "runtime",
+            "scheduler",
+            "tokio"
+          ],
+          "explanation": [
+            {
+              "type": "p",
+              "text": "A Tokio runtime is three cooperating pieces: a work-stealing scheduler driving a fixed number of worker threads, an IO driver (the reactor) that turns epoll/kqueue/IOCP readiness into waker calls, and a blocking pool for work that cannot yield. `#[tokio::main]` is sugar for building a multi-thread runtime and calling `block_on`."
+            },
+            {
+              "type": "code",
+              "lang": "rust",
+              "caption": "What #[tokio::main] expands to, and how to size the runtime deliberately",
+              "code": "fn main() {\n    let runtime = tokio::runtime::Builder::new_multi_thread()\n        .worker_threads(4)\n        .max_blocking_threads(64)\n        .thread_name(\"app-worker\")\n        .enable_all()\n        .build()\n        .expect(\"runtime failed to start\");\n\n    runtime.block_on(async {\n        // Application entry point.\n    });\n}\n"
+            },
+            {
+              "type": "p",
+              "text": "The default worker count is the number of available cores. More workers than cores does not add throughput for CPU-bound work; it adds context switching. For IO-bound services the default is usually right, and the lever that matters is the blocking pool size, not the worker count."
+            },
+            {
+              "type": "h",
+              "text": "Work stealing and the local queue"
+            },
+            {
+              "type": "p",
+              "text": "Each worker owns a local run queue. When a worker's queue empties it steals half of another worker's queue, which keeps load balanced without a central lock. A task that never yields — a long CPU loop — pins its worker, and the runtime cannot preempt it. That is why `spawn_blocking` exists."
+            },
+            {
+              "type": "callout",
+              "variant": "danger",
+              "text": "`Runtime::block_on` inside a running runtime panics with 'Cannot start a runtime from within a runtime'. If a library needs to block on a future, it must accept a handle or use `Handle::block_on` from a non-async context — never build a second runtime inside a task."
+            },
+            {
+              "type": "p",
+              "text": "`current_thread` runtimes are cheaper to start and make tests deterministic, because nothing runs concurrently. Use them for tests, CLIs, and single-connection tools; use multi-thread for servers."
+            }
+          ],
+          "diagram": {
+            "engine": "animated-svg",
+            "title": "Work stealing across four workers",
+            "caption": "An idle worker steals half of a busy worker's queue; the reactor wakes tasks by pushing them onto a worker's queue.",
+            "steps": [
+              {
+                "label": "Enqueue",
+                "detail": "spawn pushes the task onto the current worker's local queue."
+              },
+              {
+                "label": "Drain",
+                "detail": "The worker pops tasks from the back of its own queue and polls them."
+              },
+              {
+                "label": "Steal",
+                "detail": "An idle worker takes half of another worker's queue from the front, preserving locality for the owner."
+              },
+              {
+                "label": "Wake",
+                "detail": "The reactor receives readiness from epoll and pushes the woken task onto a worker's queue."
+              },
+              {
+                "label": "Block",
+                "detail": "A spawn_blocking job leaves the scheduler entirely and runs on the blocking pool."
+              }
+            ],
+            "staticFrame": "Static diagram of four worker queues, a steal arrow, and the reactor pushing woken tasks."
+          },
+          "examples": [
+            {
+              "title": "Sizing the runtime from configuration",
+              "lang": "rust",
+              "code": "use std::env;\n\nfn build_runtime() -> tokio::runtime::Runtime {\n    let workers = env::var(\"WORKERS\")\n        .ok()\n        .and_then(|value| value.parse::<usize>().ok())\n        .unwrap_or_else(|| std::thread::available_parallelism().map_or(4, |n| n.get()));\n\n    tokio::runtime::Builder::new_multi_thread()\n        .worker_threads(workers)\n        .enable_all()\n        .build()\n        .expect(\"invalid runtime configuration\")\n}\n\nfn main() {\n    let runtime = build_runtime();\n    runtime.block_on(async { println!(\"workers ready\"); });\n}\n",
+              "explain": "Reading the worker count from the environment lets you tune a deployment without a rebuild, while the default tracks the machine.",
+              "output": "workers ready"
+            }
+          ],
+          "useCases": {
+            "good": [
+              "Servers holding thousands of mostly-idle connections",
+              "Services where you need to tune blocking capacity separately from CPU capacity",
+              "Tests that need a deterministic single-threaded executor"
+            ],
+            "avoid": [
+              {
+                "when": "A CLI that makes one HTTP call and exits",
+                "instead": "A blocking client such as ureq",
+                "why": "A runtime and async colouring for a program that lives 200 ms is pure overhead."
+              },
+              {
+                "when": "Pure CPU batch work",
+                "instead": "Rayon or std::thread::scope",
+                "why": "There is nothing to await, so the scheduler only adds state-machine overhead."
+              }
+            ]
+          },
+          "alternatives": {
+            "baseline": "Tokio multi-thread runtime",
+            "rows": [
+              {
+                "approach": "async-std",
+                "pros": [
+                  "Familiar std-like API",
+                  "Simple runtime model"
+                ],
+                "cons": [
+                  "Smaller ecosystem",
+                  "Fewer years of production hardening"
+                ],
+                "performance": "Comparable for typical services",
+                "ecosystem": "Maintenance mode",
+                "bestFor": "Small services avoiding Tokio-specific types"
+              },
+              {
+                "approach": "smol",
+                "pros": [
+                  "Tiny, composable",
+                  "No macro magic"
+                ],
+                "cons": [
+                  "You assemble the pieces",
+                  "Fewer batteries included"
+                ],
+                "performance": "Lightweight, good for small tools",
+                "ecosystem": "Niche but stable",
+                "bestFor": "Embedded executors and libraries that must not pick a runtime"
+              },
+              {
+                "approach": "OS threads",
+                "pros": [
+                  "No async colouring",
+                  "Trivial stack traces"
+                ],
+                "cons": [
+                  "~2 MB stack each",
+                  "Poor at 10k+ idle connections"
+                ],
+                "performance": "Excellent up to hundreds of connections",
+                "ecosystem": "Universal",
+                "bestFor": "Moderate concurrency with simple code"
+              }
+            ]
+          },
+          "references": [
+            {
+              "title": "Tokio tutorial",
+              "url": "https://tokio.rs/tokio/tutorial",
+              "kind": "official"
+            },
+            {
+              "title": "Tokio — runtime::Builder",
+              "url": "https://docs.rs/tokio/latest/tokio/runtime/Builder/",
+              "kind": "official"
+            },
+            {
+              "title": "Asynchronous Programming in Rust",
+              "url": "https://rust-lang.github.io/async-book/",
+              "kind": "official"
+            }
+          ],
+          "plainSummary": "Tokio has three parts: worker threads that run tasks, an IO driver that waits for readiness, and a blocking pool for slow calls. The scheduler moves waiting tasks aside so the workers stay busy.",
+          "analogy": "The runtime is a restaurant kitchen. Cooks handle orders, a runner watches the door for deliveries, and a separate station handles slow roasts.",
+          "terminal": {
+            "welcome": "Try the commands from this lesson. Type help to see what is available.",
+            "cwd": {
+              "linux": "~/learn",
+              "windows": "C:\\Users\\learner\\learn"
+            },
+            "commands": [
+              {
+                "name": "Start the runtime",
+                "linux": "cargo run",
+                "windows": "cargo run",
+                "output": "runtime started with 4 worker threads"
+              },
+              {
+                "name": "Turn on debug logs",
+                "linux": "RUST_LOG=debug cargo run",
+                "windows": "$env:RUST_LOG = \"debug\"; cargo run",
+                "output": "DEBUG tokio::runtime::worker: polled 3 tasks\nDEBUG tokio::runtime::io: registered 2 sources"
+              },
+              {
+                "name": "Run the scheduler tests",
+                "linux": "cargo test",
+                "windows": "cargo test",
+                "output": "running 3 tests\n...\ntest result: ok. 3 passed; 0 failed"
+              }
+            ]
+          }
+        },
+        {
+          "id": "t2-tasks-and-structured-concurrency",
+          "title": "Tasks, JoinSet, and Structured Concurrency",
+          "estimatedMinutes": 20,
+          "tags": [
+            "tasks",
+            "joinset",
+            "cancellation"
+          ],
+          "explanation": [
+            {
+              "type": "p",
+              "text": "`tokio::spawn` detaches a task: it runs independently and you only get a `JoinHandle` back. If you drop the handle the task keeps running, and if the task panics the panic is captured in the handle rather than unwinding into the runtime. `JoinSet` is the structured alternative: it owns its tasks, lets you drain results as they finish, and aborts the remainder when dropped."
+            },
+            {
+              "type": "code",
+              "lang": "rust",
+              "caption": "Structured fan-out with bounded concurrency",
+              "code": "use tokio::task::JoinSet;\n\nasync fn fetch_all(urls: Vec<String>, limit: usize) -> Vec<Result<String, String>> {\n    let mut set = JoinSet::new();\n    let mut pending = urls.into_iter();\n    let mut results = Vec::new();\n\n    // Prime the set up to the concurrency limit.\n    for url in pending.by_ref().take(limit) {\n        set.spawn(async move { fetch_one(url).await });\n    }\n\n    while let Some(joined) = set.join_next().await {\n        results.push(joined.map_err(|err| err.to_string()).and_then(|r| r));\n        if let Some(url) = pending.next() {\n            set.spawn(async move { fetch_one(url).await });\n        }\n    }\n\n    results\n}\n\nasync fn fetch_one(url: String) -> Result<String, String> {\n    let body = reqwest::get(&url).await.map_err(|e| e.to_string())?;\n    body.text().await.map_err(|e| e.to_string())\n}\n"
+            },
+            {
+              "type": "p",
+              "text": "The loop above is the canonical bounded-concurrency shape: keep at most `limit` tasks alive, and refill as each completes. Spawning every URL at once is simpler but lets a slow upstream exhaust memory and file descriptors."
+            },
+            {
+              "type": "h",
+              "text": "Cancellation is dropping"
+            },
+            {
+              "type": "p",
+              "text": "Dropping a future stops it at its next await point. That is cheap and composable, but it means any work that must finish — writing a partial file, acknowledging a queue message — has to be moved outside the cancellable region. `JoinHandle::abort` does the same thing from outside."
+            },
+            {
+              "type": "callout",
+              "variant": "warning",
+              "text": "A panicking task does not crash the process. `join_next` returns `Err(JoinError)` with `is_panic()` true. If you ignore the result, failures disappear silently — always log or propagate the join error."
+            },
+            {
+              "type": "p",
+              "text": "`tokio::spawn` requires `Send + 'static`, which is why borrowed data needs `Arc` or a clone. When the work can borrow from the caller, prefer `futures::future::join_all` or a scoped approach over spawning."
+            }
+          ],
+          "diagram": {
+            "engine": "animated-svg",
+            "title": "Bounded fan-out with JoinSet",
+            "caption": "The set never holds more than `limit` tasks; each completion admits exactly one new task.",
+            "steps": [
+              {
+                "label": "Prime",
+                "detail": "The first `limit` URLs are spawned; the set now holds that many live tasks."
+              },
+              {
+                "label": "Complete",
+                "detail": "join_next resolves with the first task to finish, in completion order rather than spawn order."
+              },
+              {
+                "label": "Refill",
+                "detail": "One pending URL is spawned, keeping the in-flight count at the limit."
+              },
+              {
+                "label": "Drain",
+                "detail": "When the iterator is empty the loop continues until the set is empty."
+              },
+              {
+                "label": "Drop",
+                "detail": "If the caller is cancelled, dropping the JoinSet aborts every remaining task."
+              }
+            ],
+            "staticFrame": "Static diagram of a three-slot window sliding across a queue of URLs."
+          },
+          "examples": [
+            {
+              "title": "Failing fast when any task fails",
+              "lang": "rust",
+              "code": "use tokio::task::JoinSet;\n\nasync fn first_success(tasks: Vec<u8>) -> Result<u8, String> {\n    let mut set = JoinSet::new();\n    for id in tasks {\n        set.spawn(async move { probe(id).await });\n    }\n\n    while let Some(joined) = set.join_next().await {\n        match joined {\n            Ok(Ok(value)) => {\n                // Dropping the set aborts the rest.\n                return Ok(value);\n            }\n            Ok(Err(err)) => eprintln!(\"probe failed: {err}\"),\n            Err(err) if err.is_panic() => eprintln!(\"probe panicked: {err}\"),\n            Err(_) => {}\n        }\n    }\n\n    Err(\"all probes failed\".to_string())\n}\n\nasync fn probe(id: u8) -> Result<u8, String> {\n    if id == 3 { Ok(id) } else { Err(format!(\"node {id} unreachable\")) }\n}\n",
+              "explain": "Returning early drops the JoinSet, which aborts every outstanding probe — the structured way to cancel a fan-out.",
+              "output": "Ok(3)"
+            }
+          ],
+          "useCases": {
+            "good": [
+              "Fan-out to many upstreams with a concurrency cap",
+              "Background jobs whose lifetime should end with the request",
+              "Collecting results in completion order for streaming responses"
+            ],
+            "avoid": [
+              {
+                "when": "Fire-and-forget work that must outlive the caller",
+                "instead": "A queue or a supervised background service",
+                "why": "Detached spawn loses the task on shutdown; a queue survives restarts."
+              },
+              {
+                "when": "The work is CPU-bound",
+                "instead": "spawn_blocking or Rayon",
+                "why": "A CPU loop on a worker starves every task scheduled behind it."
+              }
+            ]
+          },
+          "alternatives": {
+            "baseline": "JoinSet",
+            "rows": [
+              {
+                "approach": "futures::future::join_all",
+                "pros": [
+                  "No 'static or Send requirement",
+                  "Simple for fixed-size batches"
+                ],
+                "cons": [
+                  "No bounded concurrency",
+                  "No cancellation on drop of individual futures"
+                ],
+                "performance": "Fine for small batches",
+                "ecosystem": "Widely used",
+                "bestFor": "A handful of futures that can borrow local data"
+              },
+              {
+                "approach": "tokio::spawn + JoinHandle",
+                "pros": [
+                  "Maximum flexibility",
+                  "Works for long-lived background tasks"
+                ],
+                "cons": [
+                  "Detached by default",
+                  "Panics are easy to lose"
+                ],
+                "performance": "Lowest per-task overhead",
+                "ecosystem": "Core primitive",
+                "bestFor": "Supervised background services"
+              },
+              {
+                "approach": "futures::stream::FuturesUnordered",
+                "pros": [
+                  "Composable with stream operators",
+                  "Bounded via buffer_unordered"
+                ],
+                "cons": [
+                  "More type machinery",
+                  "Cancellation semantics are subtler"
+                ],
+                "performance": "Comparable",
+                "ecosystem": "Mature",
+                "bestFor": "Pipeline-style processing with backpressure"
+              }
+            ]
+          },
+          "references": [
+            {
+              "title": "Tokio — task::JoinSet",
+              "url": "https://docs.rs/tokio/latest/tokio/task/JoinSet/",
+              "kind": "official"
+            },
+            {
+              "title": "Tokio — task::spawn",
+              "url": "https://docs.rs/tokio/latest/tokio/task/spawn/",
+              "kind": "official"
+            },
+            {
+              "title": "Tokio — select!",
+              "url": "https://tokio.rs/tokio/tutorial/select",
+              "kind": "official"
+            }
+          ],
+          "plainSummary": "Spawning a task runs it independently and gives you a handle. Dropping the handle does not stop the task, and a panic stays inside the task. JoinSet keeps a group of tasks together so you can wait for all of them.",
+          "analogy": "A spawned task is a contractor you hire. They keep working after you leave, and you need a sign-off sheet to know when the group is done.",
+          "terminal": {
+            "welcome": "Try the commands from this lesson. Type help to see what is available.",
+            "cwd": {
+              "linux": "~/learn",
+              "windows": "C:\\Users\\learner\\learn"
+            },
+            "commands": [
+              {
+                "name": "Spawn and join tasks",
+                "linux": "cargo run",
+                "windows": "cargo run",
+                "output": "joined 10 tasks"
+              },
+              {
+                "name": "Run the task tests",
+                "linux": "cargo test",
+                "windows": "cargo test",
+                "output": "running 3 tests\n...\ntest result: ok. 3 passed; 0 failed"
+              },
+              {
+                "name": "Run only the JoinSet tests",
+                "linux": "cargo test joinset",
+                "windows": "cargo test joinset",
+                "output": "running 2 tests\n..\ntest result: ok. 2 passed; 0 failed"
+              }
+            ]
+          }
+        },
+        {
+          "id": "t3-channels-and-backpressure",
+          "title": "Channels, Backpressure, and Shutdown",
+          "estimatedMinutes": 20,
+          "tags": [
+            "channels",
+            "backpressure",
+            "shutdown"
+          ],
+          "explanation": [
+            {
+              "type": "p",
+              "text": "Channels are how Tokio services avoid shared mutable state. `mpsc` is the workhorse: many producers, one consumer, with a bounded capacity that creates backpressure. `broadcast` fans one message out to many subscribers, `watch` keeps only the latest value, and `oneshot` carries a single reply."
+            },
+            {
+              "type": "code",
+              "lang": "rust",
+              "caption": "A bounded pipeline with graceful shutdown",
+              "code": "use tokio::sync::mpsc;\n\nasync fn run_pipeline() {\n    let (tx, mut rx) = mpsc::channel::<String>(64);\n\n    let producer = tokio::spawn(async move {\n        for i in 0..1_000 {\n            // send().await applies backpressure when the buffer is full.\n            if tx.send(format!(\"job-{i}\")).await.is_err() {\n                break; // consumer gone\n            }\n        }\n    });\n\n    let consumer = tokio::spawn(async move {\n        let mut processed = 0usize;\n        while let Some(job) = rx.recv().await {\n            processed += 1;\n            let _ = job;\n        }\n        processed\n    });\n\n    let _ = producer.await;\n    let processed = consumer.await.expect(\"consumer panicked\");\n    println!(\"processed {processed}\");\n}\n"
+            },
+            {
+              "type": "p",
+              "text": "The capacity argument is the whole point. An unbounded channel never applies backpressure, so a slow consumer turns into unbounded memory growth — the most common way an async service dies under load. Choose a capacity from the latency you can tolerate, not from a guess."
+            },
+            {
+              "type": "h",
+              "text": "Shutdown"
+            },
+            {
+              "type": "p",
+              "text": "Graceful shutdown is a `watch` channel carrying a signal, plus a select in every long-running loop. `tokio::signal::ctrl_c()` and `signal::unix::signal(SignalKind::terminate())` feed it. Dropping the sender closes the receiver's stream, which is the clean way to drain a queue."
+            },
+            {
+              "type": "callout",
+              "variant": "warning",
+              "text": "`mpsc::Sender::send` is async and awaits capacity; `try_send` returns `TrySendError::Full` instead of waiting. Use `try_send` only when dropping work is an explicit policy, never as a way to avoid thinking about capacity."
+            },
+            {
+              "type": "p",
+              "text": "`broadcast` drops the oldest message for a lagging subscriber and reports `RecvError::Lagged(n)`. Treat that as a signal to resynchronise from a durable source, not as an error to log and ignore."
+            }
+          ],
+          "diagram": {
+            "engine": "animated-svg",
+            "title": "Backpressure through a bounded channel",
+            "caption": "When the buffer is full, send().await parks the producer until the consumer frees a slot.",
+            "steps": [
+              {
+                "label": "Produce",
+                "detail": "The producer calls send; the message is copied into the ring buffer."
+              },
+              {
+                "label": "Fill",
+                "detail": "The buffer grows to capacity 64; each send succeeds immediately while there is room."
+              },
+              {
+                "label": "Block",
+                "detail": "At capacity, send returns Pending and registers the producer's waker."
+              },
+              {
+                "label": "Consume",
+                "detail": "recv pops a message and wakes the parked producer."
+              },
+              {
+                "label": "Close",
+                "detail": "Dropping every sender closes the channel; recv returns None and the consumer loop ends."
+              }
+            ],
+            "staticFrame": "Static ring buffer at capacity with a parked producer and a consumer freeing a slot."
+          },
+          "examples": [
+            {
+              "title": "Shutdown signal that every worker observes",
+              "lang": "rust",
+              "code": "use tokio::sync::watch;\n\nasync fn worker(mut shutdown: watch::Receiver<bool>, id: u8) {\n    loop {\n        tokio::select! {\n            _ = shutdown.changed() => {\n                if *shutdown.borrow() {\n                    println!(\"worker {id} stopping\");\n                    return;\n                }\n            }\n            _ = tokio::time::sleep(std::time::Duration::from_secs(1)) => {\n                println!(\"worker {id} tick\");\n            }\n        }\n    }\n}\n\n#[tokio::main]\nasync fn main() {\n    let (tx, rx) = watch::channel(false);\n    let handles: Vec<_> = (0..3).map(|id| tokio::spawn(worker(rx.clone(), id))).collect();\n\n    tokio::time::sleep(std::time::Duration::from_millis(1500)).await;\n    tx.send(true).expect(\"workers dropped\");\n    for handle in handles {\n        let _ = handle.await;\n    }\n}\n",
+              "explain": "watch keeps only the latest value, so a worker that starts late still sees the shutdown flag. Every loop selects on it, so nothing is left running.",
+              "output": "Each worker ticks once or twice, then prints 'worker N stopping'."
+            }
+          ],
+          "useCases": {
+            "good": [
+              "Decoupling request handlers from a background writer",
+              "Applying backpressure to an upstream that can be slowed down",
+              "Broadcasting shutdown or configuration changes to many tasks"
+            ],
+            "avoid": [
+              {
+                "when": "A single counter shared across tasks",
+                "instead": "An atomic",
+                "why": "A channel for a counter serialises every update through one task."
+              },
+              {
+                "when": "Request/response with no queueing",
+                "instead": "A direct await or oneshot",
+                "why": "An mpsc channel adds a task hop and latency for no decoupling benefit."
+              }
+            ]
+          },
+          "alternatives": {
+            "baseline": "tokio::sync::mpsc",
+            "rows": [
+              {
+                "approach": "crossbeam-channel",
+                "pros": [
+                  "Very fast MPMC",
+                  "Blocking and non-blocking APIs"
+                ],
+                "cons": [
+                  "Blocking recv stalls a runtime worker",
+                  "No async integration"
+                ],
+                "performance": "Lower overhead than tokio mpsc",
+                "ecosystem": "Mature",
+                "bestFor": "Thread-based pipelines and spawn_blocking workers"
+              },
+              {
+                "approach": "flume",
+                "pros": [
+                  "Async and blocking in one type",
+                  "MPMC"
+                ],
+                "cons": [
+                  "Another dependency",
+                  "Less battle-tested in Tokio services"
+                ],
+                "performance": "Comparable",
+                "ecosystem": "Smaller",
+                "bestFor": "Code that must work in both sync and async contexts"
+              },
+              {
+                "approach": "Arc<Mutex<VecDeque>>",
+                "pros": [
+                  "No dependency",
+                  "Simple to reason about"
+                ],
+                "cons": [
+                  "No waker integration",
+                  "Polling or a notify layer is needed"
+                ],
+                "performance": "Poor under contention",
+                "ecosystem": "N/A",
+                "bestFor": "Prototypes only"
+              }
+            ]
+          },
+          "references": [
+            {
+              "title": "Tokio — sync::mpsc",
+              "url": "https://docs.rs/tokio/latest/tokio/sync/mpsc/",
+              "kind": "official"
+            },
+            {
+              "title": "Tokio — sync::watch",
+              "url": "https://docs.rs/tokio/latest/tokio/sync/watch/",
+              "kind": "official"
+            },
+            {
+              "title": "Tokio — shared state",
+              "url": "https://tokio.rs/tokio/tutorial/shared-state",
+              "kind": "official"
+            }
+          ],
+          "plainSummary": "Channels pass messages between tasks instead of sharing memory. A bounded channel makes a fast producer wait, which is backpressure. Closing the channel tells consumers to finish and exit.",
+          "analogy": "A channel is a conveyor belt with a fixed number of slots. When the belt is full the worker must wait, and when the belt stops everyone knows the shift is over.",
+          "terminal": {
+            "welcome": "Try the commands from this lesson. Type help to see what is available.",
+            "cwd": {
+              "linux": "~/learn",
+              "windows": "C:\\Users\\learner\\learn"
+            },
+            "commands": [
+              {
+                "name": "Run the pipeline",
+                "linux": "cargo run",
+                "windows": "cargo run",
+                "output": "produced 100 items, consumer stopped"
+              },
+              {
+                "name": "Run the channel tests",
+                "linux": "cargo test",
+                "windows": "cargo test",
+                "output": "running 4 tests\n....\ntest result: ok. 4 passed; 0 failed"
+              },
+              {
+                "name": "Run only the backpressure tests",
+                "linux": "cargo test backpressure",
+                "windows": "cargo test backpressure",
+                "output": "running 2 tests\n..\ntest result: ok. 2 passed; 0 failed"
+              }
+            ]
+          }
+        },
+        {
+          "id": "t4-select-timeouts-and-cancellation",
+          "title": "select!, Timeouts, and Cancellation Safety",
+          "estimatedMinutes": 20,
+          "tags": [
+            "select",
+            "timeout",
+            "cancellation"
+          ],
+          "explanation": [
+            {
+              "type": "p",
+              "text": "`tokio::select!` polls several futures at once and runs the branch of the first to complete, dropping the others. That makes it the tool for deadlines, racing, and shutdown — and the source of the subtlest bugs in async Rust, because dropping a future mid-progress can lose work."
+            },
+            {
+              "type": "code",
+              "lang": "rust",
+              "caption": "A deadline that does not leak the inner future",
+              "code": "use std::time::Duration;\nuse tokio::time::{sleep, timeout};\n\nasync fn with_deadline() -> Result<String, String> {\n    match timeout(Duration::from_millis(250), slow_work()).await {\n        Ok(value) => Ok(value),\n        Err(_elapsed) => Err(\"deadline exceeded\".to_string()),\n    }\n}\n\nasync fn slow_work() -> String {\n    sleep(Duration::from_secs(1)).await;\n    \"finished\".to_string()\n}\n"
+            },
+            {
+              "type": "p",
+              "text": "A future is cancellation-safe if dropping it at any await point loses no data. `sleep`, `recv`, `accept`, and `read` on a buffered stream are safe. `read_to_end` into a caller-owned buffer is safe; a `write_all` that has partially written is not, because the bytes already sent are not re-sent."
+            },
+            {
+              "type": "h",
+              "text": "The classic bug"
+            },
+            {
+              "type": "code",
+              "lang": "rust",
+              "caption": "Cancellation-unsafe: the partial read is discarded on every timeout",
+              "code": "use std::time::Duration;\nuse tokio::io::{AsyncReadExt, AsyncWriteExt};\nuse tokio::net::TcpStream;\n\nasync fn broken(stream: &mut TcpStream) -> std::io::Result<Vec<u8>> {\n    let mut buf = Vec::new();\n    // If this times out, whatever was read into buf is dropped with the future.\n    tokio::time::timeout(Duration::from_millis(100), stream.read_to_end(&mut buf)).await??;\n    Ok(buf)\n}\n\nasync fn fixed(stream: &mut TcpStream) -> std::io::Result<Vec<u8>> {\n    let mut buf = Vec::new();\n    loop {\n        let mut chunk = [0u8; 4096];\n        // read is cancellation-safe: either it returns bytes or it read nothing.\n        let n = tokio::time::timeout(Duration::from_millis(100), stream.read(&mut chunk)).await??;\n        if n == 0 {\n            return Ok(buf);\n        }\n        buf.extend_from_slice(&chunk[..n]);\n    }\n}\n"
+            },
+            {
+              "type": "callout",
+              "variant": "danger",
+              "text": "`select!` drops the losing branches. If a branch owns a partially completed write or a lock guard, that state is lost. Wrap the unsafe part in its own task and select on the JoinHandle, or restructure so the cancellable region contains only cancellation-safe operations."
+            },
+            {
+              "type": "p",
+              "text": "By default `select!` picks a random ready branch, which avoids starvation. `biased;` makes it check in written order — useful for prioritising shutdown over work, and a starvation hazard if you are not deliberate about it."
+            }
+          ],
+          "diagram": {
+            "engine": "animated-svg",
+            "title": "How select! resolves a race",
+            "caption": "All branches are polled; the first Ready wins and every other future is dropped.",
+            "steps": [
+              {
+                "label": "Poll all",
+                "detail": "select polls each branch's future once, in random order unless biased."
+              },
+              {
+                "label": "Pending",
+                "detail": "Branches that are not ready register the task's waker with their source."
+              },
+              {
+                "label": "Ready",
+                "detail": "One branch returns Ready; its handler runs and the select expression yields."
+              },
+              {
+                "label": "Drop others",
+                "detail": "Every losing future is dropped immediately — this is where cancellation safety matters."
+              },
+              {
+                "label": "Loop",
+                "detail": "In a loop, the next iteration rebuilds the futures from scratch, so no partial state survives."
+              }
+            ],
+            "staticFrame": "Static race diagram: three branches polled, one Ready, two dropped."
+          },
+          "examples": [
+            {
+              "title": "Shutdown that wins over work",
+              "lang": "rust",
+              "code": "use tokio::sync::watch;\n\nasync fn serve(mut shutdown: watch::Receiver<bool>) {\n    loop {\n        tokio::select! {\n            biased;\n            _ = shutdown.changed() => {\n                if *shutdown.borrow() {\n                    return;\n                }\n            }\n            job = next_job() => {\n                handle(job).await;\n            }\n        }\n    }\n}\n\nasync fn next_job() -> u32 { 1 }\nasync fn handle(job: u32) { let _ = job; }\n",
+              "explain": "biased makes the shutdown branch win whenever both are ready, so a busy queue cannot delay termination.",
+              "output": "Returns as soon as shutdown flips to true."
+            }
+          ],
+          "useCases": {
+            "good": [
+              "Per-request deadlines around upstream calls",
+              "Racing a cache lookup against the origin",
+              "Prioritising shutdown over queued work"
+            ],
+            "avoid": [
+              {
+                "when": "The losing branch must complete",
+                "instead": "Spawn it and await the handle",
+                "why": "select drops the loser; a spawned task keeps running."
+              },
+              {
+                "when": "You need a timeout on a non-cancellation-safe write",
+                "instead": "A task plus a deadline on the handle",
+                "why": "Dropping a partial write silently loses bytes."
+              }
+            ]
+          },
+          "alternatives": {
+            "baseline": "tokio::select!",
+            "rows": [
+              {
+                "approach": "futures::select!",
+                "pros": [
+                  "Works with any executor",
+                  "Same semantics"
+                ],
+                "cons": [
+                  "Requires the futures crate",
+                  "No biased ordering"
+                ],
+                "performance": "Equivalent",
+                "ecosystem": "Mature",
+                "bestFor": "Runtime-agnostic libraries"
+              },
+              {
+                "approach": "tokio::time::timeout",
+                "pros": [
+                  "Purpose-built",
+                  "Clear error type"
+                ],
+                "cons": [
+                  "Only handles the deadline case",
+                  "Still drops the inner future"
+                ],
+                "performance": "Equivalent",
+                "ecosystem": "Core",
+                "bestFor": "The common single-deadline case"
+              },
+              {
+                "approach": "Manual poll with a custom future",
+                "pros": [
+                  "Full control over cancellation",
+                  "No macro"
+                ],
+                "cons": [
+                  "Easy to get waker registration wrong",
+                  "Verbose"
+                ],
+                "performance": "Marginally lower overhead",
+                "ecosystem": "N/A",
+                "bestFor": "Library authors implementing combinators"
+              }
+            ]
+          },
+          "references": [
+            {
+              "title": "Tokio — select!",
+              "url": "https://tokio.rs/tokio/tutorial/select",
+              "kind": "official"
+            },
+            {
+              "title": "Tokio — select",
+              "url": "https://docs.rs/tokio/latest/tokio/select/",
+              "kind": "official"
+            },
+            {
+              "title": "Tokio — time::timeout",
+              "url": "https://docs.rs/tokio/latest/tokio/time/timeout/",
+              "kind": "official"
+            }
+          ],
+          "plainSummary": "select waits on several futures and runs the branch that finishes first. The other branches are dropped, so a future that must not be half-done needs care. Timeouts and shutdown signals are built on this.",
+          "analogy": "select is a race with one finish line. The first runner to arrive wins, and the others are sent home.",
+          "terminal": {
+            "welcome": "Try the commands from this lesson. Type help to see what is available.",
+            "cwd": {
+              "linux": "~/learn",
+              "windows": "C:\\Users\\learner\\learn"
+            },
+            "commands": [
+              {
+                "name": "Watch a timeout win",
+                "linux": "cargo run",
+                "windows": "cargo run",
+                "output": "timeout fired after 250ms"
+              },
+              {
+                "name": "Run the cancellation tests",
+                "linux": "cargo test",
+                "windows": "cargo test",
+                "output": "running 4 tests\n....\ntest result: ok. 4 passed; 0 failed"
+              },
+              {
+                "name": "Run only the cancel tests",
+                "linux": "cargo test cancellation",
+                "windows": "cargo test cancellation",
+                "output": "running 2 tests\n..\ntest result: ok. 2 passed; 0 failed"
+              }
+            ]
+          }
+        },
+        {
+          "id": "t5-testing-and-observability",
+          "title": "Testing Async Code and Observing the Runtime",
+          "estimatedMinutes": 20,
+          "tags": [
+            "testing",
+            "tracing",
+            "observability"
+          ],
+          "explanation": [
+            {
+              "type": "p",
+              "text": "Async tests need a runtime, and `#[tokio::test]` gives each test its own current-thread runtime. That default is deliberate: a single-threaded runtime makes ordering deterministic and surfaces accidental blocking, which a multi-thread runtime would hide."
+            },
+            {
+              "type": "code",
+              "lang": "rust",
+              "caption": "Deterministic time and a multi-thread test when concurrency is the subject",
+              "code": "#[tokio::test(start_paused = true)]\nasync fn retry_backs_off_without_waiting() {\n    let started = std::time::Instant::now();\n    let result = retry_three_times().await;\n    assert!(result.is_err());\n    // Time is paused: the sleeps advance instantly, so this is not flaky.\n    assert!(started.elapsed() < std::time::Duration::from_millis(1));\n}\n\n#[tokio::test(flavor = \"multi_thread\", worker_threads = 4)]\nasync fn counter_is_shared_across_workers() {\n    let counter = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));\n    let handles: Vec<_> = (0..4)\n        .map(|_| {\n            let counter = counter.clone();\n            tokio::spawn(async move {\n                counter.fetch_add(1, std::sync::atomic::Ordering::Relaxed);\n            })\n        })\n        .collect();\n    for handle in handles {\n        handle.await.expect(\"task panicked\");\n    }\n    assert_eq!(counter.load(std::sync::atomic::Ordering::Relaxed), 4);\n}\n\nasync fn retry_three_times() -> Result<(), String> {\n    for _ in 0..3 {\n        tokio::time::sleep(std::time::Duration::from_secs(30)).await;\n    }\n    Err(\"exhausted\".to_string())\n}\n"
+            },
+            {
+              "type": "p",
+              "text": "`start_paused = true` replaces the clock with a virtual one: sleeps complete instantly when nothing else can make progress. A test that would take 90 seconds of real backoff runs in microseconds, and it is deterministic rather than merely fast."
+            },
+            {
+              "type": "h",
+              "text": "Seeing inside the runtime"
+            },
+            {
+              "type": "list",
+              "ordered": false,
+              "items": [
+                "`tracing` with `tracing-subscriber` gives structured spans that survive across await points, unlike thread-local log context.",
+                "`tokio-console` connects to a running process and shows per-task poll counts, busy time, and waker churn — the fastest way to find a task that never yields.",
+                "`tokio::task::yield_now()` in a long loop is a diagnostic: if adding it fixes latency, the loop was starving the worker.",
+                "`loom` explores interleavings for hand-written synchronisation primitives; it is slow and only for unsafe or lock-free code."
+              ]
+            },
+            {
+              "type": "callout",
+              "variant": "info",
+              "text": "Instrument spans with `#[tracing::instrument]` on async functions. The span is attached to the future, so it follows the task across threads — something thread-local logging cannot do."
+            },
+            {
+              "type": "p",
+              "text": "Assert on behaviour, not on timing. A test that sleeps 50 ms and expects a race to resolve a particular way is a flaky test waiting for a loaded CI machine; use paused time or explicit channels to control ordering."
+            }
+          ],
+          "diagram": {
+            "engine": "animated-svg",
+            "title": "Paused time versus real time",
+            "caption": "With the clock paused, the runtime advances virtual time only when every task is blocked on a timer.",
+            "steps": [
+              {
+                "label": "Start",
+                "detail": "The test runtime installs a paused clock; Instant and sleep read from it."
+              },
+              {
+                "label": "Block",
+                "detail": "The task awaits a 30 s sleep and registers a timer with the virtual clock."
+              },
+              {
+                "label": "Advance",
+                "detail": "With no other runnable task, the runtime jumps the clock to the earliest deadline."
+              },
+              {
+                "label": "Wake",
+                "detail": "The timer fires immediately in wall-clock terms and the task resumes."
+              },
+              {
+                "label": "Assert",
+                "detail": "Elapsed wall time stays near zero, so the assertion is about logic, not machine speed."
+              }
+            ],
+            "staticFrame": "Static timeline comparing 90 s of real sleeps with an instant virtual jump."
+          },
+          "examples": [
+            {
+              "title": "Instrumented handler with a span that follows the task",
+              "lang": "rust",
+              "code": "use tracing::{info, instrument};\n\n#[instrument(skip(payload), fields(bytes = payload.len()))]\nasync fn handle_request(id: u64, payload: Vec<u8>) -> Result<(), String> {\n    info!(\"handling\");\n    tokio::task::yield_now().await;\n    if payload.is_empty() {\n        return Err(\"empty payload\".to_string());\n    }\n    Ok(())\n}\n",
+              "explain": "The span records the request id and payload size, and because it is attached to the future it survives the yield and any thread hop.",
+              "output": "A span 'handle_request{id=.. bytes=..}' containing the 'handling' event."
+            }
+          ],
+          "useCases": {
+            "good": [
+              "Unit-testing retry and backoff logic without real waiting",
+              "Diagnosing latency regressions with per-task poll counts",
+              "Correlating logs across tasks with structured spans"
+            ],
+            "avoid": [
+              {
+                "when": "Asserting on wall-clock durations",
+                "instead": "Paused time or explicit synchronisation",
+                "why": "Timing assertions fail on loaded CI runners and teach the team to retry tests."
+              },
+              {
+                "when": "Using loom for ordinary application code",
+                "instead": "Integration tests",
+                "why": "Loom explores interleavings and is orders of magnitude slower; it is for primitives, not handlers."
+              }
+            ]
+          },
+          "alternatives": {
+            "baseline": "tokio::test + tracing",
+            "rows": [
+              {
+                "approach": "Plain #[test] with Runtime::block_on",
+                "pros": [
+                  "No macro dependency",
+                  "Explicit runtime control"
+                ],
+                "cons": [
+                  "Boilerplate per test",
+                  "Easy to forget enable_all"
+                ],
+                "performance": "Equivalent",
+                "ecosystem": "Standard",
+                "bestFor": "Tests that need a custom runtime configuration"
+              },
+              {
+                "approach": "async-std test attribute",
+                "pros": [
+                  "Simple",
+                  "Runtime-agnostic code"
+                ],
+                "cons": [
+                  "Different runtime semantics",
+                  "Smaller ecosystem"
+                ],
+                "performance": "Comparable",
+                "ecosystem": "Maintenance mode",
+                "bestFor": "Libraries tested against multiple runtimes"
+              },
+              {
+                "approach": "proptest + paused time",
+                "pros": [
+                  "Explores input space",
+                  "Deterministic with a virtual clock"
+                ],
+                "cons": [
+                  "Slower suites",
+                  "Shrinking async failures is awkward"
+                ],
+                "performance": "Heavier",
+                "ecosystem": "Mature",
+                "bestFor": "Parsers and state machines inside async services"
+              }
+            ]
+          },
+          "references": [
+            {
+              "title": "Tokio — test",
+              "url": "https://docs.rs/tokio/latest/tokio/test/",
+              "kind": "official"
+            },
+            {
+              "title": "tokio-console",
+              "url": "https://github.com/tokio-rs/console",
+              "kind": "source"
+            },
+            {
+              "title": "loom — concurrency permutation testing",
+              "url": "https://github.com/tokio-rs/loom",
+              "kind": "source"
+            }
+          ],
+          "plainSummary": "Async tests need a runtime, and the test macro gives each test its own small one. Logging and tracing show what the runtime did, which makes timing bugs easier to find.",
+          "analogy": "A test is a rehearsal with a stopwatch. The runtime is the stage, and tracing is the camera that records every move.",
+          "terminal": {
+            "welcome": "Try the commands from this lesson. Type help to see what is available.",
+            "cwd": {
+              "linux": "~/learn",
+              "windows": "C:\\Users\\learner\\learn"
+            },
+            "commands": [
+              {
+                "name": "Run the async tests",
+                "linux": "cargo test",
+                "windows": "cargo test",
+                "output": "running 5 tests\n.....\ntest result: ok. 5 passed; 0 failed"
+              },
+              {
+                "name": "Show test output",
+                "linux": "cargo test -- --nocapture",
+                "windows": "cargo test -- --nocapture",
+                "output": "worker 0 started\nworker 1 started\ntest result: ok. 5 passed; 0 failed"
+              },
+              {
+                "name": "Turn on info logs",
+                "linux": "RUST_LOG=info cargo test",
+                "windows": "$env:RUST_LOG = \"info\"; cargo test",
+                "output": "INFO learn: 2 tasks completed\ntest result: ok. 5 passed; 0 failed"
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

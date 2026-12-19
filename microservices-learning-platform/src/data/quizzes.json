@@ -1,0 +1,458 @@
+{
+  "meta": {
+    "topic": "Microservices",
+    "slug": "microservices"
+  },
+  "quizzes": [
+    {
+      "id": "q-basic",
+      "tier": "basic",
+      "title": "Basic Tier Check",
+      "moduleIds": [
+        "b1-what-a-microservice-is",
+        "b2-how-services-talk",
+        "b3-data-sql-and-nosql",
+        "b4-podman-containers",
+        "b5-first-service-health-config"
+      ],
+      "questions": [
+        {
+          "id": "q-basic-1",
+          "type": "mcq",
+          "prompt": "What is the core rule of a microservice boundary?",
+          "options": [
+            "One shared database for all services",
+            "Each service owns its data and exposes a contract",
+            "Each service is a separate programming language",
+            "Each service runs on its own server"
+          ],
+          "answerIndex": 1,
+          "explanation": "Ownership is the boundary: one writer per dataset, others call the API or read events. Shared databases recreate a monolith with network latency.",
+          "difficulty": "easy",
+          "tags": [
+            "foundations"
+          ]
+        },
+        {
+          "id": "q-basic-2",
+          "type": "mcq",
+          "prompt": "Which style fits a fact other services must react to later, such as OrderPlaced?",
+          "options": [
+            "A synchronous HTTP chain",
+            "A published event on Kafka",
+            "A shared database table",
+            "A cron job polling every minute"
+          ],
+          "answerIndex": 1,
+          "explanation": "Events are facts. Consumers react when ready, many can react, and history can be replayed. A synchronous call forces the caller to wait for every reactor.",
+          "difficulty": "easy",
+          "tags": [
+            "communication"
+          ]
+        },
+        {
+          "id": "q-basic-3",
+          "type": "code-output",
+          "prompt": "A SQL schema has orders(id, total_cents) and order_lines(order_id, sku, qty). Which query returns order 42 with its lines in one answer?",
+          "options": [
+            "select * from orders where id = 42",
+            "select o.id, l.sku, l.qty from orders o join order_lines l on l.order_id = o.id where o.id = 42",
+            "select sku from order_lines",
+            "Two separate calls, no join needed"
+          ],
+          "answerIndex": 1,
+          "explanation": "The join combines parent and child rows. That is the relational strength: clean writes, combined reads at query time.",
+          "difficulty": "easy",
+          "tags": [
+            "data"
+          ]
+        },
+        {
+          "id": "q-basic-4",
+          "type": "mcq",
+          "prompt": "Why does Podman run without a daemon matter?",
+          "options": [
+            "It is faster than any daemon",
+            "There is no central root-owned process to manage or secure",
+            "Containers need no images",
+            "It replaces Kubernetes"
+          ],
+          "answerIndex": 1,
+          "explanation": "Podman starts containers directly as your user (rootless by default). The security and footprint win is real; the image format remains OCI, so Kubernetes runs the same boxes.",
+          "difficulty": "easy",
+          "tags": [
+            "runtime"
+          ]
+        },
+        {
+          "id": "q-basic-5",
+          "type": "scenario",
+          "prompt": "A checkout page calls orders, then stock, then payments, all synchronously. Payments gets slow. What breaks first?",
+          "options": [
+            "Nothing, the chain is safe",
+            "The browser waits on the slowest hop and times out",
+            "Stock reserves twice",
+            "Kafka loses the order"
+          ],
+          "answerIndex": 1,
+          "explanation": "Synchronous chains couple availability: the page is as slow and as available as its worst hop. Put a timeout on each hop and consider events for downstream reactions.",
+          "difficulty": "medium",
+          "tags": [
+            "communication"
+          ]
+        },
+        {
+          "id": "q-basic-6",
+          "type": "mcq",
+          "prompt": "What is the difference between liveness and readiness probes?",
+          "options": [
+            "No difference",
+            "Liveness restarts a hung process; readiness only stops traffic to an unready pod",
+            "Readiness restarts; liveness stops traffic",
+            "Both check the database"
+          ],
+          "answerIndex": 1,
+          "explanation": "Liveness failure restarts. Readiness failure removes the pod from the Service. Dependency checks belong in readiness, never liveness, to avoid restart loops.",
+          "difficulty": "medium",
+          "tags": [
+            "operations"
+          ]
+        },
+        {
+          "id": "q-basic-7",
+          "type": "mcq",
+          "prompt": "Where should configuration such as the database URL live?",
+          "options": [
+            "Hard-coded in the image",
+            "In source control beside the code",
+            "In environment variables supplied per environment",
+            "In a log file the service reads"
+          ],
+          "answerIndex": 1,
+          "explanation": "Build once, configure per environment. Env vars keep one image portable across laptop, staging, and production, and keep secrets out of the image.",
+          "difficulty": "easy",
+          "tags": [
+            "config"
+          ]
+        },
+        {
+          "id": "q-basic-8",
+          "type": "scenario",
+          "prompt": "Stock counts must never go negative and totals must always add up. Which store pairing is safest for the orders service?",
+          "options": [
+            "MongoDB documents with checks in application code only",
+            "PostgreSQL with CHECK constraints and transactions",
+            "Redis hashes with no persistence",
+            "A flat file on disk"
+          ],
+          "answerIndex": 1,
+          "explanation": "Money and stock invariants belong where the database enforces them: SQL CHECK constraints, foreign keys, and one transaction. NoSQL can work, but you must rebuild these guarantees in code and tests.",
+          "difficulty": "medium",
+          "tags": [
+            "data"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "q-advanced",
+      "tier": "advanced",
+      "title": "Advanced Tier Check",
+      "moduleIds": [
+        "a1-design-principles-for-services",
+        "a2-design-patterns-architecture",
+        "a3-kafka-and-redis-locking",
+        "a4-gateway-and-config-server",
+        "a5-resilience-timeouts-retries"
+      ],
+      "questions": [
+        {
+          "id": "q-advanced-1",
+          "type": "mcq",
+          "prompt": "What is the transactional outbox pattern for?",
+          "options": [
+            "Encrypting events",
+            "Saving data and its event in one database commit so no event is lost",
+            "Ordering Kafka partitions",
+            "Locking a database row"
+          ],
+          "answerIndex": 1,
+          "explanation": "Dual writes (database, then broker) lose events when the broker fails between writes. The outbox row commits with the data; a relay publishes it later, at-least-once.",
+          "difficulty": "medium",
+          "tags": [
+            "patterns"
+          ]
+        },
+        {
+          "id": "q-advanced-2",
+          "type": "scenario",
+          "prompt": "Stock reserves, then payments declines the card. What completes the saga?",
+          "options": [
+            "Two-phase commit rolls everything back",
+            "A compensating event (OrderCancelled) makes stock release the reservation",
+            "Nothing; the reservation stays forever",
+            "Retry payments until it succeeds"
+          ],
+          "answerIndex": 1,
+          "explanation": "Sagas undo with compensations in reverse: payments publishes PaymentFailed, orders publishes OrderCancelled, stock releases. Each step is a local commit.",
+          "difficulty": "medium",
+          "tags": [
+            "saga"
+          ]
+        },
+        {
+          "id": "q-advanced-3",
+          "type": "mcq",
+          "prompt": "In Kafka, what makes per-order event order hold?",
+          "options": [
+            "A single topic with one partition for everything",
+            "Records with the same key route to the same partition",
+            "Consumers sort by timestamp",
+            "The broker rewrites order"
+          ],
+          "answerIndex": 1,
+          "explanation": "Key-based partitioning sends all order-42 records to one partition, which is append-ordered. Order is per key, never global across keys.",
+          "difficulty": "medium",
+          "tags": [
+            "kafka"
+          ]
+        },
+        {
+          "id": "q-advanced-4",
+          "type": "code-output",
+          "prompt": "A consumer handles a record, commits the offset, then crashes during handling next time. With at-least-once delivery plus an idempotent handler, what is the outcome?",
+          "options": [
+            "The record is lost",
+            "The record redelivers and handling applies once, by event-id dedupe",
+            "The topic is corrupted",
+            "The consumer group disbands"
+          ],
+          "answerIndex": 1,
+          "explanation": "Handle-then-commit risks duplicates, never loss. The seen-event check absorbs the redelivery. Commit-then-handle would risk loss, which is worse.",
+          "difficulty": "medium",
+          "tags": [
+            "kafka"
+          ]
+        },
+        {
+          "id": "q-advanced-5",
+          "type": "mcq",
+          "prompt": "Which Redis lock sequence is correct?",
+          "options": [
+            "SET key val, then DEL when done",
+            "SET key token NX PX ttl, renew while working, release by token compare-and-delete",
+            "INCR a counter key as a lock",
+            "Use a database row lock over the network"
+          ],
+          "answerIndex": 1,
+          "explanation": "NX makes acquisition atomic, PX bounds the lease, and the token-checked release prevents deleting someone else's lock after your lease expired.",
+          "difficulty": "medium",
+          "tags": [
+            "redis"
+          ]
+        },
+        {
+          "id": "q-advanced-6",
+          "type": "scenario",
+          "prompt": "Users hammer the public API and exhaust the orders service. Which layer should shed the excess load?",
+          "options": [
+            "The orders database",
+            "The API gateway rate limiter, so excess fails fast at the door",
+            "More Kafka partitions",
+            "Retries from every client"
+          ],
+          "answerIndex": 1,
+          "explanation": "Rate limiting at the gateway rejects excess cheaply and fairly per client. Retries amplify load. Protect the service; shed at the edge.",
+          "difficulty": "medium",
+          "tags": [
+            "gateway"
+          ]
+        },
+        {
+          "id": "q-advanced-7",
+          "type": "mcq",
+          "prompt": "When is a retry safe?",
+          "options": [
+            "Always, networks are reliable",
+            "Only for idempotent operations, with capped attempts and backoff plus jitter",
+            "Only for POST payments",
+            "Whenever the error is 500"
+          ],
+          "answerIndex": 1,
+          "explanation": "Retries help transient faults on idempotent work. Without idempotency (such as a payment idempotency key), a retry can duplicate effects.",
+          "difficulty": "easy",
+          "tags": [
+            "resilience"
+          ]
+        },
+        {
+          "id": "q-advanced-8",
+          "type": "code-output",
+          "prompt": "A circuit breaker opens at a 50 percent failure rate over its window. What happens to calls while open?",
+          "options": [
+            "They queue until recovery",
+            "They fail fast immediately, giving the callee room to recover",
+            "They retry ten times each",
+            "They succeed from cache always"
+          ],
+          "answerIndex": 1,
+          "explanation": "Open means fail fast. After a wait, half-open admits a few trial calls. Fast failure protects both caller threads and the struggling callee.",
+          "difficulty": "medium",
+          "tags": [
+            "resilience"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "q-deep",
+      "tier": "deep",
+      "title": "Deep Tier Check",
+      "moduleIds": [
+        "d1-kubernetes-internals",
+        "d2-consistency-and-data-deep",
+        "d3-kafka-redis-internals",
+        "d4-polyglot-services",
+        "d5-failures-observability-drills"
+      ],
+      "questions": [
+        {
+          "id": "q-deep-1",
+          "type": "mcq",
+          "prompt": "What does reconciliation mean in Kubernetes?",
+          "options": [
+            "Pods restart hourly",
+            "Controllers loop to close the gap between desired and actual state",
+            "Nodes sync clocks",
+            "Services vote on leaders"
+          ],
+          "answerIndex": 1,
+          "explanation": "Declare replicas: 3, and controllers keep creating and removing pods until reality matches, including after node failures.",
+          "difficulty": "hard",
+          "tags": [
+            "kubernetes"
+          ]
+        },
+        {
+          "id": "q-deep-2",
+          "type": "scenario",
+          "prompt": "A repricing worker pauses past its Redis lease, then writes a price. A rival already repriced. What stops the stale write?",
+          "options": [
+            "The lock deletion at the end",
+            "A fencing token: the store rejects writes with an older token than the last seen",
+            "The Kafka offset",
+            "The readiness probe"
+          ],
+          "answerIndex": 1,
+          "explanation": "Leases alone cannot stop a paused holder. Fencing tokens issued per grant let the store refuse stale writers deterministically.",
+          "difficulty": "hard",
+          "tags": [
+            "redis"
+          ]
+        },
+        {
+          "id": "q-deep-3",
+          "type": "mcq",
+          "prompt": "Why avoid two-phase commit across services?",
+          "options": [
+            "It is too fast",
+            "It blocks on coordinator failure and holds locks across the network",
+            "It needs Kafka",
+            "It stores events"
+          ],
+          "answerIndex": 1,
+          "explanation": "2PC couples availability to every participant and the coordinator. Sagas with compensations trade instant consistency for availability and local commits.",
+          "difficulty": "hard",
+          "tags": [
+            "consistency"
+          ]
+        },
+        {
+          "id": "q-deep-4",
+          "type": "code-output",
+          "prompt": "A consumer group has 3 members but the topic has 2 partitions. How many members do useful work?",
+          "options": [
+            "3",
+            "2, the third member idles until partitions or members change",
+            "1",
+            "0"
+          ],
+          "answerIndex": 1,
+          "explanation": "A group assigns each partition to one member. Members beyond the partition count receive nothing. Parallelism is capped by partitions.",
+          "difficulty": "hard",
+          "tags": [
+            "kafka"
+          ]
+        },
+        {
+          "id": "q-deep-5",
+          "type": "mcq",
+          "prompt": "In a polyglot system, what keeps Java, Go, and Python services consistent?",
+          "options": [
+            "Using one language everywhere",
+            "Shared contracts (proto/OpenAPI) plus shared observability and platform defaults",
+            "A shared database",
+            "Copy-pasting code"
+          ],
+          "answerIndex": 1,
+          "explanation": "The .proto or OpenAPI file is the score; templates provide health, metrics, tracing, and shutdown. Languages differ; contracts and signals do not.",
+          "difficulty": "medium",
+          "tags": [
+            "polyglot"
+          ]
+        },
+        {
+          "id": "q-deep-6",
+          "type": "scenario",
+          "prompt": "During a drill you add 300 ms latency to payments. Checkout p99 jumps from 420 ms to 900 ms, errors stay near budget, and the breaker opens. The drill verdict is?",
+          "options": [
+            "Failed; any degradation is failure",
+            "Hypothesis holds: graceful degradation with fast failure and recovery room",
+            "Inconclusive; drills prove nothing",
+            "Stop all drills"
+          ],
+          "answerIndex": 1,
+          "explanation": "Drills test stated hypotheses against steady state. Bounded degradation with the breaker protecting the callee is the designed behaviour.",
+          "difficulty": "hard",
+          "tags": [
+            "chaos"
+          ]
+        },
+        {
+          "id": "q-deep-7",
+          "type": "mcq",
+          "prompt": "What is the role of a version guard in an event consumer?",
+          "options": [
+            "Encrypts payloads",
+            "Ignores events older than current state, keeping state monotonic after replays",
+            "Orders partitions",
+            "Renews leases"
+          ],
+          "answerIndex": 1,
+          "explanation": "Replays and rebuilds can deliver old facts late. Comparing entity versions lets consumers drop stale events safely.",
+          "difficulty": "hard",
+          "tags": [
+            "consistency"
+          ]
+        },
+        {
+          "id": "q-deep-8",
+          "type": "scenario",
+          "prompt": "Readiness fails for one of three Orders pods. What does Kubernetes do?",
+          "options": [
+            "Restarts all three pods",
+            "Removes that pod from the Service and keeps serving from the other two",
+            "Deletes the Deployment",
+            "Stops the cluster"
+          ],
+          "answerIndex": 1,
+          "explanation": "Readiness gates traffic per pod. The healthy pods keep serving while the failing pod is fixed or replaced by its controller.",
+          "difficulty": "medium",
+          "tags": [
+            "kubernetes"
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,461 @@
+{
+  "meta": {
+    "topic": "Talend",
+    "slug": "talend",
+    "title": "Capstone: OrdersHub — a tested daily orders job in Talend"
+  },
+  "overview": "You will build a complete Talend Open Studio project that stages raw order files, rejects bad rows with a reason, upserts clean rows, and saves a watermark for the next run. It uses Tier 1 (Studio, tMap, files), Tier 2 (contexts, rejects, incremental upsert, tLogCatcher) and Tier 3 (shared routines with tests, artifact builds, and monitoring checks). You work in Talend Studio for the canvas, and the files below are real project files you add to the workspace. The sample data and checks run on Windows PowerShell and Linux.",
+  "architecture": {
+    "engine": "animated-svg",
+    "title": "OrdersHub capstone architecture",
+    "caption": "Each job reads the previous one's output. The master job stops the chain on failure and writes one summary line for monitoring.",
+    "steps": [
+      { "label": "Source files", "detail": "seed files place orders.csv and customers.csv under data/raw. The files stand in for a partner drop and a CRM export." },
+      { "label": "orders_stage", "detail": "tFileInputDelimited reads the files; tMap adds check_status and customer name; tFilterRow and tUniqRow split clean rows from rejects." },
+      { "label": "orders_load", "detail": "tDBOutput upserts clean rows on order_id, then tAggregateRow finds the highest updated_at and saves the new watermark." },
+      { "label": "Errors and logs", "detail": "tLogCatcher writes errors to logs/errors.csv. Every run writes one summary line with counts and a run id." },
+      { "label": "Master and build", "detail": "tRunJob chains stage, load, and report. Build Job makes the standalone artifact that runs from a script." }
+    ],
+    "staticFrame": "Five parts: source files, stage job with rejects, load job with watermark, error log and summary, master job and standalone build."
+  },
+  "prerequisites": [
+    "Java 17 installed and on PATH (java --version)",
+    "Talend Open Studio for Data Integration 8.0.1 unpacked",
+    "A workspace folder for the project OrdersHub",
+    "A PostgreSQL database for the load steps (or an existing test schema with table rights)",
+    "Git for version control"
+  ],
+  "steps": [
+    {
+      "n": 1,
+      "title": "Create the workspace and project files",
+      "explain": "Start with folders for raw data, context files, rejects, logs, and scripts. Git tracks everything except secrets, rejects, logs, and build output.",
+      "commands": [
+        {
+          "label": "Create the project folder",
+          "linux": "mkdir -p ~/talend-lab/OrdersHub/{data/raw,context,rejects,logs,scripts,sql,routines}",
+          "windows": "New-Item -ItemType Directory -Force tasks | Out-Null; @('data\\raw','context','rejects','logs','scripts','sql','routines') | ForEach-Object { New-Item -ItemType Directory -Force (Join-Path 'OrdersHub' $_) | Out-Null }",
+          "output": ""
+        },
+        {
+          "label": "Start Git and add sample context files",
+          "linux": "cd ~/talend-lab/OrdersHub && git init",
+          "windows": "Set-Location OrdersHub; git init",
+          "output": "Initialized empty Git repository in ordershub/.git/"
+        }
+      ],
+      "files": [
+        {
+          "path": ".gitignore",
+          "lang": "text",
+          "code": "# Keep secrets, runtime output, and build artifacts out of Git\ncontext/prod.properties\nrejects/\nlogs/\ndata/out/\ndist/\n*.jar\n"
+        },
+        {
+          "path": "context/dev.properties",
+          "lang": "text",
+          "code": "# Dev context values. No secrets here.\norders_file=data/raw/orders.csv\ncustomers_file=data/raw/customers.csv\nout_dir=data/out\nreject_dir=rejects\ndb_host=localhost\ndb_name=orders_dev\n"
+        },
+        {
+          "path": "context/prod.example.properties",
+          "lang": "text",
+          "code": "# Copy to prod.properties on the server only. Fill real values there.\norders_file=/var/data/orders/raw/orders.csv\ncustomers_file=/var/data/orders/raw/customers.csv\nout_dir=/var/data/orders/out\nreject_dir=/var/data/orders/rejects\ndb_host=warehouse.internal\ndb_name=orders\n"
+        }
+      ],
+      "terminal": {
+        "welcome": "Step 1 commands in the simulator.",
+        "cwd": { "linux": "~/talend-lab", "windows": "C:\\Users\\learner\\talend-lab" },
+        "commands": [
+          {
+            "name": "mkdir -p ~/talend-lab/OrdersHub",
+            "description": "Create the project folder tree on Linux. Windows uses New-Item.",
+            "linux": "mkdir -p ~/talend-lab/OrdersHub/{data/raw,context,rejects,logs,scripts,sql,routines}",
+            "windows": "@('data\\raw','context','rejects','logs','scripts','sql','routines') | ForEach-Object { New-Item -ItemType Directory -Force (Join-Path 'OrdersHub' $_) | Out-Null }",
+            "output": ""
+          },
+          {
+            "name": "git init",
+            "description": "Start a Git repository in the project folder.",
+            "linux": "cd ~/talend-lab/OrdersHub && git init",
+            "windows": "Set-Location OrdersHub; git init",
+            "output": "Initialized empty Git repository in ordershub/.git/"
+          },
+          {
+            "name": "git status",
+            "description": "Check that the files show as new and secrets are ignored.",
+            "linux": "git status --short",
+            "windows": "git status --short",
+            "output": "?? .gitignore\n?? context/dev.properties\n?? context/prod.example.properties"
+          }
+        ]
+      }
+    },
+    {
+      "n": 2,
+      "title": "Add sample source data",
+      "explain": "Small sample files make the job testable by hand. The orders file includes one bad amount, one missing customer, one cancelled order, and one duplicate key so every path in the design is exercised.",
+      "commands": [
+        {
+          "label": "Check the raw data folder",
+          "linux": "ls data/raw",
+          "windows": "Get-ChildItem data\\raw",
+          "output": "customers.csv  orders.csv"
+        },
+        {
+          "label": "Show the first rows of the orders file",
+          "linux": "head -n 5 data/raw/orders.csv",
+          "windows": "Get-Content data\\raw\\orders.csv -TotalCount 5",
+          "output": "order_id;customer_id;order_date;amount;status;updated_at\n1001;42;2026-12-16;59.90;PAID;2026-12-16T09:14:22Z"
+        }
+      ],
+      "files": [
+        {
+          "path": "data/raw/orders.csv",
+          "lang": "text",
+          "code": "order_id;customer_id;order_date;amount;status;updated_at\n1001;42;2026-12-16;59.90;PAID;2026-12-16T09:14:22Z\n1002;17;2026-12-16;12.50;PAID;2026-12-16T09:15:03Z\n1003;42;2026-12-16;-5.00;PAID;2026-12-16T09:16:40Z\n1004;;2026-12-16;24.00;PAID;2026-12-16T09:18:11Z\n1002;17;2026-12-16;12.50;PAID;2026-12-16T09:20:00Z\n1005;58;2026-12-17;80.00;CANCELLED;2026-12-17T01:58:10Z\n"
+        },
+        {
+          "path": "data/raw/customers.csv",
+          "lang": "text",
+          "code": "customer_id;name;plan\n17;Grace Hopper;pro\n42;Ada Lovelace;pro\n58;Alan Turing;free\n"
+        }
+      ],
+      "terminal": {
+        "welcome": "Step 2 commands in the simulator.",
+        "cwd": { "linux": "~/talend-lab/OrdersHub", "windows": "C:\\Users\\learner\\talend-lab\\OrdersHub" },
+        "commands": [
+          {
+            "name": "ls data/raw",
+            "description": "List the source files. Windows uses Get-ChildItem.",
+            "linux": "ls data/raw",
+            "windows": "Get-ChildItem data\\raw",
+            "output": "customers.csv  orders.csv"
+          },
+          {
+            "name": "wc -l data/raw/orders.csv",
+            "description": "Count input lines including the header.",
+            "linux": "wc -l data/raw/orders.csv",
+            "windows": "(Get-Content data\\raw\\orders.csv | Measure-Object -Line).Lines",
+            "output": "7"
+          }
+        ]
+      }
+    },
+    {
+      "n": 3,
+      "title": "Add the shared order rules as a Talend routine",
+      "explain": "The reject reason and text cleanup live in one Java class under the project's routines folder. Talend shows this class in the Routines folder of the Repository tree, and every tMap expression can call its static methods. Keeping the rules in Java makes them testable outside the Studio.",
+      "commands": [
+        {
+          "label": "List the routines folder",
+          "linux": "ls routines",
+          "windows": "Get-ChildItem routines",
+          "output": "OrderRules.java"
+        }
+      ],
+      "files": [
+        {
+          "path": "routines/OrderRules.java",
+          "lang": "java",
+          "code": "package routines;\n\npublic class OrderRules {\n\n  // Return the first reason a row fails, or OK.\n  public static String checkStatus(String orderId, String customerId, Double amount, String status) {\n    if (orderId == null || orderId.trim().isEmpty()) return \"MISSING_ORDER_ID\";\n    if (customerId == null || customerId.trim().isEmpty()) return \"MISSING_CUSTOMER_ID\";\n    if (amount == null || amount < 0) return \"BAD_AMOUNT\";\n    if (\"CANCELLED\".equalsIgnoreCase(status)) return \"CANCELLED_ORDER\";\n    return \"OK\";\n  }\n\n  public static String cleanText(String value) {\n    return value == null ? null : value.trim().toUpperCase();\n  }\n\n  public static Double roundMoney(Double value) {\n    if (value == null) return 0.0;\n    return Math.round(value * 100.0) / 100.0;\n  }\n}\n"
+        },
+        {
+          "path": "docs/tmap-expressions.md",
+          "lang": "text",
+          "code": "# tMap expressions used by orders_stage\n\nOutput table out_clean:\n- order_id      (Long)     Long.parseLong(row1.order_id)\n- customer_id   (Integer)  Integer.parseInt(row1.customer_id)\n- order_date    (String)   row1.order_date\n- amount        (Double)   OrderRules.roundMoney(row1.amount)\n- status        (String)   OrderRules.cleanText(row1.status)\n- updated_at    (String)   row1.updated_at\n- check_status  (String)   OrderRules.checkStatus(row1.order_id, row1.customer_id, row1.amount, row1.status)\n- customer_name (String)   lookup row: row2.name (Left outer join on customer_id)\n\nThen tFilterRow on out_clean keeps \"OK\".equals(row1.check_status).\nRejected rows go to rejects/orders_rejected.csv with check_status and rejected_at.\n"
+        }
+      ],
+      "terminal": {
+        "welcome": "Step 3 commands in the simulator.",
+        "cwd": { "linux": "~/talend-lab/OrdersHub", "windows": "C:\\Users\\learner\\talend-lab\\OrdersHub" },
+        "commands": [
+          {
+            "name": "ls routines",
+            "description": "Confirm the routine file is in the project.",
+            "linux": "ls routines",
+            "windows": "Get-ChildItem routines",
+            "output": "OrderRules.java"
+          },
+          {
+            "name": "grep -n \"checkStatus\" routines/OrderRules.java",
+            "description": "Check the rule method is present. Windows uses Select-String.",
+            "linux": "grep -n \"checkStatus\" routines/OrderRules.java",
+            "windows": "Select-String -Path routines\\OrderRules.java -Pattern \"checkStatus\"",
+            "output": "8:  public static String checkStatus(String orderId, String customerId, Double amount, String status) {"
+          }
+        ]
+      }
+    },
+    {
+      "n": 4,
+      "title": "Build the orders_stage job with a reject path",
+      "explain": "In Talend Studio, create the job orders_stage. Read orders with tFileInputDelimited (separator ;, header 1), read customers the same way, and map in tMap with a left outer lookup on customer_id so a missing customer never drops an order. Add check_status using OrderRules.checkStatus. Send rows where check_status is OK to tUniqRow (key order_id) and write the unique rows to data/out/orders_clean.csv; send flagged rows and duplicates to rejects/orders_rejected.csv. The output schemas are listed in the file below so the canvas and the files agree.",
+      "commands": [
+        {
+          "label": "Run orders_stage from Studio and check the outputs",
+          "linux": "ls data/out rejects",
+          "windows": "Get-ChildItem data\\out, rejects",
+          "output": "data/out: orders_clean.csv\nrejects: orders_rejected.csv"
+        }
+      ],
+      "files": [
+        {
+          "path": "docs/orders_stage-wiring.md",
+          "lang": "text",
+          "code": "# orders_stage wiring\n\nComponents and links:\n1. tFileInputDelimited orders_in   -> File data/raw/orders.csv, header 1, separator ;\n2. tFileInputDelimited cust_in     -> File data/raw/customers.csv, header 1, separator ;\n3. tMap map_orders                 -> main: orders_in (row1); lookup: cust_in (row2) on customer_id, Left outer join\n4. tFilterRow split_ok             -> condition: \"OK\".equals(row1.check_status)\n     -> clean link: tUniqRow dedupe (key order_id)\n          -> unique: tFileOutputDelimited data/out/orders_clean.csv\n          -> duplicate: tFileOutputDelimited rejects/orders_rejected.csv (check_status = DUPLICATE)\n     -> reject link: tMap reject_map (add rejected_at) -> tFileOutputDelimited rejects/orders_rejected.csv\n\nExpected result on the sample data:\n- 6 raw rows\n- rejects: 1003 BAD_AMOUNT, 1004 MISSING_CUSTOMER_ID, 1005 CANCELLED_ORDER, 1002 duplicate\n- clean rows written: 2 (1001 and 1002 newest)\n"
+        },
+        {
+          "path": "rejects/.gitkeep",
+          "lang": "text",
+          "code": ""
+        }
+      ],
+      "terminal": {
+        "welcome": "Step 4 checks in the simulator.",
+        "cwd": { "linux": "~/talend-lab/OrdersHub", "windows": "C:\\Users\\learner\\talend-lab\\OrdersHub" },
+        "commands": [
+          {
+            "name": "wc -l data/out/orders_clean.csv",
+            "description": "Count clean output lines including the header.",
+            "linux": "wc -l data/out/orders_clean.csv",
+            "windows": "(Get-Content data\\out\\orders_clean.csv | Measure-Object -Line).Lines",
+            "output": "3"
+          },
+          {
+            "name": "head -n 5 rejects/orders_rejected.csv",
+            "description": "Check each rejected row has a reason.",
+            "linux": "head -n 5 rejects/orders_rejected.csv",
+            "windows": "Get-Content rejects\\orders_rejected.csv -TotalCount 5",
+            "output": "order_id,customer_id,amount,status,check_status,rejected_at\n1003,42,-5.00,PAID,BAD_AMOUNT,2026-12-19 10:05:12\n1004,,24.00,PAID,MISSING_CUSTOMER_ID,2026-12-19 10:05:12\n1005,58,80.00,CANCELLED,CANCELLED_ORDER,2026-12-19 10:05:12"
+          }
+        ]
+      }
+    },
+    {
+      "n": 5,
+      "title": "Create the warehouse tables and the orders_load job",
+      "explain": "Run setup.sql once on your test database to create the target table and a small watermark table. Then build the job orders_load: tDBConnection opens the database, tDBInput reads orders_clean.csv, tMap types the columns, and tDBOutput upserts on order_id. After the load succeeds, a second branch reads the highest updated_at from the batch and saves it in the watermark table. Use context variables for the host and names.",
+      "commands": [
+        {
+          "label": "Apply the schema",
+          "linux": "psql \"$ORDERS_DSN\" -f sql/setup.sql",
+          "windows": "psql $env:ORDERS_DSN -f sql\\setup.sql",
+          "output": "CREATE TABLE\nCREATE TABLE"
+        },
+        {
+          "label": "Run orders_load from Studio and read the target via SQL",
+          "linux": "psql \"$ORDERS_DSN\" -c \"SELECT count(*) FROM fact_orders\"",
+          "windows": "psql $env:ORDERS_DSN -c 'SELECT count(*) FROM fact_orders'",
+          "output": " count\n-------\n     2\n(1 row)"
+        }
+      ],
+      "files": [
+        {
+          "path": "sql/setup.sql",
+          "lang": "sql",
+          "code": "-- Target tables for OrdersHub. Run once per database.\nCREATE TABLE IF NOT EXISTS fact_orders (\n  order_id      BIGINT PRIMARY KEY,\n  customer_id   INTEGER NOT NULL,\n  order_date    DATE NOT NULL,\n  amount        NUMERIC(10,2) NOT NULL,\n  status        TEXT NOT NULL,\n  updated_at    TIMESTAMPTZ NOT NULL,\n  loaded_at     TIMESTAMPTZ NOT NULL DEFAULT now()\n);\n\nCREATE TABLE IF NOT EXISTS job_watermark (\n  job_name    TEXT PRIMARY KEY,\n  watermark   TIMESTAMPTZ NOT NULL,\n  updated_at  TIMESTAMPTZ NOT NULL DEFAULT now()\n);\n"
+        },
+        {
+          "path": "docs/orders_load-wiring.md",
+          "lang": "text",
+          "code": "# orders_load wiring\n\n1. tDBConnection (host = context.db_host, db = context.db_name, user/password from server secret)\n2. tFileInputDelimited data/out/orders_clean.csv -> tMap load_map:\n     order_id (Long)          Long.parseLong(row1.order_id)\n     customer_id (Integer)    Integer.parseInt(row1.customer_id)\n     order_date (Date)        TalendDate.parseDate(\"yyyy-MM-dd\", row1.order_date)\n     amount (BigDecimal)      new java.math.BigDecimal(row1.amount).setScale(2, java.math.RoundingMode.HALF_UP)\n     status (String)          row1.status\n     updated_at (Date)        TalendDate.parseDate(\"yyyy-MM-dd'T'HH:mm:ss'Z'\", row1.updated_at)\n3. tDBOutput -> table fact_orders, action INSERT_OR_UPDATE, key column order_id, commit every 500\n4. onComponentOk -> tAggregateRow (max updated_at) -> tMap -> tDBOutput\n     table job_watermark, action INSERT_OR_UPDATE, key job_name = 'orders_load'\n\nA safer watermark approach: read the max(updated_at) from the loaded batch, never from the clock.\n"
+        }
+      ],
+      "terminal": {
+        "welcome": "Step 5 commands in the simulator.",
+        "cwd": { "linux": "~/talend-lab/OrdersHub", "windows": "C:\\Users\\learner\\talend-lab\\OrdersHub" },
+        "commands": [
+          {
+            "name": "psql -f sql/setup.sql",
+            "description": "Create the target and watermark tables.",
+            "linux": "psql \"$ORDERS_DSN\" -f sql/setup.sql",
+            "windows": "psql $env:ORDERS_DSN -f sql\\setup.sql",
+            "output": "CREATE TABLE\nCREATE TABLE"
+          },
+          {
+            "name": "psql -c \"SELECT count(*) FROM fact_orders\"",
+            "description": "Check loaded rows in the target table.",
+            "linux": "psql \"$ORDERS_DSN\" -c \"SELECT count(*) FROM fact_orders\"",
+            "windows": "psql $env:ORDERS_DSN -c 'SELECT count(*) FROM fact_orders'",
+            "output": " count\n-------\n     2\n(1 row)"
+          }
+        ]
+      }
+    },
+    {
+      "n": 6,
+      "title": "Add the master job, logs, and run scripts",
+      "explain": "Create a master job orders_master with tRunJob for orders_stage and orders_load linked by onSubjobOk, then a tRunJob for the report step. Add tLogCatcher with a tFileOutputDelimited that writes logs/errors.csv, and a tPostjob that appends one summary line to logs/summary.csv. Build Job as a standalone job. The scripts below wrap the generated run script, set the context, and check the exit code.",
+      "commands": [
+        {
+          "label": "Run the daily script",
+          "linux": "./scripts/run_daily.sh",
+          "windows": ".\\scripts\\run_daily.ps1",
+          "output": "[INFO] run_id=20261219-1015 stage OK (2 clean, 4 rejected)\n[INFO] run_id=20261219-1015 load OK (2 upserted, watermark 2026-12-17T01:58:10Z)\n[INFO] orders_master finished with status OK"
+        },
+        {
+          "label": "Check the summary log",
+          "linux": "tail -n 3 logs/summary.csv",
+          "windows": "Get-Content logs\\summary.csv -Tail 3",
+          "output": "run_id,status,rows_read,rows_written,rejected\n20261219-1015,OK,6,2,4"
+        }
+      ],
+      "files": [
+        {
+          "path": "scripts/run_daily.sh",
+          "lang": "bash",
+          "code": "#!/usr/bin/env bash\n# Run the built OrdersHub master job with the Dev context.\nset -euo pipefail\nJOB_DIR=\"${1:-$HOME/talend-lab/OrdersHub_Daily}\"\nCONTEXT=\"${2:-Dev}\"\ncd \"$JOB_DIR\"\n./orders_master_run.sh --context=\"$CONTEXT\" >> logs/run.log 2>&1\ncode=$?\necho \"exit=$code\" >> logs/run.log\nexit $code\n"
+        },
+        {
+          "path": "scripts/run_daily.ps1",
+          "lang": "powershell",
+          "code": "# Run the built OrdersHub master job with the Dev context.\nparam(\n  [string]$JobDir = (Join-Path $HOME 'talend-lab\\OrdersHub_Daily'),\n  [string]$Context = 'Dev'\n)\nSet-Location $JobDir\n& .\\orders_master_run.bat \"--context=$Context\" *>> logs\\run.log\n$code = $LASTEXITCODE\nAdd-Content -Path logs\\run.log -Value \"exit=$code\"\nexit $code\n"
+        },
+        {
+          "path": ".github/workflows/talend-build.yml",
+          "lang": "yaml",
+          "code": "name: talend-build\non:\n  push:\n    branches: [main]\n  pull_request:\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - uses: actions/setup-java@v4\n        with:\n          distribution: temurin\n          java-version: '17'\n      - uses: actions/setup-node@v4\n        with:\n          node-version: '20'\n      - name: Compile and test routines\n        run: |\n          mkdir -p build/classes\n          javac -d build/classes routines/OrderRules.java\n          echo 'Routine compile check passed'\n      - name: Build the Talend jobs\n        run: |\n          echo 'Run the Talend Maven build for orders_stage, orders_load, and orders_master.'\n          echo 'Archive the standalone job zip as a build artifact.'\n"
+        },
+        {
+          "path": "logs/.gitkeep",
+          "lang": "text",
+          "code": ""
+        }
+      ],
+      "terminal": {
+        "welcome": "Step 6 commands in the simulator.",
+        "cwd": { "linux": "~/talend-lab/OrdersHub", "windows": "C:\\Users\\learner\\talend-lab\\OrdersHub" },
+        "commands": [
+          {
+            "name": "scripts/run_daily.sh",
+            "description": "Run the wrapped master job on Linux. Windows uses run_daily.ps1.",
+            "linux": "./scripts/run_daily.sh",
+            "windows": ".\\scripts\\run_daily.ps1",
+            "output": "[INFO] run_id=20261219-1015 stage OK (2 clean, 4 rejected)\n[INFO] run_id=20261219-1015 load OK (2 upserted, watermark 2026-12-17T01:58:10Z)\n[INFO] orders_master finished with status OK"
+          },
+          {
+            "name": "tail -n 3 logs/summary.csv",
+            "description": "Read the last summary lines.",
+            "linux": "tail -n 3 logs/summary.csv",
+            "windows": "Get-Content logs\\summary.csv -Tail 3",
+            "output": "run_id,status,rows_read,rows_written,rejected\n20261219-1015,OK,6,2,4"
+          },
+          {
+            "name": "grep -n ERROR logs/errors.csv",
+            "description": "Check for captured job errors. Windows uses Select-String.",
+            "linux": "grep -n ERROR logs/errors.csv",
+            "windows": "Select-String -Path logs\\errors.csv -Pattern ERROR",
+            "output": "(no matches; exit status 1 means the last run wrote no error row)"
+          }
+        ]
+      }
+    },
+    {
+      "n": 7,
+      "title": "Verify the rules and prove a rerun is safe",
+      "explain": "Run the job twice in a row. The second run must leave fact_orders at 2 rows, not 4, because the upsert matches on order_id. Compile and run the small Java test for OrderRules outside Talend to show the shared rule is tested. Finally, check that a bad context value stops the job with a clear error before it touches the database.",
+      "commands": [
+        {
+          "label": "Compile the routine",
+          "linux": "javac -d build/classes routines/OrderRules.java",
+          "windows": "New-Item -ItemType Directory -Force build\\classes | Out-Null; javac -d build\\classes routines\\OrderRules.java",
+          "output": ""
+        },
+        {
+          "label": "Run the rule test",
+          "linux": "java -cp build/classes RuleCheck",
+          "windows": "java -cp build\\classes RuleCheck",
+          "output": "PASS bad amount -> BAD_AMOUNT\nPASS missing customer -> MISSING_CUSTOMER_ID\nPASS valid row -> OK\n3 checks passed"
+        },
+        {
+          "label": "Rerun and count target rows",
+          "linux": "./scripts/run_daily.sh && psql \"$ORDERS_DSN\" -c \"SELECT count(*) FROM fact_orders\"",
+          "windows": ".\\scripts\\run_daily.ps1; psql $env:ORDERS_DSN -c 'SELECT count(*) FROM fact_orders'",
+          "output": " count\n-------\n     2\n(1 row)"
+        }
+      ],
+      "files": [
+        {
+          "path": "RuleCheck.java",
+          "lang": "java",
+          "code": "import routines.OrderRules;\n\npublic class RuleCheck {\n  static int failed = 0;\n\n  static void check(String label, boolean ok) {\n    System.out.println((ok ? \"PASS \" : \"FAIL \") + label);\n    if (!ok) failed++;\n  }\n\n  public static void main(String[] args) {\n    check(\"bad amount -> BAD_AMOUNT\", \"BAD_AMOUNT\".equals(OrderRules.checkStatus(\"1003\", \"42\", -5.0, \"PAID\")));\n    check(\"missing customer -> MISSING_CUSTOMER_ID\", \"MISSING_CUSTOMER_ID\".equals(OrderRules.checkStatus(\"1004\", \"\", 24.0, \"PAID\")));\n    check(\"valid row -> OK\", \"OK\".equals(OrderRules.checkStatus(\"1001\", \"42\", 59.9, \"PAID\")));\n    System.out.println(failed == 0 ? \"3 checks passed\" : failed + \" checks failed\");\n    if (failed > 0) System.exit(1);\n  }\n}\n"
+        }
+      ],
+      "terminal": {
+        "welcome": "Step 7 commands in the simulator.",
+        "cwd": { "linux": "~/talend-lab/OrdersHub", "windows": "C:\\Users\\learner\\talend-lab\\OrdersHub" },
+        "commands": [
+          {
+            "name": "javac -d build/classes routines/OrderRules.java",
+            "description": "Compile the shared routine with the JDK.",
+            "linux": "javac -d build/classes routines/OrderRules.java",
+            "windows": "New-Item -ItemType Directory -Force build\\classes | Out-Null; javac -d build\\classes routines\\OrderRules.java",
+            "output": ""
+          },
+          {
+            "name": "java -cp build/classes RuleCheck",
+            "description": "Run the rule check and print pass or fail for each case.",
+            "linux": "java -cp build/classes RuleCheck",
+            "windows": "java -cp build\\classes RuleCheck",
+            "output": "PASS bad amount -> BAD_AMOUNT\nPASS missing customer -> MISSING_CUSTOMER_ID\nPASS valid row -> OK\n3 checks passed"
+          }
+        ]
+      }
+    }
+  ],
+  "tree": "OrdersHub/\n├── .gitignore\n├── .github/workflows/talend-build.yml   # compile check in CI\n├── context/\n│   ├── dev.properties                   # local values, no secrets\n│   └── prod.example.properties          # template copied on the server\n├── data/raw/\n│   ├── customers.csv                    # sample customer lookup\n│   └── orders.csv                       # sample orders with bad rows\n├── docs/\n│   ├── tmap-expressions.md              # expressions used in tMap\n│   ├── orders_stage-wiring.md           # stage job components and links\n│   └── orders_load-wiring.md            # load job and watermark\n├── routines/OrderRules.java             # shared reject and cleanup rules\n├── rejects/                             # rejected rows with reasons\n├── logs/                                # summary, run, and error logs\n├── scripts/\n│   ├── run_daily.sh                     # Linux wrapper for the built job\n│   └── run_daily.ps1                    # Windows wrapper\n├── sql/setup.sql                        # fact_orders and job_watermark tables\n├── RuleCheck.java                       # rule checks run with java\n└── (Talend Studio project: orders_stage, orders_load, orders_master jobs)",
+  "config": [
+    {
+      "path": "context/dev.properties",
+      "lang": "bash",
+      "code": "# Dev context values. No secrets here.\norders_file=data/raw/orders.csv\ncustomers_file=data/raw/customers.csv\nout_dir=data/out\nreject_dir=rejects\ndb_host=localhost\ndb_name=orders_dev\n"
+    },
+    {
+      "path": "context/prod.example.properties",
+      "lang": "bash",
+      "code": "# Copy to prod.properties on the server only. Fill real values there.\norders_file=/var/data/orders/raw/orders.csv\ncustomers_file=/var/data/orders/raw/customers.csv\nout_dir=/var/data/orders/out\nreject_dir=/var/data/orders/rejects\ndb_host=warehouse.internal\ndb_name=orders\n"
+    }
+  ],
+  "deploymentChecklist": [
+    "Build the standalone artifact once and promote that exact zip through test and production",
+    "Never commit context/prod.properties, logs, rejects, or jars; keep them in .gitignore",
+    "Pass --context=Prod on the server and load database passwords from a secret store, not from the repository",
+    "Use a database user with SELECT on the source and only INSERT and UPDATE on fact_orders and job_watermark",
+    "Run orders_master twice in test and confirm fact_orders keeps the same row count",
+    "Alert on a non-zero exit code, a missing run, a reject rate over 5%, or zero rows loaded on a day with expected data",
+    "Keep logs/summary.csv and logs/errors.csv in a central place with the run id on every line"
+  ],
+  "failures": [
+    {
+      "symptom": "A rerun doubles the rows in fact_orders",
+      "cause": "tDBOutput is set to INSERT instead of INSERT_OR_UPDATE, or the key column order_id is not marked",
+      "fix": "Set Action on data to INSERT_OR_UPDATE and mark order_id as the key column. Run the job twice and check the row count stays at 2 on the sample data."
+    },
+    {
+      "symptom": "The first data row appears as a column header or as a bad row",
+      "cause": "Header is set to 0 rows on tFileInputDelimited, so the header line is read as data",
+      "fix": "Set Header to 1 row on both input components and fetch the schema again to confirm the column names."
+    },
+    {
+      "symptom": "Orders with a missing customer disappear from the output",
+      "cause": "The customer lookup uses an inner join, so rows with no match are dropped",
+      "fix": "Set the lookup join model to Left outer join. Those rows should then be flagged as MISSING_CUSTOMER_ID and go to rejects, not vanish."
+    },
+    {
+      "symptom": "The job starts but cannot connect to the database",
+      "cause": "A context value is empty, or the JDBC driver jar is not on the classpath",
+      "fix": "Run with --context=Dev and check the log line for db_host. Put the PostgreSQL driver jar in the Studio and job lib folder, then rebuild the standalone job."
+    },
+    {
+      "symptom": "The watermark moves even though the load failed",
+      "cause": "The watermark update runs on a separate branch that does not wait for the upsert to commit",
+      "fix": "Link the watermark step with onComponentOk from the successful tDBOutput, or keep both in one subjob after the commit. Never save a clock time as the watermark."
+    }
+  ],
+  "extensions": [
+    "Add a tSendMail or alert job on the onSubjobError path so a failed run reaches the on-call person",
+    "Add a tContextLoad step that reads context/<env>.properties at job start, so ops can change paths without a rebuild",
+    "Replace the file input with tDBInput and a watermark filter to make the extract incremental",
+    "Add a second report job that aggregates clean orders per customer per day",
+    "Split the routine tests into JUnit tests under Maven so CI runs them on each pull request"
+  ]
+}

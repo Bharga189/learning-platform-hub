@@ -1,0 +1,366 @@
+{
+  "meta": { "topic": "Java", "slug": "java", "generatedAt": "2026-12-12" },
+  "levels": [
+    {
+      "id": "junior",
+      "title": "Junior",
+      "summary": "What a 0–2 year candidate is expected to know cold: types, collections, exceptions, lambdas, and the memory basics behind them.",
+      "qa": [
+        {
+          "q": "What is the difference between `==` and `equals()`?",
+          "a": "`==` compares references for objects and values for primitives. `equals()` is a method that a class overrides to define logical equality, and `hashCode()` must agree with it so hash-based collections find the entry.",
+          "tags": ["basics"]
+        },
+        {
+          "q": "Why is `String` immutable?",
+          "a": "An immutable String can be shared safely in the string pool, used as a `HashMap` key without its hash changing, and passed to untrusted code without risk. Concatenation creates a new object, which is why loops should use `StringBuilder`.",
+          "tags": ["string"]
+        },
+        {
+          "q": "Difference between `ArrayList` and `LinkedList`?",
+          "a": "`ArrayList` indexes in constant time and copies on growth; `LinkedList` inserts at the ends in constant time but walks to an index. In practice `ArrayList` wins for almost every list workload because of cache locality and lower memory per element.",
+          "tags": ["collections"]
+        },
+        {
+          "q": "Checked versus unchecked exceptions?",
+          "a": "Checked exceptions extend `Exception` but not `RuntimeException`, and the compiler forces a handler or a `throws` clause. Unchecked exceptions extend `RuntimeException` and signal programming errors. Modern APIs lean toward unchecked exceptions and document them.",
+          "tags": ["exceptions"]
+        },
+        {
+          "q": "What does `final` mean in its three positions?",
+          "a": "On a field it means the reference or value is assigned once. On a method it stops overriding. On a class it stops subclassing. It does not make a mutable object's contents constant.",
+          "tags": ["basics"]
+        },
+        {
+          "q": "What is a functional interface?",
+          "a": "An interface with exactly one abstract method, such as `Runnable`, `Comparator`, or `Function`. A lambda or method reference can implement it, and the annotation `@FunctionalInterface` makes the compiler check the count.",
+          "tags": ["lambda"]
+        },
+        {
+          "q": "What is the difference between `Optional.of` and `Optional.ofNullable`?",
+          "a": "`of` throws `NullPointerException` immediately when the value is null, which makes a broken contract fail at the source. `ofNullable` turns null into an empty Optional and is the right call when the value may legitimately be absent.",
+          "tags": ["optional"]
+        },
+        {
+          "q": "What happens if you call `hashCode()` on an object without overriding `equals()`?",
+          "a": "You get identity-based behavior: two equal-looking objects are different keys, so a `HashSet` stores both and `remove` fails. Override both methods together, and add a test that two equal objects behave as one key.",
+          "tags": ["collections", "equals"]
+        },
+        {
+          "q": "What does `try`-with-resources do?",
+          "a": "It closes every resource declared in the header, in reverse order, even when the block throws. Anything that implements `AutoCloseable` qualifies, and the primary exception is kept while close failures are attached as suppressed exceptions.",
+          "tags": ["exceptions", "resources"]
+        },
+        {
+          "q": "Why can a lambda not change a captured local variable?",
+          "a": "Locals live on the stack and the lambda may outlive the call. Java captures a copy, and requires the variable to be effectively final so the copy cannot go stale. Use a field, an array element, or an `AtomicInteger` when you need shared mutable state.",
+          "tags": ["lambda"]
+        }
+      ],
+      "challenges": [
+        {
+          "title": "Count word frequencies",
+          "statement": "Given a paragraph, return the words in descending frequency order. Break ties alphabetically. Do it with streams in one pipeline.",
+          "hints": ["Split on non-letters with `split(\"\\\\W+\")`", "Use `Collectors.groupingBy` with `counting()`", "Sort entries with a comparator that compares count descending, then key ascending"],
+          "solution": "Map<String, Long> counts = Arrays.stream(text.toLowerCase().split(\"\\\\W+\"))\n        .filter(w -> !w.isBlank())\n        .collect(Collectors.groupingBy(Function.identity(), Collectors.counting()));\n\nList<String> ranked = counts.entrySet().stream()\n        .sorted(Map.Entry.<String, Long>comparingByValue().reversed()\n                .thenComparing(Map.Entry.comparingByKey()))\n        .map(Map.Entry::getKey)\n        .toList();",
+          "lang": "java",
+          "complexity": "Time O(n log k) for n words and k distinct keys; space O(k) for the map."
+        },
+        {
+          "title": "Flatten a nested list",
+          "statement": "Given `List<List<Integer>>`, return a single sorted list of distinct values, without a `null` sneaking in.",
+          "hints": ["`flatMap` removes one level of nesting", "`filter(Objects::nonNull)` before `distinct`", "The terminal `toList()` result is unmodifiable"],
+          "solution": "List<Integer> flat = nested.stream()\n        .filter(Objects::nonNull)\n        .flatMap(List::stream)\n        .filter(Objects::nonNull)\n        .distinct()\n        .sorted()\n        .toList();",
+          "lang": "java",
+          "complexity": "Time O(n log n) because of the sort; space O(n) for the result."
+        },
+        {
+          "title": "Safe division result",
+          "statement": "Write a method that divides two ints and returns a result object instead of throwing: either a value or an error message. Use an existing JDK type.",
+          "hints": ["`OptionalInt` cannot carry a message", "Consider a `sealed` interface with two records", "Do not return -1 to signal failure"],
+          "solution": "sealed interface DivResult permits Ok, Err {}\nrecord Ok(double value) implements DivResult {}\nrecord Err(String message) implements DivResult {}\n\nstatic DivResult divide(int a, int b) {\n    if (b == 0) return new Err(\"division by zero\");\n    return new Ok((double) a / b);\n}",
+          "lang": "java",
+          "complexity": "Time O(1); space O(1) per result object."
+        }
+      ],
+      "systemDesign": [
+        {
+          "prompt": "Design the data layer of a small to-do app with plain Java and the JDK only.",
+          "talkingPoints": [
+            "Records for the item, a `List` or `Map` for storage, and an interface so the store can be swapped",
+            "Input validation at the boundary, with unchecked exceptions for broken invariants",
+            "`Path` and `Files` for persistence, writing to a temp file and moving it into place",
+            "Concurrency only if needed; otherwise state that the design is single-threaded"
+          ]
+        },
+        {
+          "prompt": "You must import a 2 GB CSV file and report invalid rows. How do you approach it?",
+          "talkingPoints": [
+            "Stream the file line by line with `Files.lines`, never read it into memory",
+            "Validate one row into a record; reject with a row number and a reason",
+            "Count and sample errors instead of keeping every message",
+            "Rethrow I/O errors, and make the import idempotent with a key"
+          ]
+        }
+      ],
+      "redFlags": [
+        "Says `==` works for strings because 'it did in my test'",
+        "Uses `Vector`, `Hashtable`, or raw types without noticing they are legacy",
+        "Cannot name the difference between an interface and an abstract class",
+        "Catches `Exception` and prints nothing"
+      ],
+      "proTips": [
+        "Name the collection interface in method signatures (`List`, `Map`) and the implementation only where you create it.",
+        "When asked about a method, say what it returns on null, empty, and invalid input — that is where most bugs live."
+      ]
+    },
+    {
+      "id": "mid",
+      "title": "Mid-level",
+      "summary": "What a 3–5 year candidate must show: API design, streams under load, concurrency choices, testing, and a working sense of the JVM.",
+      "qa": [
+        {
+          "q": "When should you use `CompletableFuture` rather than a thread pool and `join()`?",
+          "a": "`CompletableFuture` composes asynchronous steps: chains, error handling, and combining several results without blocking on each. For fire-and-forget work or CPU-bound tasks, a plain executor is simpler and cheaper.",
+          "tags": ["concurrency"]
+        },
+        {
+          "q": "What problem do virtual threads solve, and what do they not solve?",
+          "a": "They remove the cost of blocking: a waiting task frees its carrier, so a service can hold thousands of in-flight requests. They do not add CPU, make a slow dependency faster, or make per-thread caches cheap.",
+          "tags": ["virtual-threads"]
+        },
+        {
+          "q": "How do you keep secrets out of an application?",
+          "a": "Read them from the environment or a secret manager at start-up, never from a checked-in file, and never log them. Use `char[]` only when a library requires it, and rotate credentials without a rebuild.",
+          "tags": ["security"]
+        },
+        {
+          "q": "What does `-XX:+HeapDumpOnOutOfMemoryError` do, and where does the file go?",
+          "a": "It writes a heap dump when the JVM runs out of memory, before it dies. The path comes from `-XX:HeapDumpPath` or defaults next to the working directory. Treat the file as sensitive and delete it after analysis.",
+          "tags": ["memory"]
+        },
+        {
+          "q": "How do you decide between a checked and unchecked exception in a library?",
+          "a": "Checked exceptions force the caller to plan for a recoverable condition the API cannot handle. Unchecked exceptions fit configuration errors, misuse, and failures the caller cannot fix. Too many checked types make callers swallow errors.",
+          "tags": ["exceptions", "api-design"]
+        },
+        {
+          "q": "What is a `sealed` interface for?",
+          "a": "It lists exactly which classes may implement it, so the compiler knows every variant. That makes exhaustive `switch` possible and stops outside code from adding a case you never handled.",
+          "tags": ["sealed"]
+        },
+        {
+          "q": "How does `HashMap` handle collisions, and what changed when a bucket gets long?",
+          "a": "Collisions stay in a bucket as a linked list until the bucket holds enough entries, when it becomes a red-black tree (since Java 8) to keep lookup logarithmic. A bad `hashCode` still degrades behavior, so keep hashes spread out.",
+          "tags": ["collections"]
+        },
+        {
+          "q": "What is the difference between `volatile` and `synchronized`?",
+          "a": "`volatile` guarantees visibility and ordering for one field but never atomicity. `synchronized` gives mutual exclusion plus visibility. `count++` on a volatile field still loses updates; use an atomic type or a lock.",
+          "tags": ["concurrency"]
+        },
+        {
+          "q": "How do you test code that calls `System.currentTimeMillis()` or a random generator?",
+          "a": "Inject a `Clock` or a `RandomGenerator` and pass a fixed implementation in tests. This keeps the production path normal and makes time-dependent behavior reproducible.",
+          "tags": ["testing"]
+        },
+        {
+          "q": "What is the cost of `String.format` in a hot path?",
+          "a": "It parses the format string on every call and allocates intermediate objects. Concatenation with `+` compiles to `invokedynamic` and is usually faster; log frameworks also support deferred formatting with placeholders.",
+          "tags": ["performance"]
+        }
+      ],
+      "challenges": [
+        {
+          "title": "Bounded parallel HTTP fetch",
+          "statement": "Fetch 500 URLs with at most 20 in flight, collect successful bodies, and stop accepting new work after the first unrecoverable error.",
+          "hints": ["`HttpClient` with `sendAsync` and a `Semaphore`, or a virtual-thread executor", "Use `CompletableFuture.allOf` for the fan-in, then handle exceptions per future", "Shut down the executor in a `finally`; do not leak threads"],
+          "solution": "var http = HttpClient.newHttpClient();\nvar gate = new Semaphore(20);\n\ntry (var pool = Executors.newVirtualThreadPerTaskExecutor()) {\n    var tasks = urls.stream()\n            .map(url -> pool.submit(() -> {\n                gate.acquire();\n                try {\n                    var res = http.send(HttpRequest.newBuilder(URI.create(url)).build(),\n                            HttpResponse.BodyHandlers.ofString());\n                    return res.statusCode() == 200 ? res.body() : \"\";\n                } finally {\n                    gate.release();\n                }\n            }))\n            .toList();\n\n    var bodies = new ArrayList<String>();\n    for (var task : tasks) bodies.add(task.get());\n    // filter blanks, then continue\n}",
+          "lang": "java",
+          "complexity": "Time O(n / 20) round-trips in the best case; space O(n) for results plus one virtual thread per task."
+        },
+        {
+          "title": "Thread-safe LRU cache",
+          "statement": "Implement a cache with a maximum size, least-recently-used eviction, and safe reads and writes from many threads. Do not use a third-party library.",
+          "hints": ["Wrap a `LinkedHashMap` in access order and override `removeEldestEntry`", "Guard every access with the same lock; `computeIfAbsent` must run inside it", "Return a copy or an unmodifiable view so callers cannot mutate state"], "solution": "final class LruCache<K, V> {\n    private final Map<K, V> map;\n\n    LruCache(int max) {\n        map = Collections.synchronizedMap(new LinkedHashMap<>(16, 0.75f, true) {\n            @Override protected boolean removeEldestEntry(Map.Entry<K, V> eldest) {\n                return size() > max;\n            }\n        });\n    }\n\n    V get(K key) { synchronized (map) { return map.get(key); } }\n\n    void put(K key, V value) { synchronized (map) { map.put(key, value); } }\n}",
+          "lang": "java",
+          "complexity": "Time O(1) average per read and write, O(1) eviction; space O(max) entries."
+        },
+        {
+          "title": "Retry with backoff",
+          "statement": "Write a helper that retries an operation up to five times with exponential backoff and jitter, and does not retry a failure the caller marked as permanent.",
+          "hints": ["Accept a `Supplier<T>` that may throw", "Check a predicate for retryable failures", "Sleep must not hold a lock"],
+          "solution": "static <T> T retry(Supplier<T> op, Predicate<Exception> retryable, int attempts)\n        throws Exception {\n    var random = new Random();\n    for (int i = 0; ; i++) {\n        try {\n            return op.get();\n        } catch (Exception e) {\n            if (i == attempts - 1 || !retryable.test(e)) throw e;\n            long base = 100L << i;\n            Thread.sleep(base + random.nextLong(base));\n        }\n    }\n}",
+          "lang": "java",
+          "complexity": "Time up to O(2^attempts) in waiting; space O(1)."
+        }
+      ],
+      "systemDesign": [
+        {
+          "prompt": "Design an order service that calls inventory and payment. Both are unreliable. What does the request path look like?",
+          "talkingPoints": [
+            "Timeout on every outbound call; never let one dependency hold a request open",
+            "Idempotency keys on the payment call so a retry cannot charge twice",
+            "A circuit breaker and a queue for deferred retries instead of a tight retry loop",
+            "Compensation or outbox for the case where inventory reserved but payment failed",
+            "Virtual threads for concurrency, with a bounded gate on the outbound client"
+          ]
+        },
+        {
+          "prompt": "Your service allocates heavily and old-generation usage climbs between deploys. How do you find the cause?",
+          "talkingPoints": [
+            "Confirm with a heap histogram and GC logs before changing flags",
+            "Take a JFR recording, then a heap dump if the histogram points at one type",
+            "Look for unbounded caches, listeners never removed, and `ThreadLocal` maps",
+            "Fix the retention path, then set a bound and a test that fails on growth"
+          ]
+        },
+        {
+          "prompt": "How would you migrate a Java 11 service to Java 25 without a rewrite?",
+          "talkingPoints": [
+            "Build and test on the new JDK first; keep the bytecode target where the tooling allows",
+            "Look for removed APIs and deep-reflection warnings from libraries",
+            "Replace finalization, `SecurityManager`, and `Thread.stop` uses before the upgrade",
+            "Adopt virtual threads behind a flag, measure, then make it the default",
+            "Run both JDKs in CI for one release before switching"
+          ]
+        }
+      ],
+      "redFlags": [
+        "Reaches for a fixed thread pool for every concurrent problem",
+        "Turns off tests to get a build green",
+        "Cannot say what happens to a `HashMap` resize at 0.75 load factor",
+        "Proposes a global lock as the fix for a data race"
+      ],
+      "proTips": [
+        "Say what you would measure. A latency or memory claim without a metric invites the next question.",
+        "When you choose a library, name what it costs: a dependency, a thread model, or a class-loader boundary."
+      ]
+    },
+    {
+      "id": "senior",
+      "title": "Senior",
+      "summary": "What a 6+ year candidate is judged on: JVM behavior under load, API and module boundaries, failure design, and the ability to make a change safe for a team.",
+      "qa": [
+        {
+          "q": "Walk through what happens when a class is loaded and first used.",
+          "a": "A loader finds and defines the class, then linking runs verification, preparation, and resolution. Initialization runs `<clinit>` on first active use, once per defining loader. Static state, loader leaks, and ordering bugs all come from this sequence.",
+          "tags": ["classloading"]
+        },
+        {
+          "q": "When would you choose ZGC over G1, and what do you give up?",
+          "a": "Choose ZGC when pause time dominates, for example on heaps above ~16 GB or services with strict p99 goals. You give up some throughput and spend more memory on metadata and barriers. Prove it with a JFR comparison, not a blog post.",
+          "tags": ["gc"]
+        },
+        {
+          "q": "How do you find a memory leak in a JVM that has been up for a week?",
+          "a": "A JFR recording over a long window shows allocation rate and GC pause trend; a heap histogram shows which types dominate; a heap dump with dominator analysis shows the path that keeps them alive. The fix is usually a forgotten listener, an unbounded cache, or a `ThreadLocal` on a long-lived thread.",
+          "tags": ["memory", "diagnostics"]
+        },
+        {
+          "q": "What does pinning mean for virtual threads, and where does it still happen?",
+          "a": "A virtual thread is pinned when it cannot unmount, so it holds a carrier while it waits. JDK 24 removed pinning inside `synchronized`; native calls through FFM and some `Object.wait` paths can still pin. JFR reports pinning events, and a carrier pool exhausted by pinned threads shows up as low throughput.",
+          "tags": ["virtual-threads", "concurrency"]
+        },
+        {
+          "q": "How do you keep an internal API from leaking into external contracts?",
+          "a": "Separate packages per boundary, export only the API package from `module-info`, and run `jdeps` in CI to catch dependencies on internals. Deep reflection on JDK internals should be a time-boxed migration with `--add-opens`, not a permanent design.",
+          "tags": ["jpms", "api-design"]
+        },
+        {
+          "q": "What is the difference between reflection and method handles for framework code?",
+          "a": "Method handles are created once, checked at lookup, and can be inlined by the JIT, so steady-state calls approach direct calls. Reflection is easier to discover and still works for public members, but it allocates and cannot be inlined as freely. Prefer handles where the call path is hot.",
+          "tags": ["reflection"]
+        },
+        {
+          "q": "How do you reason about the Java memory model when reviewing a concurrent class?",
+          "a": "Find every shared mutable field and name the happens-before edge that protects it: a lock, a volatile access, a queue, or a final field. If an edge cannot be named, the code is relying on timing. `final` fields are safe to publish only when `this` does not escape the constructor.",
+          "tags": ["jmm"]
+        },
+        {
+          "q": "When is a native call the right answer, and what replaces JNI today?",
+          "a": "Native calls fit a library that exists only as C and cannot be replaced, or a syscall with no Java path. FFM (final since 22) gives you bounded memory segments and a linker stub without a C build step. JNI stays for existing code and for callbacks into Java from native libraries.",
+          "tags": ["ffm", "native"]
+        },
+        {
+          "q": "What does a container limit do to JVM sizing, and what breaks?",
+          "a": "The JVM reads cgroup limits and sets defaults such as a quarter of the memory for the heap and a CPU count from the quota. Non-heap memory is not in `-Xmx`, so leave headroom. CPU throttling also breaks GC and JIT assumptions: too few cores makes concurrent collectors slower than expected.",
+          "tags": ["containers", "tuning"]
+        },
+        {
+          "q": "How do you roll out a preview feature and later remove it?",
+          "a": "Keep it behind a build flag and out of released artifacts, because a preview class file runs only on the same JDK build. Measure it against the stable path, document the flag, and remove it before the next LTS ships. Never let a preview API reach a public signature the team depends on.",
+          "tags": ["preview", "release"]
+        }
+      ],
+      "challenges": [
+        {
+          "title": "Fair, bounded asynchronous pipeline",
+          "statement": "Design a component that accepts tasks from many producers, runs at most N at once against an external API, applies back-pressure when full, and exposes queue depth and rejection count. Sketch the types and the shutdown path.",
+          "hints": ["A bounded `ArrayBlockingQueue` gives back-pressure; decide reject or block", "Track capacity with an `AtomicInteger` or rely on the queue's `remainingCapacity`", "Shutdown means stop accepting, drain, then interrupt", "Expose metrics from the same objects, not from a parallel copy"],
+          "solution": "final class BoundedRunner {\n    private final BlockingQueue<Runnable> queue = new ArrayBlockingQueue<>(10_000);\n    private final AtomicLong rejected = new AtomicLong();\n    private final ExecutorService workers;\n    private volatile boolean accepting = true;\n\n    BoundedRunner(int concurrency) {\n        workers = Executors.newFixedThreadPool(concurrency);\n        for (int i = 0; i < concurrency; i++) workers.submit(this::drain);\n    }\n\n    boolean submit(Runnable task) {\n        if (!accepting || !queue.offer(task)) { rejected.incrementAndGet(); return false; }\n        return true;\n    }\n\n    private void drain() {\n        while (accepting || !queue.isEmpty()) {\n            try { queue.poll(200, TimeUnit.MILLISECONDS).run(); }\n            catch (InterruptedException e) { Thread.currentThread().interrupt(); return; }\n            catch (Exception e) { /* record and continue */ }\n        }\n    }\n\n    int depth() { return queue.size(); }\n    long rejected() { return rejected.get(); }\n\n    void shutdown() throws InterruptedException {\n        accepting = false;\n        workers.shutdown();\n        workers.awaitTermination(30, TimeUnit.SECONDS);\n    }\n}",
+          "lang": "java",
+          "complexity": "Time O(1) per submit and poll plus task work; space O(queue capacity) plus N worker threads."
+        },
+        {
+          "title": "Off-heap buffer pool without Unsafe",
+          "statement": "Implement a fixed-size pool of native buffers for a network codec that must avoid heap allocation on the hot path. Show ownership and release rules.",
+          "hints": ["`Arena.ofShared` for memory visible to several threads", "Hand out a segment plus an owner token; close the segment on release", "Leak detection: count acquire and release and assert zero at shutdown"],
+          "solution": "final class BufferPool implements AutoCloseable {\n    private final Arena arena = Arena.ofShared();\n    private final ArrayDeque<MemorySegment> free = new ArrayDeque<>();\n\n    BufferPool(int count, long size) {\n        for (int i = 0; i < count; i++) free.add(arena.allocate(size));\n    }\n\n    synchronized MemorySegment acquire() {\n        var seg = free.poll();\n        if (seg == null) throw new IllegalStateException(\"pool exhausted\");\n        return seg;\n    }\n\n    synchronized void release(MemorySegment seg) { free.add(seg); }\n\n    @Override public synchronized void close() { arena.close(); }\n}",
+          "lang": "java",
+          "complexity": "Time O(1) per acquire and release; space fixed at count × size in native memory."
+        },
+        {
+          "title": "Exhaustive result mapping with sealed types",
+          "statement": "Model a payment outcome with sealed records and turn it into an HTTP response without a `default` branch. Show what breaks when a new outcome is added.",
+          "hints": ["Sealed interface plus one record per outcome", "Switch expression with pattern cases; no `default`", "Returning a status and a body keeps mapping in one place"],
+          "solution": "sealed interface Outcome permits Paid, Declined, Throttled {}\nrecord Paid(String id) implements Outcome {}\nrecord Declined(String reason) implements Outcome {}\nrecord Throttled(int retryAfter) implements Outcome {}\n\nstatic Response toResponse(Outcome outcome) {\n    return switch (outcome) {\n        case Paid p -> new Response(201, \"paid \" + p.id());\n        case Declined d -> new Response(402, d.reason());\n        case Throttled t -> new Response(429, \"retry after \" + t.retryAfter());\n    };\n}",
+          "lang": "java",
+          "complexity": "Time O(1); space O(1) per response. Adding a new permitted record makes the switch fail to compile."
+        }
+      ],
+      "systemDesign": [
+        {
+          "prompt": "Design a JVM service that must hold p99 latency under 100 ms at 20k requests per second on an 8 vCPU, 16 GB container.",
+          "talkingPoints": [
+            "Realistic budgets: heap at 8–10 GB, virtual threads for I/O, ZGC or a tuned G1 depending on measured pauses",
+            "Bound every queue and dependency call; a timeout without a budget is decoration",
+            "Carrier pool sizing from `ActiveProcessorCount`, and pinning measured with JFR",
+            "Load-shedding policy at the edge, plus a fallback that is cheaper than the real path",
+            "Failure drills: what happens when one dependency hangs for 30 seconds"
+          ]
+        },
+        {
+          "prompt": "Your platform team wants one runtime image for 40 services. How do you deliver it?",
+          "talkingPoints": [
+            "`jlink` per service or one shared base image plus app layers; measure image size against build time",
+            "Modules change over time; `jdeps` in CI keeps the image honest",
+            "Reproducible builds and a signed base image, with the JDK version pinned",
+            "JFR and GC logs exported from the image by default",
+            "Upgrade path: one LTS window, with canary services first"
+          ]
+        },
+        {
+          "prompt": "A library you depend on uses deep reflection on JDK internals and breaks on Java 25. How do you handle it?",
+          "talkingPoints": [
+            "Reproduce with warnings enabled and collect the exact `--add-opens` pairs",
+            "Ask upstream for an FFM or method-handle version; check the issue tracker before forking",
+            "Time-box the short-term `--add-opens` and record it as tech debt with an owner",
+            "If you must fork, keep the patch small and run it against both JDKs in CI",
+            "Decide the exit plan before the next LTS, not after"
+          ]
+        }
+      ],
+      "redFlags": [
+        "Quotes a GC pause number from an article instead of a measurement",
+        "Treats `-Xmx` as the memory limit for a container",
+        "Says virtual threads make concurrency 'solved' without naming pinning or back-pressure",
+        "Designs a retry loop with no bound on total waiting"
+      ],
+      "proTips": [
+        "Frame answers as a choice plus a cost. Senior interviews test judgment, not vocabulary.",
+        "Bring the failure path: what you measure, what you roll back, and who is paged when it breaks."
+      ]
+    }
+  ]
+}

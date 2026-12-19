@@ -1,0 +1,24 @@
+{
+  "name": "micro-frontend-host",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "portal:dev": "cd ../micro-frontal-portal && npm run dev",
+    "etl:dev": "cd ../etl-learning-platform && npm run dev",
+    "java:dev": "cd ../java-learning-platform && npm run dev",
+    "angular:dev": "cd ../angular-learning-platform && npm run dev"
+  },
+  "workspaceRoot": ".",
+  "dependencies": {
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "react-router-dom": "^6.28.0"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-react": "^4.3.4",
+    "vite": "^6.0.7"
+  }
+}

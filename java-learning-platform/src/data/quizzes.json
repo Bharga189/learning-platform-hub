@@ -1,0 +1,379 @@
+{
+  "meta": { "topic": "Java", "slug": "java", "generatedAt": "2026-12-12" },
+  "quizzes": [
+    {
+      "id": "q-basic",
+      "tier": "basic",
+      "title": "Basic Tier Check",
+      "moduleIds": [
+        "b1-lambdas-and-functional-interfaces",
+        "b2-streams-and-optional",
+        "b3-modules-var-and-http-client",
+        "b4-switch-text-blocks-records"
+      ],
+      "questions": [
+        {
+          "id": "q-basic-1",
+          "type": "mcq",
+          "prompt": "Which expression can a lambda capture?",
+          "options": [
+            "A local variable that is reassigned later in the method",
+            "A local variable that is never reassigned after it is set",
+            "A field of another object that is `null`",
+            "A variable declared inside a different method"
+          ],
+          "answerIndex": 1,
+          "explanation": "A lambda may capture an effectively final local variable: it is assigned once and never changed afterwards. Otherwise the lambda would see a value that does not match the value it read at creation time.",
+          "difficulty": "easy",
+          "tags": ["lambda"]
+        },
+        {
+          "id": "q-basic-2",
+          "type": "mcq",
+          "prompt": "What does `Optional.orElseThrow()` change compared with calling `get()` on an empty `Optional`?",
+          "options": [
+            "It returns `null` instead of throwing",
+            "It throws `NoSuchElementException`",
+            "It throws a chosen exception that names the problem",
+            "It returns a default value that the caller supplies"
+          ],
+          "answerIndex": 2,
+          "explanation": "`get()` on an empty Optional throws a bare `NoSuchElementException` with no context. `orElseThrow(Supplier)` lets you throw a domain exception with a message that explains which value was missing.",
+          "difficulty": "easy",
+          "tags": ["optional"]
+        },
+        {
+          "id": "q-basic-3",
+          "type": "code-output",
+          "prompt": "What does this print?\n```java\nvar names = java.util.List.of(\"Ada\", \"Bob\", \"Cyd\");\nSystem.out.println(names.stream()\n        .filter(n -> n.length() == 3)\n        .map(String::toUpperCase)\n        .toList());\n```",
+          "options": ["[ADA, BOB, CYD]", "[ADA, CYD]", "[Bob]", "[]"],
+          "answerIndex": 0,
+          "explanation": "All three names have length 3, so the filter keeps everything; `map` then upper-cases each one. `toList()` returns an unmodifiable `List` whose `toString` uses square brackets.",
+          "difficulty": "medium",
+          "tags": ["streams"]
+        },
+        {
+          "id": "q-basic-4",
+          "type": "mcq",
+          "prompt": "A stream is consumed twice in the same method. What happens?",
+          "options": [
+            "It runs again and returns the same result",
+            "It throws `IllegalStateException` because the stream has already been operated on",
+            "It throws `ConcurrentModificationException`",
+            "It silently returns an empty stream"
+          ],
+          "answerIndex": 1,
+          "explanation": "A stream is a one-shot pipeline. The terminal operation consumes it; a second terminal operation on the same stream object throws `IllegalStateException`. Store the result in a collection or call the supplier twice.",
+          "difficulty": "medium",
+          "tags": ["streams"]
+        },
+        {
+          "id": "q-basic-5",
+          "type": "mcq",
+          "prompt": "What is `var` in Java 10 and later?",
+          "options": [
+            "A dynamic type that can change at run time",
+            "A keyword that infers a local variable's type from its initializer",
+            "An alias for `Object`",
+            "A way to declare fields without a type"
+          ],
+          "answerIndex": 1,
+          "explanation": "`var` is local-variable type inference: the compiler fixes the type from the initializer once, at compile time. Java stays statically typed, and `var` is not allowed for fields, parameters, or a declaration with no initializer.",
+          "difficulty": "easy",
+          "tags": ["var"]
+        },
+        {
+          "id": "q-basic-6",
+          "type": "scenario",
+          "prompt": "A reviewer asks you to replace `Optional<User>` returned by a private helper with `User` or `null`. What is the strongest reason to keep the Optional?",
+          "options": [
+            "Optional is faster than a null reference",
+            "The return type states in the signature that absence is expected, so callers cannot forget it",
+            "Optional lets you store several users at once",
+            "Optional avoids the need for any null checks inside the method"
+          ],
+          "answerIndex": 1,
+          "explanation": "The value of Optional is in the API contract: absence is a normal, type-visible outcome rather than an undocumented null. For a hot private path the allocation can matter, but performance is not the reason Optional exists.",
+          "difficulty": "medium",
+          "tags": ["optional", "api-design"]
+        },
+        {
+          "id": "q-basic-7",
+          "type": "mcq",
+          "prompt": "Which statement about records is true?",
+          "options": [
+            "A record's components are mutable public fields",
+            "A record gets a canonical constructor, accessors, `equals`, `hashCode`, and `toString`",
+            "A record can extend another record",
+            "A record cannot implement an interface"
+          ],
+          "answerIndex": 1,
+          "explanation": "A record is a transparent data carrier: the compiler generates the canonical constructor, accessor methods named after the components, and the three Object methods. A record can implement interfaces but cannot extend a class other than `Record`.",
+          "difficulty": "easy",
+          "tags": ["records"]
+        },
+        {
+          "id": "q-basic-8",
+          "type": "code-output",
+          "prompt": "What does this print?\n```java\nrecord Point(int x, int y) {}\nvar p = new Point(1, 2);\nSystem.out.println(p.x() + p.y());\n```",
+          "options": ["3", "12", "Compile error: `p.x` is private", "Runtime error: no accessor"],
+          "answerIndex": 0,
+          "explanation": "Record accessors are methods with the component names, so `p.x()` returns the int 1 and `p.y()` returns 2. Writing `p.x` without parentheses would be a compile error because accessor methods are not fields.",
+          "difficulty": "easy",
+          "tags": ["records"]
+        }
+      ]
+    },
+    {
+      "id": "q-advanced",
+      "tier": "advanced",
+      "title": "Advanced Tier Check",
+      "moduleIds": [
+        "a1-pattern-matching-and-record-patterns",
+        "a2-virtual-threads",
+        "a3-collections-and-stream-evolution",
+        "a4-security-finalization-and-removals"
+      ],
+      "questions": [
+        {
+          "id": "q-advanced-1",
+          "type": "mcq",
+          "prompt": "In a `switch` pattern, when is the order of the cases significant?",
+          "options": [
+            "Never: patterns are compiled into a lookup table",
+            "Always: the first matching case wins, so a constant must come before a wider pattern",
+            "Only when the selector is a `String`",
+            "Only when `default` is absent"
+          ],
+          "answerIndex": 1,
+          "explanation": "Pattern switch is checked in source order, with dominance rules. `case Integer i` before `case Object o` compiles; the reverse gives a dominance error because the later case can never match.",
+          "difficulty": "medium",
+          "tags": ["pattern-matching"]
+        },
+        {
+          "id": "q-advanced-2",
+          "type": "code-output",
+          "prompt": "What does this print?\n```java\nObject v = new java.util.ArrayList<Integer>();\nvar label = switch (v) {\n    case java.util.List<Integer> l when l.isEmpty() -> \"empty int list\";\n    case java.util.List<?> l -> \"list\";\n    default -> \"other\";\n};\nSystem.out.println(label);\n```",
+          "options": ["empty int list", "list", "other", "Compile error: guarded pattern without `case`"],
+          "answerIndex": 0,
+          "explanation": "A guard (`when`) is evaluated after the type pattern matches, so the empty list takes the first case. Equality of generic types at run time is erased, but the parameterized pattern is still allowed in this position.",
+          "difficulty": "hard",
+          "tags": ["pattern-matching"]
+        },
+        {
+          "id": "q-advanced-3",
+          "type": "scenario",
+          "prompt": "A service uses `newFixedThreadPool(200)` and most tasks wait on an HTTP call to a slow upstream. Response times are fine at low load but the pool saturates at peak. What change is most likely to help first?",
+          "options": [
+            "Increase the pool to 2000 threads",
+            "Run each task on a virtual thread with `newVirtualThreadPerTaskExecutor`",
+            "Add a `synchronized` block around each call",
+            "Set `-XX:+UseParallelGC`"
+          ],
+          "answerIndex": 1,
+          "explanation": "Blocking I/O in a fixed pool wastes a platform thread per waiting task, and each thread costs a stack plus a context switch. Virtual threads unmount during the wait, so thousands of in-flight calls fit in a few carriers.",
+          "difficulty": "medium",
+          "tags": ["virtual-threads"]
+        },
+        {
+          "id": "q-advanced-4",
+          "type": "mcq",
+          "prompt": "What does a virtual thread do when it calls `Thread.sleep(100)`?",
+          "options": [
+            "It blocks its carrier for 100 ms",
+            "It unmounts from the carrier, which then runs another task",
+            "It spawns a new platform thread",
+            "It throws `UnsupportedOperationException`"
+          ],
+          "answerIndex": 1,
+          "explanation": "Sleeping is a known blocking point, so the scheduler saves the virtual thread's stack to the heap and releases the carrier. That is why carrier threads stay busy instead of idling.",
+          "difficulty": "medium",
+          "tags": ["virtual-threads"]
+        },
+        {
+          "id": "q-advanced-5",
+          "type": "mcq",
+          "prompt": "Which collection should back a `ConcurrentHashMap`-free concurrent queue for many producers and one consumer?",
+          "options": [
+            "`ArrayList` with external synchronization",
+            "`LinkedBlockingQueue`",
+            "`Stack`",
+            "`HashMap`"
+          ],
+          "answerIndex": 1,
+          "explanation": "`LinkedBlockingQueue` supports concurrent producers with internal locks and lets the consumer block when empty. `ArrayList`, `Stack`, and `HashMap` need external locking and are not safe for concurrent mutation.",
+          "difficulty": "easy",
+          "tags": ["collections"]
+        },
+        {
+          "id": "q-advanced-6",
+          "type": "mcq",
+          "prompt": "Why is `Object.finalize()` deprecated for resource cleanup?",
+          "options": [
+            "It runs only on the main thread",
+            "It can run late, not at all, and can resurrect the object",
+            "It cannot close files",
+            "It disables the garbage collector"
+          ],
+          "answerIndex": 1,
+          "explanation": "Finalization is unpredictable: the collector may never call it, it delays memory reuse, and a finalizer can publish `this` again. Use try-with-resources for deterministic release, and `Cleaner` only as a safety net.",
+          "difficulty": "medium",
+          "tags": ["security", "finalization"]
+        },
+        {
+          "id": "q-advanced-7",
+          "type": "scenario",
+          "prompt": "Your build compiles against a preview feature, and QA can only run it on a different JDK build. What is the correct explanation of the failure?",
+          "options": [
+            "Preview class files carry a minor-version marker and are refused by any other build, even the same release",
+            "The `--enable-preview` flag only affects the compiler",
+            "The code needs `-Xlint:preview` to run",
+            "The class files are not portable between machines at all"
+          ],
+          "answerIndex": 0,
+          "explanation": "A class file compiled with preview features records its JDK release and is rejected by any other build on the basis that preview APIs can change. Do not ship preview features in artifacts that someone else runs.",
+          "difficulty": "hard",
+          "tags": ["preview"]
+        },
+        {
+          "id": "q-advanced-8",
+          "type": "code-output",
+          "prompt": "What does this print?\n```java\nvar map = new java.util.TreeMap<String, Integer>();\nmap.put(\"b\", 2);\nmap.put(\"a\", 1);\nmap.replaceAll((k, v) -> v * 10);\nSystem.out.println(map.values());\n```",
+          "options": ["[20, 10]", "[10, 20]", "[a, b]", "Compile error: `replaceAll` needs a `Map.Entry`"],
+          "answerIndex": 1,
+          "explanation": "A `TreeMap` iterates keys in sorted order, so values come out as 10 then 20. `replaceAll` takes a `BiFunction` over key and value and rewrites each value in place.",
+          "difficulty": "medium",
+          "tags": ["collections"]
+        }
+      ]
+    },
+    {
+      "id": "q-deep",
+      "tier": "deep",
+      "title": "Deep Tier Check",
+      "moduleIds": [
+        "d1-class-loading-bytecode-and-jit",
+        "d2-memory-and-garbage-collection",
+        "d3-concurrency-internals",
+        "d4-reflection-modules-and-ffm"
+      ],
+      "questions": [
+        {
+          "id": "q-deep-1",
+          "type": "mcq",
+          "prompt": "When does a class initializer (`<clinit>`) run?",
+          "options": [
+            "When the class is loaded",
+            "When the class file is verified",
+            "On first active use, at most once per loader and class",
+            "Every time an instance is created"
+          ],
+          "answerIndex": 2,
+          "explanation": "Loading, verification, and preparation may happen early, but initialization waits for an active use such as `new`, a static field access (except compile-time constants), or `Class.forName`. It runs once per class and defining loader.",
+          "difficulty": "medium",
+          "tags": ["classloading"]
+        },
+        {
+          "id": "q-deep-2",
+          "type": "mcq",
+          "prompt": "Two classes with the same name come from two different class loaders. What is true?",
+          "options": [
+            "The JVM keeps one class and ignores the second",
+            "The two classes are different types, and casting between them throws `ClassCastException`",
+            "The second loader reuses the first class",
+            "The JVM throws `ClassNotFoundException` immediately"
+          ],
+          "answerIndex": 1,
+          "explanation": "A class is identified by its binary name and its defining loader. Two loaders that each define `com.example.Plugin` create two unrelated types, which is the classic cause of plugin and cast errors.",
+          "difficulty": "medium",
+          "tags": ["classloading"]
+        },
+        {
+          "id": "q-deep-3",
+          "type": "code-output",
+          "prompt": "What does this print?\n```java\nclass Loop {\n    static boolean stop;            // not volatile\n    static void main(String[] a) throws Exception {\n        new Thread(() -> { stop = true; }).start();\n        while (!stop) { }\n        System.out.println(\"done\");\n    }\n}\n```",
+          "options": [
+            "done, always",
+            "Nothing: the loop may never observe the write, so the program can hang",
+            "Compile error: `stop` must be volatile",
+            "`NullPointerException`"
+          ],
+          "answerIndex": 1,
+          "explanation": "Without a happens-before edge the compiler and CPU may keep the read in a register. Marking the field `volatile` gives the visibility guarantee that makes the loop terminate.",
+          "difficulty": "hard",
+          "tags": ["jmm"]
+        },
+        {
+          "id": "q-deep-4",
+          "type": "mcq",
+          "prompt": "What does `-XX:+PrintCompilation` show?",
+          "options": [
+            "The source lines that take the longest to compile",
+            "Each JIT compilation and deoptimization, with tier and timings",
+            "The size of the class cache",
+            "The modules resolved at startup"
+          ],
+          "answerIndex": 1,
+          "explanation": "The log has one line per compilation: compile id, method, bytecode size, tier, and flags. A `%` marks on-stack replacement, and `made not entrant` means old code was deoptimized.",
+          "difficulty": "medium",
+          "tags": ["jit"]
+        },
+        {
+          "id": "q-deep-5",
+          "type": "scenario",
+          "prompt": "A container with `-Xmx2g` and a 3 GB limit gets killed with exit code 137 during a traffic spike. GC logs show no full collections. What is the most likely cause?",
+          "options": [
+            "The heap silently grew past its maximum",
+            "Native memory outside the heap (threads, metaspace, direct buffers) pushed the process past the cgroup limit",
+            "`System.exit` was called by the application",
+            "The class cache overflowed"
+          ],
+          "answerIndex": 1,
+          "explanation": "Exit code 137 is SIGKILL, usually the kernel OOM killer. The heap is capped, but thread stacks, metaspace, code cache, and direct buffers add to the container total, so reserve headroom above `-Xmx`.",
+          "difficulty": "hard",
+          "tags": ["gc", "containers"]
+        },
+        {
+          "id": "q-deep-6",
+          "type": "mcq",
+          "prompt": "Which tool records allocation and GC data inside the running JVM with low overhead?",
+          "options": [
+            "`jmap -histo`",
+            "Java Flight Recorder started with `jcmd ... JFR.start`",
+            "A `ThreadMXBean` dump",
+            "`jstat -class`"
+          ],
+          "answerIndex": 1,
+          "explanation": "JFR samples events such as allocations and GC pauses with bounded overhead and writes a `.jfr` file for later analysis. Heap histograms and dumps take longer and stop less of the system, but record much less.",
+          "difficulty": "medium",
+          "tags": ["jfr"]
+        },
+        {
+          "id": "q-deep-7",
+          "type": "mcq",
+          "prompt": "Why should virtual threads not be placed in a fixed-size pool?",
+          "options": [
+            "They are not thread-safe",
+            "A pool caps concurrency and prevents the scheduler from creating a thread per task, which is its design",
+            "A pool makes every task slower by a constant factor",
+            "Virtual threads cannot be submitted to an `ExecutorService`"
+          ],
+          "answerIndex": 1,
+          "explanation": "The scheduler multiplexes many virtual threads onto a few carriers. A fixed pool of virtual threads adds a queue in front of that scheduler and limits how many tasks can be in flight, without saving anything.",
+          "difficulty": "medium",
+          "tags": ["virtual-threads"]
+        },
+        {
+          "id": "q-deep-8",
+          "type": "code-output",
+          "prompt": "What does this print?\n```java\nmodule java.base { }\nSystem.out.println(String.class.getModule().isExported(\"java.lang\"));\n```",
+          "options": ["true", "false", "Compile error: `isExported` needs a second argument", "`IllegalAccessException`"],
+          "answerIndex": 0,
+          "explanation": "`java.base` exports `java.lang` to everyone, so the single-argument `isExported(String)` returns true. A package exported only to specific modules returns false for this overload.",
+          "difficulty": "medium",
+          "tags": ["jpms"]
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,700 @@
+{
+  "id": "deep",
+  "title": "Deep — How Angular Works Inside",
+  "level": 3,
+  "summary": "After this tier you can read the compiled output, reason about the injector tree and the signal graph, and explain why a change reaches the screen.",
+  "assumes": "You have shipped an Angular app and used signals, DI, routing, and the CLI daily.",
+  "modules": [
+    {
+      "id": "d1-renderer-and-template-internals",
+      "title": "The Ivy Renderer: Views, Instructions, and Dirty Marking",
+      "plainSummary": "Angular compiles each template into a JavaScript function. That function builds the DOM once and then updates only the values that changed.",
+      "analogy": "A view is a printed form with blanks. Creating the view prints the form and writes the labels. Updating it erases only the blanks that changed, not the whole page. Unlike paper, the form also remembers which blanks are out of date.",
+      "estimatedMinutes": 24,
+      "tags": ["ivy", "LView", "TView", "renderer", "internals"],
+      "explanation": [
+        {
+          "type": "p",
+          "text": "Ivy is Angular's compiler and runtime. For each component it produces a definition with a template function. The first run of that function creates DOM nodes and stores them in an `LView` (a logical view: the row of live instances for one component). Static data, such as element names and listener types, lives in a `TView` (a template view) that is shared by every instance of the component. That split is why ten thousand rows of one component do not cost ten thousand copies of the template metadata."
+        },
+        {
+          "type": "code",
+          "lang": "typescript",
+          "caption": "A template and the shape of its compiled function",
+          "code": "// Source template\n// <button (click)=\"bump()\">{{ count() }}</button>\n\n// Compiled shape (names shortened here; real output is in the build, not in your source)\nfunction Counter_Template(rf, ctx) {\n  if (rf & 1) {                       // create pass\n    elementStart(0, 'button', 0);\n    listener('click', () => ctx.bump());\n    text(2);\n    elementEnd();\n  }\n  if (rf & 2) {                       // update pass\n    advance(2);\n    textInterpolate1('', ctx.count(), '');\n  }\n}"
+        },
+        {
+          "type": "p",
+          "text": "The template function receives a render flags value. Pass 1 creates: it allocates slots, adds nodes, and registers listeners. Pass 2 updates: it seeks to a slot and writes a new value, and the runtime compares the new value with the old one before touching the DOM. This is why a template with 50 bindings in a component that did not change costs almost nothing: the component is never entered."
+        },
+        {
+          "type": "h",
+          "text": "Dirty marking"
+        },
+        {
+          "type": "p",
+          "text": "A view has flags. When a signal that a view reads changes, the consumer marks that view dirty and schedules a render. On the next pass Angular walks from the root toward the dirty views, skipping clean subtrees. `markForCheck()` sets the dirty flag on the view and its ancestors, which is what a check needs to reach it. A view that is destroyed is removed from the tree; it can no longer be checked or updated."
+        },
+        {
+          "type": "list",
+          "ordered": false,
+          "items": [
+            "Create pass runs once per instance. Update pass runs on every check of that instance.",
+            "Slot numbers are compile-time positions. A `@for` block allocates a block per item and reuses it when `track` identities match.",
+            "Component styles are attached per component definition and scoped with an attribute such as `_ngcontent-abc`.",
+            "Instruction names such as `ɵɵelementStart` are internal. Use them to read behaviour, not to write app code."
+          ]
+        },
+        {
+          "type": "callout",
+          "variant": "info",
+          "text": "You can inspect the compiled output: run `ng build` without deleting the temporary `.angular` folder, or open the browser bundle and search for your component's selector. The function names are mangled, but the `if (rf & 1)` / `if (rf & 2)` structure is easy to spot."
+        },
+        {
+          "type": "p",
+          "text": "`@defer` blocks compile into their own block definitions with a dependency function. The deferred content is not created until a trigger fires: `idle`, `viewport`, `interaction`, `hover`, `timer`, or a `when` condition. That means the code in a `@defer` block is not in the initial view at all, and its chunk downloads on demand."
+        }
+      ],
+      "diagram": {
+        "engine": "animated-svg",
+        "title": "Create pass versus update pass",
+        "caption": "One function, two passes: build nodes once, then write changed values only.",
+        "steps": [
+          {
+            "label": "Create",
+            "detail": "Pass 1 allocates LView slots, creates the button, and registers the click listener."
+          },
+          {
+            "label": "Mark dirty",
+            "detail": "`count` changes. The view that reads it is flagged dirty and a render is scheduled."
+          },
+          {
+            "label": "Update",
+            "detail": "Pass 2 seeks to the text slot, reads `count()`, and compares it with the stored value."
+          },
+          {
+            "label": "Write",
+            "detail": "Only the text node's data is replaced. The button element and listener are untouched."
+          }
+        ],
+        "staticFrame": "Create once → dirty mark → update pass → single text write."
+      },
+      "examples": [
+        {
+          "title": "A deferred block with an explicit trigger",
+          "lang": "html",
+          "caption": "The chart code leaves the initial bundle",
+          "code": "@defer (on viewport; prefetch on idle) {\n  <app-usage-chart [data]=\"series()\" />\n} @placeholder (minimum 200ms) {\n  <p>Chart loads when you scroll here…</p>\n} @loading (after 100ms; minimum 300ms) {\n  <p>Loading chart…</p>\n} @error {\n  <p>Chart failed to load.</p>\n}",
+          "explain": "`on viewport` starts the download when the placeholder enters the screen. `prefetch on idle` warms the chunk in the background, so the user rarely sees the loading state.",
+          "output": "A separate chunk appears in `dist`, and the chart renders after scrolling."
+        },
+        {
+          "title": "Why a mutation does not show",
+          "lang": "typescript",
+          "caption": "Same array, new contents, no signal write",
+          "code": "export class Broken {\n  rows: Row[] = [];\n\n  add(row: Row): void {\n    this.rows.push(row); // no signal, no reference change\n  }\n}\n\n// Correct with a signal\nexport class Fixed {\n  readonly rows = signal<Row[]>([]);\n\n  add(row: Row): void {\n    this.rows.update((list) => [...list, row]); // new reference, notifies consumers\n  }\n}",
+          "explain": "OnPush compares inputs by reference and trusts signals to announce writes. A push into an array is invisible to both, so the view never becomes dirty. With Zone.js and the eager strategy it seemed to work because every event checked everything.",
+          "output": "Broken renders nothing new; Fixed renders the row."
+        }
+      ],
+      "useCases": {
+        "good": [
+          "Diagnosing a missing update after an upgrade",
+          "Deciding where to place `@defer` boundaries",
+          "Reviewing a bundle for accidental eager imports"
+        ],
+        "avoid": [
+          {
+            "when": "You want to call Ivy instructions from application code",
+            "instead": "Public component and directive APIs",
+            "why": "Instruction names change between minor versions. They are not a public contract."
+          },
+          {
+            "when": "A component is small and changes on every keystroke",
+            "instead": "Leave it alone",
+            "why": "The update pass for a few bindings is cheaper than the abstraction you would add to avoid it."
+          }
+        ]
+      },
+      "alternatives": {
+        "baseline": "Angular Ivy",
+        "rows": [
+          {
+            "approach": "ViewEngine (Angular 8 and older)",
+            "pros": ["Historical only"],
+            "cons": ["Larger output", "No tree-shakable renderer", "Removed in Angular 13"],
+            "performance": "Worse",
+            "ecosystem": "Gone",
+            "bestFor": "Nothing today"
+          },
+          {
+            "approach": "React fiber",
+            "pros": ["Interruptible rendering", "Mature scheduler"],
+            "cons": ["Rerenders component functions", "No compile-time dependency graph"],
+            "performance": "Good with memoization",
+            "ecosystem": "Largest",
+            "bestFor": "UI with very dynamic trees"
+          },
+          {
+            "approach": "Svelte compiled DOM ops",
+            "pros": ["Very small runtime", "Direct DOM updates"],
+            "cons": ["Smaller ecosystem", "Less escape hatch for internals"],
+            "performance": "Excellent",
+            "ecosystem": "Growing",
+            "bestFor": "Sites where bundle size is critical"
+          }
+        ]
+      },
+      "references": [
+        { "title": "Angular compiler and Ivy", "url": "https://angular.dev/guide/compiler", "kind": "official" },
+        { "title": "Deferrable views", "url": "https://angular.dev/guide/defer", "kind": "official" },
+        { "title": "Angular source — render3", "url": "https://github.com/angular/angular/tree/main/packages/core/src/render3", "kind": "source" }
+      ],
+      "terminal": {
+        "welcome": "Inspect the build output. Type help for the command list.",
+        "cwd": { "linux": "~/projects/pulse", "windows": "C:\\Users\\learner\\projects\\pulse" },
+        "commands": [
+          {
+            "name": "Build and list chunks",
+            "linux": "ng build --stats-json && ls dist/pulse/browser",
+            "windows": "ng build --stats-json; Get-ChildItem dist\\pulse\\browser",
+            "output": "Application bundle generation complete. [3.102 seconds]\nchunk-CHART.js | 32.11 kB\nmain-XXXX.js | 198.02 kB\nstats.json | 412.55 kB"
+          },
+          {
+            "name": "Find your template function",
+            "linux": "grep -c \"rf & 1\" dist/pulse/browser/main-*.js",
+            "windows": "Select-String -Path dist\\pulse\\browser\\main-*.js -Pattern \"rf & 1\" | Measure-Object",
+            "output": "37"
+          },
+          {
+            "name": "Check the budget settings",
+            "linux": "grep -A6 budgets angular.json",
+            "windows": "Select-String -Path angular.json -Pattern budgets -Context 0,10",
+            "output": "\"budgets\": [\n  { \"type\": \"initial\", \"maximumWarning\": \"500kB\", \"maximumError\": \"1MB\" },\n  { \"type\": \"anyComponentStyle\", \"maximumWarning\": \"4kB\" }\n]"
+          }
+        ]
+      }
+    },
+    {
+      "id": "d2-di-injector-internals",
+      "title": "Inside Dependency Injection: Injector Trees and Providers",
+      "plainSummary": "An injector is a container of instances. Angular has a tree of them, and a request walks up until it finds a provider.",
+      "analogy": "The injector tree is a company org chart. A request starts with your desk, then your team, then the floor, then headquarters. Unlike a company, the answer is cached at the level that provided it, and every colleague on that floor gets the same answer.",
+      "estimatedMinutes": 23,
+      "tags": ["DI", "injector", "EnvironmentInjector", "tokens"],
+      "explanation": [
+        {
+          "type": "p",
+          "text": "There are two kinds of injector. An `EnvironmentInjector` (formerly module injector) is created for the root and for each lazy route or `createEnvironmentInjector` call. Element injectors are created per DOM element with directives on it. When code calls `inject(Token)`, the runtime first asks the current element injector and walks up the element tree, then asks the route environment injector, then the root. The first provider found wins, and its instance is cached there."
+        },
+        {
+          "type": "code",
+          "lang": "typescript",
+          "caption": "A tree-shakable provider with a factory",
+          "code": "import { InjectionToken, inject } from '@angular/core';\n\nexport const LOGGER = new InjectionToken<Logger>('logger', {\n  providedIn: 'root',\n  // The factory runs on first inject, not at import time.\n  factory: () => {\n    const config = inject(APP_CONFIG);\n    return config.debug ? new ConsoleLogger() : new NullLogger();\n  },\n});"
+        },
+        {
+          "type": "p",
+          "text": "A provider is a recipe, not an instance. The four forms are `useClass` (build this class), `useValue` (this object), `useFactory` (call this function), and `useExisting` (alias another token to one instance). With `providedIn: 'root'`, the recipe rides along with the class in the bundle and is tree-shaken when nobody injects it. That is why library authors prefer it over a module-level `providers` array."
+        },
+        {
+          "type": "list",
+          "ordered": false,
+          "items": [
+            "`useClass` with a different class is the standard seam for replacing a real service in a test.",
+            "`useExisting` shares one instance under two tokens; `useClass` would build two.",
+            "A component-level `providers` entry shadows a root provider for that subtree only.",
+            "`multi: true` collects several providers into one array, which is how interceptors and validators are registered."
+          ]
+        },
+        {
+          "type": "code",
+          "lang": "typescript",
+          "caption": "Multi providers collect a list",
+          "code": "export const EXTENSIONS = new InjectionToken<Extension[]>('extensions');\n\nproviders: [\n  { provide: EXTENSIONS, useClass: AuditExtension, multi: true },\n  { provide: EXTENSIONS, useClass: MetricsExtension, multi: true },\n],\n\n// Each reader gets both, in registration order.\nconst extensions = inject(EXTENSIONS);"
+        },
+        {
+          "type": "h",
+          "text": "Lifecycle and lazy services"
+        },
+        {
+          "type": "p",
+          "text": "An injector owns the instances it creates. When the root or a route injector is destroyed, Angular destroys those instances and runs cleanup registered with `DestroyRef.onDestroy`. That is why a route-scoped store resets when the user leaves. Angular 22 added `injectAsync` for services that are large and rarely used: the class is loaded with a dynamic import on first call, and `prefetch` can warm it during idle time."
+        },
+        {
+          "type": "callout",
+          "variant": "warning",
+          "text": "Call `inject()` only in a valid injection context: a constructor, a field initialiser, a provider factory, or a function run with `runInInjectionContext`. Inside a `setTimeout` callback it throws `NG0203`."
+        }
+      ],
+      "diagram": {
+        "engine": "animated-svg",
+        "title": "Resolving one token through the tree",
+        "caption": "The first provider on the path from the component to the root is the one that builds the instance.",
+        "steps": [
+          {
+            "label": "Element injector",
+            "detail": "A directive on the element provides `Formatter` with a custom class for this row."
+          },
+          {
+            "label": "Hit",
+            "detail": "The lookup finds the directive provider first, so the row gets the custom formatter, not the app default."
+          },
+          {
+            "label": "Cache",
+            "detail": "The instance is stored in that element injector and reused while the element lives."
+          },
+          {
+            "label": "Destroy",
+            "detail": "When the element is removed, the injector is destroyed and `DestroyRef` callbacks run."
+          }
+        ],
+        "staticFrame": "Lookup starts at the element and stops at the first provider found."
+      },
+      "examples": [
+        {
+          "title": "A scoped store that resets on navigation",
+          "lang": "typescript",
+          "caption": "Route providers give a fresh instance per visit",
+          "code": "// issue.routes.ts\nexport const ISSUE_ROUTES: Routes = [\n  {\n    path: '',\n    providers: [DraftStore], // new instance for this route\n    children: [\n      { path: '', loadComponent: () => import('./list').then((m) => m.List) },\n      { path: ':id', loadComponent: () => import('./detail').then((m) => m.Detail) },\n    ],\n  },\n];\n\n// draft-store.ts\n@Service()\nexport class DraftStore {\n  private readonly destroyRef = inject(DestroyRef);\n  readonly draft = signal<Draft | null>(null);\n\n  constructor() {\n    this.destroyRef.onDestroy(() => this.saveToSession());\n  }\n}",
+          "explain": "Both child routes share the same store while the user stays in the feature. Leaving the feature destroys it, and the pending draft is saved once.",
+          "output": "State resets on return, but the last draft is restored from session storage."
+        },
+        {
+          "title": "Load a heavy service on first use",
+          "lang": "typescript",
+          "caption": "injectAsync puts the class in its own chunk",
+          "code": "export class ExportButton {\n  private readonly exporter = injectAsync(() => import('./csv-exporter'), {\n    prefetch: onIdle,\n  });\n\n  async download(): Promise<void> {\n    const { CsvExporter } = await this.exporter();\n    await new CsvExporter().download(this.rows());\n  }\n}",
+          "explain": "The service must be auto-provided, for example with `@Service()`. The import is loaded during idle time, so the first click is usually instant.",
+          "output": "The exporter chunk is fetched separately from the main bundle."
+        }
+      ],
+      "useCases": {
+        "good": [
+          "Shared singletons such as an API client or a session",
+          "Per-route state that must reset",
+          "Swapping an implementation in tests"
+        ],
+        "avoid": [
+          {
+            "when": "A value is used by exactly one component and never shared",
+            "instead": "A local signal",
+            "why": "A provider adds a lookup and a lifetime to reason about for no reuse."
+          },
+          {
+            "when": "Two services inject each other",
+            "instead": "Move the shared part into a third service",
+            "why": "A dependency cycle cannot be built; Angular reports `NG0200`."
+          }
+        ]
+      },
+      "alternatives": {
+        "baseline": "Angular DI",
+        "rows": [
+          {
+            "approach": "Service locator (inject from a global)",
+            "pros": ["No constructor wiring"],
+            "cons": ["Hidden dependencies", "Hard to test", "No per-route scope"],
+            "performance": "Same",
+            "ecosystem": "Frowned on",
+            "bestFor": "Nothing you should ship"
+          },
+          {
+            "approach": "React context",
+            "pros": ["Built in", "Scoped to a subtree"],
+            "cons": ["Rerenders consumers", "No token interface or lazy service load"],
+            "performance": "Coarse",
+            "ecosystem": "Large",
+            "bestFor": "A few global values"
+          },
+          {
+            "approach": "InversifyJS",
+            "pros": ["Decorator-based DI outside Angular", "Interfaces and scopes"],
+            "cons": ["Extra library and setup", "No template integration"],
+            "performance": "Adequate",
+            "ecosystem": "Niche outside Node",
+            "bestFor": "Non-Angular TypeScript services"
+          }
+        ]
+      },
+      "references": [
+        { "title": "Angular DI in depth", "url": "https://angular.dev/guide/di/dependency-injection", "kind": "official" },
+        { "title": "Injection tokens", "url": "https://angular.dev/guide/di/dependency-injection-providers", "kind": "official" },
+        { "title": "injectAsync guide", "url": "https://angular.dev/guide/di/lazy-loading-services", "kind": "official" }
+      ],
+      "terminal": {
+        "welcome": "Inspect the injector setup. Type help for the command list.",
+        "cwd": { "linux": "~/projects/pulse", "windows": "C:\\Users\\learner\\projects\\pulse" },
+        "commands": [
+          {
+            "name": "List providers in the app config",
+            "linux": "cat src/app/app.config.ts",
+            "windows": "Get-Content src/app/app.config.ts",
+            "output": "import { ApplicationConfig, provideBrowserGlobalErrorListeners } from '@angular/core';\nimport { provideRouter } from '@angular/router';\nimport { provideHttpClient, withFetch } from '@angular/common/http';\n\nexport const appConfig: ApplicationConfig = {\n  providers: [\n    provideBrowserGlobalErrorListeners(),\n    provideRouter(routes),\n    provideHttpClient(withFetch()),\n  ],\n};"
+          },
+          {
+            "name": "Find every @Service class",
+            "linux": "grep -rn \"@Service\" src/app",
+            "windows": "Select-String -Path src\\app\\**\\*.ts -Pattern \"@Service\"",
+            "output": "src/app/issues/issue-store.ts:9:@Service()\nsrc/app/session.ts:7:@Service()"
+          },
+          {
+            "name": "Test a provider override",
+            "linux": "ng test --watch=false --include='**/issue-store*'",
+            "windows": "ng test --watch=false --include=\"**/issue-store*\"",
+            "output": " ✓ src/app/issues/issue-store.spec.ts (4 tests) 21ms"
+          }
+        ]
+      }
+    },
+    {
+      "id": "d3-compiler-build-and-rendering",
+      "title": "The Compiler, the Build, and Server Rendering",
+      "plainSummary": "Angular compiles templates into JavaScript at build time. The build also decides which code downloads first, whether the page is prerendered, and how fast the first screen appears.",
+      "analogy": "The build is a printing press. It typesets the page (compiles templates), splits it into sections (code splitting), and can print the first page in advance (prerender). Unlike a press, it also leaves a small script that makes the printed page interactive.",
+      "estimatedMinutes": 25,
+      "tags": ["compiler", "AOT", "SSR", "hydration", "build"],
+      "explanation": [
+        {
+          "type": "p",
+          "text": "`ng build` runs three stages. First, `ngtsc` (the Angular TypeScript compiler) type-checks templates with the TypeScript type checker and emits partly compiled output: template metadata is kept in a form the linker can finish, which is what lets libraries ship without a matching runtime. Second, the linker completes the component definitions. Third, the bundler (`@angular/build` on top of esbuild and Vite) tree-shakes, minifies, and splits the code into chunks."
+        },
+        {
+          "type": "p",
+          "text": "Ahead-of-time compilation is the default. Templates are checked at build time, so a binding to a missing property is a build error, not a runtime surprise. `strictTemplates` in `tsconfig.json` makes that check strict: it checks input types, output handler shapes, and `@for` item types."
+        },
+        {
+          "type": "code",
+          "lang": "json",
+          "caption": "Template type checking in tsconfig.json",
+          "code": "{\n  \"angularCompilerOptions\": {\n    \"strictTemplates\": true,\n    \"strictInjectionParameters\": true,\n    \"strictInputAccessModifiers\": true,\n    \"extendedDiagnostics\": { \"defaultCategory\": \"warning\" }\n  }\n}"
+        },
+        {
+          "type": "h",
+          "text": "Server rendering and hydration"
+        },
+        {
+          "type": "p",
+          "text": "Angular can render a route on the server, send the HTML, and then bring it to life in the browser. That is server-side rendering (SSR). Hydration is the step that reuses the server HTML instead of throwing it away and rebuilding: it walks the existing DOM, matches it against the component tree, and attaches listeners. Incremental hydration extends this to `@defer` blocks with `hydrate on`: the block stays server-rendered but inert until it is visible or the user interacts."
+        },
+        {
+          "type": "code",
+          "lang": "typescript",
+          "caption": "Client hydration and a prerendered route",
+          "code": "// app.config.ts\nimport { provideClientHydration, withEventReplay, withIncrementalHydration } from '@angular/platform-browser';\n\nexport const appConfig: ApplicationConfig = {\n  providers: [\n    provideClientHydration(withEventReplay(), withIncrementalHydration()),\n  ],\n};\n\n// app.routes.server.ts — render mode per route\nexport const serverRoutes: ServerRoute[] = [\n  { path: '', renderMode: RenderMode.Prerender },\n  { path: 'issues/:id', renderMode: RenderMode.Server },\n  { path: 'admin/**', renderMode: RenderMode.Client },\n];"
+        },
+        {
+          "type": "list",
+          "ordered": false,
+          "items": [
+            "`withEventReplay()` queues user clicks that happen before hydration finishes and replays them, so a fast click is not lost.",
+            "Guard browser-only APIs: `window`, `localStorage`, and `IntersectionObserver` do not exist on the server. Use `afterNextRender` or check `isPlatformBrowser`.",
+            "Prerender the marketing pages and render the personal pages on the server. `RenderMode.Client` is still available for screens that must not be rendered twice.",
+            "Budgets fail the build before a regression ships. Set them slightly above today's numbers."
+          ]
+        },
+        {
+          "type": "callout",
+          "variant": "warning",
+          "text": "An SSR app that reads `localStorage` in a component constructor fails on the server with `ReferenceError: localStorage is not defined`. In Angular 22, dev mode prints a hydration mismatch report that names the component where the server HTML and the client tree disagree."
+        }
+      ],
+      "diagram": {
+        "engine": "animated-svg",
+        "title": "From template to first paint",
+        "caption": "Compile, bundle, render on the server, then hydrate in the browser.",
+        "steps": [
+          {
+            "label": "Compile",
+            "detail": "ngtsc checks each template against its component class and emits partly compiled output."
+          },
+          {
+            "label": "Bundle",
+            "detail": "esbuild tree-shakes unused code, splits lazy route chunks, and hashes file names."
+          },
+          {
+            "label": "Server render",
+            "detail": "Node renders the requested route to HTML. The response includes the app shell and the rendered content."
+          },
+          {
+            "label": "Hydrate",
+            "detail": "The browser downloads the JS, reuses the existing DOM, attaches listeners, and takes over updates."
+          }
+        ],
+        "staticFrame": "Template checked → chunks emitted → HTML sent → DOM hydrated."
+      },
+      "examples": [
+        {
+          "title": "Keep a chart out of server rendering",
+          "lang": "typescript",
+          "caption": "A browser API behind a render hook",
+          "code": "export class UsageChart {\n  private readonly host = viewChild.required<ElementRef<HTMLElement>>('host');\n\n  constructor() {\n    // Only runs in the browser, after the first render.\n    afterNextRender(() => {\n      const chart = new Chart(this.host().nativeElement, { type: 'line', data: this.data() });\n      inject(DestroyRef).onDestroy(() => chart.destroy());\n    });\n  }\n}",
+          "explain": "The chart library needs a canvas and a measured box. Running it in `afterNextRender` avoids both the server crash and a hydration mismatch.",
+          "output": "Server HTML contains the empty container; the chart draws after hydration."
+        },
+        {
+          "title": "Fail the build on a heavy page",
+          "lang": "json",
+          "caption": "Budgets in angular.json",
+          "code": "{\n  \"budgets\": [\n    { \"type\": \"initial\", \"maximumWarning\": \"400kB\", \"maximumError\": \"500kB\" },\n    { \"type\": \"anyComponentStyle\", \"maximumWarning\": \"6kB\", \"maximumError\": \"10kB\" },\n    { \"type\": \"bundle\", \"name\": \"main\", \"maximumWarning\": \"300kB\" }\n  ]\n}",
+          "explain": "A budget turns a slow bundle into a build failure. Set the warning just above the current size so a new import shows up in review.",
+          "output": "Exceeding the limit prints an error and exits with a non-zero code."
+        }
+      ],
+      "useCases": {
+        "good": [
+          "Public pages that need a fast first paint",
+          "Apps that must be indexable by search engines",
+          "Keeping the initial bundle small with route and defer chunks"
+        ],
+        "avoid": [
+          {
+            "when": "The whole app is behind a login and renders from live data",
+            "instead": "A client-only app",
+            "why": "Server rendering adds infrastructure for a first screen that nobody sees."
+          },
+          {
+            "when": "Your team cannot run a Node server or a prerender step",
+            "instead": "Static hosting with client rendering",
+            "why": "SSR needs a runtime; a static host serves files only."
+          }
+        ]
+      },
+      "alternatives": {
+        "baseline": "Angular SSR with hydration",
+        "rows": [
+          {
+            "approach": "Angular CSR (client only)",
+            "pros": ["Simplest deployment", "No Node runtime"],
+            "cons": ["Blank first paint", "Weaker SEO"],
+            "performance": "Slower first contentful paint",
+            "ecosystem": "Standard static hosting",
+            "bestFor": "Dashboards behind a login"
+          },
+          {
+            "approach": "Angular Universal (older SSR)",
+            "pros": ["Historical"],
+            "cons": ["Full re-render in the browser", "No event replay", "Replaced by hydration"],
+            "performance": "Worse than hydration",
+            "ecosystem": "Deprecated",
+            "bestFor": "Nothing new"
+          },
+          {
+            "approach": "Next.js SSR",
+            "pros": ["Mature SSR and caching", "Large community"],
+            "cons": ["React only", "Server and client code split needs care"],
+            "performance": "Comparable",
+            "ecosystem": "Very large",
+            "bestFor": "React teams that want SSR by default"
+          }
+        ]
+      },
+      "references": [
+        { "title": "Angular compiler guide", "url": "https://angular.dev/guide/compiler", "kind": "official" },
+        { "title": "Server-side rendering", "url": "https://angular.dev/guide/ssr", "kind": "official" },
+        { "title": "Hydration", "url": "https://angular.dev/guide/hydration", "kind": "official" },
+        { "title": "Build configuration", "url": "https://angular.dev/reference/configs/workspace-config", "kind": "official" }
+      ],
+      "terminal": {
+        "welcome": "Build and check the output. Type help for the command list.",
+        "cwd": { "linux": "~/projects/pulse", "windows": "C:\\Users\\learner\\projects\\pulse" },
+        "commands": [
+          {
+            "name": "Production build with budgets",
+            "linux": "ng build --configuration production",
+            "windows": "ng build --configuration production",
+            "output": "Application bundle generation complete. [4.882 seconds]\nInitial total | 412.08 kB\nLazy chunk files | 3\nOutput location: dist/pulse"
+          },
+          {
+            "name": "Add server rendering",
+            "linux": "ng add @angular/ssr",
+            "windows": "ng add @angular/ssr",
+            "output": "CREATE src/server.ts (1428 bytes)\nCREATE src/app/app.config.server.ts (358 bytes)\nUPDATE angular.json\n✔ Server rendering installed"
+          },
+          {
+            "name": "Run the SSR server",
+            "linux": "npm run serve:ssr:pulse",
+            "windows": "npm run serve:ssr:pulse",
+            "output": "Node Express server listening on http://localhost:4000"
+          }
+        ]
+      }
+    },
+    {
+      "id": "d4-signals-internals",
+      "title": "Inside the Signal Graph",
+      "plainSummary": "A signal is a small node in a graph. Computed values and views are consumers that remember which nodes they read. A write marks consumers dirty; a read pulls a fresh value.",
+      "analogy": "The signal graph is a spreadsheet with a dependency map. Each cell knows who reads it, so an edit flags only those cells. Unlike a spreadsheet, nothing recalculates until someone reads the value.",
+      "estimatedMinutes": 24,
+      "tags": ["signals", "reactivity", "graph", "scheduling"],
+      "explanation": [
+        {
+          "type": "p",
+          "text": "Every signal is a node with a value, a version number, and lists of producers and consumers. A computed is a producer and a consumer at once: it reads other nodes and other nodes read it. While a computed runs, the runtime records every signal read and adds itself as a consumer of each. When a source changes, the runtime walks the consumer list, marks each node dirty, and pushes views into the render queue. This is a push-pull graph: invalidation is pushed, and recomputation is pulled by the reader."
+        },
+        {
+          "type": "code",
+          "lang": "typescript",
+          "caption": "The same logic written as a graph",
+          "code": "const price = signal(100);\nconst quantity = signal(2);\n\nconst net = computed(() => price() * quantity());\nconst gross = computed(() => net() * 1.19);\n\n// price.set(120) marks net dirty. gross stays dirty but uncomputed\n// until something reads gross(). One read, one calculation.",
+          "output": "Two writes and one read cost one recomputation of net and one of gross."
+        },
+        {
+          "type": "p",
+          "text": "Three rules follow from the design. First, computing is lazy, so an unread computed costs nothing. Second, a computed caches by identity by default: if the new result is `===` the old one, consumers are not notified. That is why `signal<Item[]>([])` with an equal array reference does not trigger an update, and why immutability matters. Third, a write during a computation is illegal, because it would make the graph order-dependent."
+        },
+        {
+          "type": "list",
+          "ordered": false,
+          "items": [
+            "Custom equality: `computed(fn, { equal: (a, b) => a.id === b.id })` suppresses updates when the identity is unchanged.",
+            "`untracked(() => other())` reads a signal without registering a dependency.",
+            "`effect` runs after render on a microtask. It is not a tool for deriving state.",
+            "A view is a consumer. When its dirty flag is set, the scheduler queues one render pass, then checks the marked views."
+          ]
+        },
+        {
+          "type": "h",
+          "text": "Async signals"
+        },
+        {
+          "type": "p",
+          "text": "`resource()` is a signal whose value arrives later. It adds states: idle, loading, reloading, resolved, error. Internally it tracks a request id, so only the last loader can write the value, and it exposes `status()` so a template can show a spinner without a second boolean. Angular 22 made these APIs stable; `linkedSignal` covers the common case where a writable value must follow a source but still accept local edits."
+        },
+        {
+          "type": "code",
+          "lang": "typescript",
+          "caption": "Choosing the right tool for derived state",
+          "code": "// Derived, never written by the user\nreadonly total = computed(() => this.items().reduce((sum, i) => sum + i.price, 0));\n\n// Follows a source, but the user may override it\nreadonly pageSize = linkedSignal({\n  source: () => this.filter(),\n  computation: () => 20,\n});\n\n// Side effect, not state\nconstructor() {\n  effect(() => localStorage.setItem('filter', JSON.stringify(this.filter())));\n}",
+          "explain": "Using `effect` to copy one signal into another creates two sources of truth and a render pass of delay. `computed` and `linkedSignal` keep one.",
+          "output": "The template always reads one value per concern."
+        },
+        {
+          "type": "callout",
+          "variant": "warning",
+          "text": "Do not read a signal inside an async callback inside a `computed`. The dependency is recorded against nothing useful, and the computed will not update. Make the async value its own resource or signal first."
+        }
+      ],
+      "diagram": {
+        "engine": "animated-svg",
+        "title": "Push invalidation, pull computation",
+        "caption": "A write marks consumers dirty; the value is recalculated only when something reads it.",
+        "steps": [
+          {
+            "label": "Write",
+            "detail": "`price.set(120)` bumps the version of the price node and walks its consumer list."
+          },
+          {
+            "label": "Propagate",
+            "detail": "`net` is marked dirty. Its consumers, including `gross`, are marked dirty too, without running any function."
+          },
+          {
+            "label": "Read",
+            "detail": "The template reads `gross()`. It sees a dirty input, so it asks `net` for a fresh value first."
+          },
+          {
+            "label": "Compare",
+            "detail": "Each computed compares the new result with the old one. Equal results stop the update, and the DOM is untouched."
+          }
+        ],
+        "staticFrame": "Write → mark dirty → pull on read → identity check → maybe no DOM write."
+      },
+      "examples": [
+        {
+          "title": "A debounced search that stays reactive",
+          "lang": "typescript",
+          "caption": "Two signals and one timer, no subscription",
+          "code": "export class SearchBox {\n  readonly typing = signal('');\n  readonly settled = signal('');\n\n  constructor() {\n    let timer: ReturnType<typeof setTimeout> | undefined;\n    const destroyRef = inject(DestroyRef);\n\n    effect(() => {\n      const value = this.typing();\n      clearTimeout(timer);\n      timer = setTimeout(() => this.settled.set(value), 250);\n    });\n    destroyRef.onDestroy(() => clearTimeout(timer));\n  }\n}",
+          "explain": "Debouncing is a side effect over time, so the timer belongs in an effect. The template reads `settled`, a plain signal, and the timer is cleared when the component is destroyed.",
+          "output": "One update 250 ms after typing stops."
+        },
+        {
+          "title": "Stop an unwanted dependency",
+          "lang": "typescript",
+          "caption": "untracked reads without subscribing",
+          "code": "readonly total = computed(() => {\n  const sum = this.items().reduce((acc, item) => acc + item.price, 0);\n  // Read the locale without making it a dependency:\n  // the total must recalculate only when items change.\n  const locale = untracked(() => this.locale());\n  return sum.toLocaleString(locale);\n});",
+          "explain": "`items` is a dependency, so a new item recalculates the total. `locale` is read but not tracked, so a locale change alone does not recalculate. That is only safe when the locale is fixed for the session; otherwise keep it tracked.",
+          "output": "The total updates on item changes and is formatted in the current locale."
+        }
+      ],
+      "useCases": {
+        "good": [
+          "Large derived views where recomputation must be avoided",
+          "Caching expensive parsing behind a signal",
+          "Understanding why an update did or did not reach the DOM"
+        ],
+        "avoid": [
+          {
+            "when": "You want to mirror a signal into another signal with an effect",
+            "instead": "`computed` or `linkedSignal`",
+            "why": "Effects run after render, so the mirror is one frame behind and can loop."
+          },
+          {
+            "when": "You need to observe a sequence of values",
+            "instead": "An observable",
+            "why": "Signals hold the current value only; intermediate values are not queued."
+          }
+        ]
+      },
+      "alternatives": {
+        "baseline": "Angular signals",
+        "rows": [
+          {
+            "approach": "RxJS BehaviorSubject",
+            "pros": ["Ordered event stream", "Rich operators"],
+            "cons": ["Subscriptions to clean up", "No lazy pull, every emission runs subscribers"],
+            "performance": "Good, pushes eagerly",
+            "ecosystem": "Mature",
+            "bestFor": "Event pipelines and retries"
+          },
+          {
+            "approach": "Preact signals",
+            "pros": ["Same push-pull model", "Small package"],
+            "cons": ["Angular integration is not first-class", "Different scheduling rules"],
+            "performance": "Excellent",
+            "ecosystem": "Small",
+            "bestFor": "Non-Angular front ends"
+          },
+          {
+            "approach": "MobX",
+            "pros": ["Proxy-based observables", "Automatic tracking"],
+            "cons": ["More magic, harder to debug", "Reaction order is implicit"],
+            "performance": "Good",
+            "ecosystem": "Niche in Angular",
+            "bestFor": "Complex client state outside Angular"
+          }
+        ]
+      },
+      "references": [
+        { "title": "Angular signals guide", "url": "https://angular.dev/guide/signals", "kind": "official" },
+        { "title": "Effects guide", "url": "https://angular.dev/guide/signals/effects", "kind": "official" },
+        { "title": "Resource API", "url": "https://angular.dev/guide/signals/resource", "kind": "official" },
+        { "title": "Angular source — primitives/signals", "url": "https://github.com/angular/angular/tree/main/packages/core/primitives/signals", "kind": "source" }
+      ],
+      "terminal": {
+        "welcome": "Check signal usage in the sample app. Type help for the command list.",
+        "cwd": { "linux": "~/projects/pulse", "windows": "C:\\Users\\learner\\projects\\pulse" },
+        "commands": [
+          {
+            "name": "Count computed values",
+            "linux": "grep -rn \"computed(\" src/app | wc -l",
+            "windows": "(Select-String -Path src\\app\\**\\*.ts -Pattern \"computed\\(\" | Measure-Object).Count",
+            "output": "14"
+          },
+          {
+            "name": "Find effects, which should be rare",
+            "linux": "grep -rn \"effect(\" src/app",
+            "windows": "Select-String -Path src\\app\\**\\*.ts -Pattern \"effect\\(\"",
+            "output": "src/app/settings.ts:22:    effect(() => localStorage.setItem('theme', this.theme()));"
+          },
+          {
+            "name": "Rebuild after a signal change",
+            "linux": "ng serve",
+            "windows": "ng serve",
+            "output": "Application bundle generation complete. [0.842 seconds]\nWatch mode enabled. Watching for file changes..."
+          }
+        ]
+      }
+    }
+  ]
+}

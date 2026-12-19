@@ -1,0 +1,291 @@
+{
+  "meta": {
+    "topic": "Microservices Observability and Logging",
+    "slug": "observability"
+  },
+  "levels": [
+    {
+      "id": "junior",
+      "title": "Junior",
+      "summary": "Expected to explain signals, levels, JSON fields, and reading a waterfall in plain words, with one honest example each.",
+      "qa": [
+        {
+          "q": "What are the three signals and one question each answers?",
+          "a": "Logs: what happened. Metrics: how much/how often. Traces: where time/failure sat in a chain."
+        },
+        {
+          "q": "INFO vs WARN vs ERROR?",
+          "a": "INFO normal events. WARN odd but handled (retry succeeded). ERROR a step failed."
+        },
+        {
+          "q": "Why stdout in containers?",
+          "a": "Platform collects stdout; container files vanish on restart."
+        },
+        {
+          "q": "Name five JSON log fields you always emit.",
+          "a": "time, level, service/version, trace_id, domain ids (order/user) plus outcome/duration."
+        },
+        {
+          "q": "Counter vs gauge example?",
+          "a": "Counter total errors (only up). Gauge queue depth (up/down)."
+        },
+        {
+          "q": "What is a span and a trace?",
+          "a": "Span one timed step. Trace tree of spans for one request."
+        },
+        {
+          "q": "What does p95 mean?",
+          "a": "95% of observations were faster than this value."
+        },
+        {
+          "q": "Biggest logging sin?",
+          "a": "Logging secrets/PII. Redact at source."
+        },
+        {
+          "q": "How do logs from 3 services join?",
+          "a": "Shared trace_id field filtered in the store."
+        },
+        {
+          "q": "Text vs JSON logs trade-off?",
+          "a": "Text human-friendly, hard to filter. JSON filterable, needs field discipline."
+        }
+      ],
+      "challenges": [
+        {
+          "title": "Instrument one endpoint with JSON logs",
+          "statement": "Add structured logs with trace_id, outcome, duration to a hello/orders endpoint in your language. Run 10 requests and grep by trace_id.",
+          "hints": [
+            "Pick a logger with JSON handler.",
+            "Keep a flat core field set; copy ids from request context."
+          ],
+          "solution": "Shared fields on every line; one query returns the whole request story across services.",
+          "lang": "text",
+          "complexity": "About 45 min. Skill: structured logging and trace ids."
+        },
+        {
+          "title": "Read a waterfall",
+          "statement": "Given a trace export, name the owner of latency and the failing span. List spans by duration, mark ERROR spans, sum gaps (waiting).",
+          "hints": [
+            "Longest bar owns budget; gaps mean waiting."
+          ],
+          "solution": "Correct hop named with ms evidence; first fix target stated.",
+          "lang": "text",
+          "complexity": "About 30 min. Skill: trace reading."
+        }
+      ],
+      "systemDesign": [
+        {
+          "prompt": "Logs for a 2-service demo",
+          "talkingPoints": [
+            "stdout vs file; text vs JSON; retention 1 day; where trace_id lives.",
+            "stdout JSON to console/file with shared fields; no store needed yet."
+          ]
+        },
+        {
+          "prompt": "First dashboard",
+          "talkingPoints": [
+            "Pick error ratio, p95, rate, saturation queue; one burn alert.",
+            "RED metrics plus burn alert linked to a log query."
+          ]
+        }
+      ],
+      "redFlags": [
+        "Says observability means buying a dashboard",
+        "Logs secrets to debug auth",
+        "Alerts on CPU only at 3 a.m."
+      ],
+      "proTips": [
+        "Say which signal answers which question before naming tools",
+        "Give a field-level example, not slogans"
+      ]
+    },
+    {
+      "id": "mid",
+      "title": "Mid-level",
+      "summary": "Expected to run pipelines, compare Loki vs OpenSearch, configure OpenTelemetry and sampling, and choose a stack by context with numbers.",
+      "qa": [
+        {
+          "q": "Loki vs OpenSearch in one line each?",
+          "a": "Loki labels-only index, cheap at scale, label-led queries. OpenSearch full-text inverted index, fast free search/aggregations, heavy RAM."
+        },
+        {
+          "q": "Where do sampling decisions belong?",
+          "a": "Collector (tail) for traces; per-type policy for logs. Audit never sampled."
+        },
+        {
+          "q": "What does the OTel collector buy you?",
+          "a": "Backend/sampling swap by config. Apps emit OTLP once."
+        },
+        {
+          "q": "Head vs tail sampling?",
+          "a": "Head decides at start (cheap, blind). Tail buffers whole traces, keeps errors/slow (memory cost)."
+        },
+        {
+          "q": "Fluent Bit vs app direct ship?",
+          "a": "Agent/collector enriches (k8s meta) and buffers off the app path."
+        },
+        {
+          "q": "Give your context choice for a 40 GB/day label-led team.",
+          "a": "Grafana stack: Prometheus + Loki + Tempo, OTel in apps, tail sampling, 7d hot logs."
+        },
+        {
+          "q": "What breaks if a service drops traceparent?",
+          "a": "Chain splits; correlation and waterfalls fail downstream."
+        },
+        {
+          "q": "Exemplar benefit in an incident?",
+          "a": "Alert datapoint links to exact failing trace in one click."
+        },
+        {
+          "q": "Debug logs in prod cost what?",
+          "a": "Storage/index cost and PII risk; sample or disable."
+        },
+        {
+          "q": "Retention tiers example?",
+          "a": "Logs 7d hot/30d warm; metrics 15s 2w + 5m months; audit cold locked years."
+        }
+      ],
+      "challenges": [
+        {
+          "title": "Stand up Loki + Tempo locally",
+          "statement": "Run collector, Loki, Tempo, Prometheus via compose. Ship one service end to end and link log trace_id to its trace.",
+          "hints": [
+            "Derived fields turn log trace_id into trace links."
+          ],
+          "solution": "Log line opens its trace; metric alert opens exemplar trace.",
+          "lang": "text",
+          "complexity": "About 2 h. Skill: pipelines and correlation."
+        },
+        {
+          "title": "Tail sampling policy drill",
+          "statement": "Configure collector: keep errors 100%, slow over 500ms 100%, baseline 5%. Prove with counters after injecting errors and slow calls.",
+          "hints": [
+            "A string-attribute policy can keep a tenant path."
+          ],
+          "solution": "Error traces all present; baseline near 5%.",
+          "lang": "text",
+          "complexity": "About 90 min. Skill: sampling."
+        }
+      ],
+      "systemDesign": [
+        {
+          "prompt": "Choose stack for scale-up",
+          "talkingPoints": [
+            "Volume 10x, team 8, queries label-led, bill hurts.",
+            "Keep OTel; flip exporters; field contract stays; note revisit trigger. Managed then Loki/Tempo/Prometheus with no app code change."
+          ]
+        },
+        {
+          "prompt": "Analytics-heavy platform",
+          "talkingPoints": [
+            "Data team runs free-text and aggregations daily.",
+            "OpenSearch for logs, Tempo traces, Prometheus metrics; cardinality guardrails."
+          ]
+        }
+      ],
+      "redFlags": [
+        "Picks a stack by fashion with no volume/query numbers",
+        "Head-samples 1% and loses every error trace",
+        "Labels metrics by user id"
+      ],
+      "proTips": [
+        "Quote GB/day and query style before naming a vendor",
+        "State the revisit trigger (10x volume, first audit)"
+      ]
+    },
+    {
+      "id": "senior",
+      "title": "Senior / Staff",
+      "summary": "Expected to design correlation, cardinality governance, privacy, and incident systems, and to defend cost choices with trade-offs.",
+      "qa": [
+        {
+          "q": "How do you govern cardinality across 100 teams?",
+          "a": "Label allowlist in platform lint/CI, recording rules, chargeback by series count, alerts on top series."
+        },
+        {
+          "q": "Audit vs debug sampling policy difference?",
+          "a": "Audit never sampled, append-only locked. Debug sampled by value."
+        },
+        {
+          "q": "Design redaction that survives new services?",
+          "a": "Default-deny field names, collector scrub processor, canary secrets in CI, access roles."
+        },
+        {
+          "q": "Collector down / Tempo slow: app behaviour?",
+          "a": "Queue with timeout, shed debug first, never block user path."
+        },
+        {
+          "q": "When is APM SaaS the right senior call?",
+          "a": "Small estate, no platform staff, support worth per-GB price; exit via OTel kept."
+        },
+        {
+          "q": "Exemplars at high cardinality service?",
+          "a": "Sample exemplars, cap label sets, only exemplar on key histograms."
+        },
+        {
+          "q": "MTTR levers senior owns?",
+          "a": "Correlation links from alerts, runbook first page, drill cadence, verify queries."
+        },
+        {
+          "q": "Retention answering GDPR deletion in logs?",
+          "a": "Crypto-shredding per-user keys or purge jobs by id; audit cold retention balanced with law."
+        },
+        {
+          "q": "Cost incident: log bill triples overnight. First moves?",
+          "a": "Top talkers by service/GB, kill debug leak, check new label, tier retention."
+        },
+        {
+          "q": "Choose for edge fleet with poor links?",
+          "a": "Local spool (Fluent Bit), store-and-forward, compressed batches, local tail-sample."
+        }
+      ],
+      "challenges": [
+        {
+          "title": "Cardinality incident game day",
+          "statement": "Inject a user_id label in staging. Detect and quantify series growth, remove the label, add a recording rule and CI allowlist.",
+          "hints": [
+            "Per-user analytics move to log body fields."
+          ],
+          "solution": "Series back to baseline; guardrail blocks recurrence in CI.",
+          "lang": "text",
+          "complexity": "About 3 h. Skill: cost governance."
+        },
+        {
+          "title": "Privacy redaction audit",
+          "statement": "Plant canary secrets/PII across services. Prove scrubbing at source and collector, fix masks, rerun until zero hits.",
+          "hints": [
+            "Authorization header and SQL params are classic leaks."
+          ],
+          "solution": "Zero canary hits in indexes; CI gate merged.",
+          "lang": "text",
+          "complexity": "About 2.5 h. Skill: privacy engineering."
+        }
+      ],
+      "systemDesign": [
+        {
+          "prompt": "Observability platform for 50 services",
+          "talkingPoints": [
+            "OTel defaults, shared fields, collector per cluster, Loki/Tempo base, OpenSearch opt-in, APM opt-in with guardrails.",
+            "Golden path stack with context tiers and chargeback by volume/series."
+          ]
+        },
+        {
+          "prompt": "Regulated logging architecture",
+          "talkingPoints": [
+            "Audit store hash-chained and locked; debug JSON sampled; roles split; retention per class.",
+            "Two pipelines, one app emit contract, different stores."
+          ]
+        }
+      ],
+      "redFlags": [
+        "One hot retention tier for everything",
+        "Telemetry can block user requests",
+        "No deletion story for personal data in logs"
+      ],
+      "proTips": [
+        "Name the bill driver before the tool",
+        "Show the shed order under load: debug first, errors last"
+      ]
+    }
+  ]
+}

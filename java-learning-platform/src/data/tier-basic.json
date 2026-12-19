@@ -1,0 +1,645 @@
+{
+  "id": "basic",
+  "title": "Basic — Java 8 Foundations and the First Modern Steps",
+  "level": 1,
+  "summary": "After this tier you can read ordinary Java 8 code and write Java 17/25 code that replaces the old patterns.",
+  "assumes": "You have written some code in another language, or you know Java 8 syntax from an older project.",
+  "modules": [
+    {
+      "id": "b1-lambdas-and-functional-interfaces",
+      "title": "Lambdas and Functional Interfaces",
+      "plainSummary": "A lambda is a short way to pass a piece of code to another method. Java 8 added them so you can stop writing anonymous classes for every small callback.",
+      "analogy": "A lambda is a sticky note with one instruction on it. You hand the note to a method, and that method decides when to run it. The comparison stops at naming: unlike a note, a lambda can capture values from the code around it.",
+      "estimatedMinutes": 16,
+      "tags": ["java8", "lambda", "core"],
+      "explanation": [
+        {
+          "type": "p",
+          "text": "Before Java 8, passing behaviour meant writing an anonymous inner class. A single-line comparison became six lines of boilerplate. Java 8 introduced the lambda expression, a compact way to create an instance of a functional interface (an interface with exactly one abstract method)."
+        },
+        {
+          "type": "code",
+          "lang": "java",
+          "caption": "The same sorting rule in Java 7 and Java 8 style",
+          "code": "// Java 7: anonymous class\nnames.sort(new Comparator<String>() {\n    @Override\n    public int compare(String a, String b) {\n        return a.length() - b.length();\n    }\n});\n\n// Java 8+: lambda\nnames.sort((a, b) -> a.length() - b.length());"
+        },
+        {
+          "type": "analogy",
+          "text": "A lambda is a sticky note with one instruction on it. You hand it to a method such as sort, and sort decides when to run it. The note cannot keep state by itself, but the lambda can capture a variable from the surrounding method."
+        },
+        { "type": "h", "text": "Functional interfaces you already use" },
+        {
+          "type": "p",
+          "text": "The JDK ships a small set of functional interfaces in `java.util.function`. Each one describes a shape of function, and the compiler uses the target type to decide which one a lambda implements."
+        },
+        {
+          "type": "list",
+          "ordered": false,
+          "items": [
+            "`Function<T,R>` takes one value and returns one value.",
+            "`Predicate<T>` takes one value and returns a boolean.",
+            "`Consumer<T>` takes one value and returns nothing.",
+            "`Supplier<T>` takes nothing and returns a value.",
+            "`BiFunction<T,U,R>` takes two values and returns one."
+          ]
+        },
+        {
+          "type": "code",
+          "lang": "bash",
+          "caption": "Install a JDK 25 and check what you have",
+          "linux": "sudo apt install -y openjdk-25-jdk\njava -version",
+          "windows": "winget install --id Microsoft.OpenJDK.25 -e\njava -version"
+        },
+        {
+          "type": "p",
+          "text": "The compiler does not create a new class file for every lambda. Since Java 8 it emits an `invokedynamic` call site, and the JVM links the lambda to a generated method at run time. That keeps the bytecode small and lets the runtime choose a strategy."
+        },
+        {
+          "type": "callout",
+          "variant": "warning",
+          "text": "A lambda can only capture effectively final local variables. If you reassign the variable after the lambda is created, the code will not compile. Copy the value first when you need a snapshot."
+        }
+      ],
+      "diagram": {
+        "engine": "animated-svg",
+        "title": "From lambda source to a running call site",
+        "caption": "The lambda becomes an invokedynamic call site; the JVM links it to a generated method only when the code first runs.",
+        "steps": [
+          { "label": "Source", "detail": "javac sees a lambda where a functional interface is expected." },
+          { "label": "Desugar", "detail": "The body becomes a private synthetic method; the call site becomes invokedynamic." },
+          { "label": "Link", "detail": "On first execution the JVM links the call site through LambdaMetafactory." },
+          { "label": "Invoke", "detail": "Later calls reuse the linked target and run the synthetic method directly." }
+        ],
+        "staticFrame": "Source → desugared method → invokedynamic call site → generated lambda class → call."
+      },
+      "examples": [
+        {
+          "title": "Try-with-resources and a lambda in one method",
+          "lang": "java",
+          "explain": "The lambda closes over an already-open writer. Because the writer is effectively final, the compiler accepts the capture.",
+          "code": "void writeAll(Path path, List<String> lines) throws IOException {\n    try (var out = Files.newBufferedWriter(path)) {\n        lines.forEach(line -> {\n            try {\n                out.write(line);\n                out.newLine();\n            } catch (IOException e) {\n                throw new UncheckedIOException(e);\n            }\n        });\n    }\n}",
+          "output": "Writes every line to the file and closes the writer even when a write fails."
+        }
+      ],
+      "terminal": {
+        "welcome": "Check your JDK and run a small lambda example. Type help for the command list.",
+        "cwd": { "linux": "~/java-lab", "windows": "C:\\Users\\learner\\java-lab" },
+        "commands": [
+          {
+            "name": "java -version",
+            "description": "Print the JDK version that java will use.",
+            "linux": "java -version",
+            "windows": "java -version",
+            "output": "openjdk version \"25.0.1\" 2025-10-21 LTS\nOpenJDK Runtime Environment (build 25.0.1+8-LTS)\nOpenJDK 64-Bit Server VM (build 25.0.1+8-LTS, mixed mode)"
+          },
+          {
+            "name": "javac --version",
+            "description": "Print the compiler version.",
+            "linux": "javac --version",
+            "windows": "javac --version",
+            "output": "javac 25.0.1"
+          },
+          {
+            "name": "javac Hello.java",
+            "description": "Compile a single source file into a class file.",
+            "linux": "javac Hello.java",
+            "windows": "javac Hello.java",
+            "output": "(no output: Hello.class is written next to the source)"
+          },
+          {
+            "name": "java Hello",
+            "description": "Run the compiled class.",
+            "linux": "java Hello",
+            "windows": "java Hello",
+            "output": "Hello from Java 25"
+          }
+        ]
+      },
+      "useCases": {
+        "good": [
+          "Callback-heavy APIs such as listeners and stream pipelines",
+          "Small rules passed into a library method (comparators, filters)",
+          "Replacing anonymous classes that only implement one method"
+        ],
+        "avoid": [
+          {
+            "when": "The body is long or contains several statements",
+            "instead": "A private method plus a method reference",
+            "why": "A multi-line lambda hides control flow and is harder to test in isolation."
+          },
+          {
+            "when": "You need identity, equality, or a meaningful toString",
+            "instead": "A named class or a record implementing the interface",
+            "why": "Lambda classes are generated at run time and have no useful name in stack traces."
+          }
+        ]
+      },
+      "alternatives": {
+        "baseline": "Java lambdas",
+        "rows": [
+          {
+            "approach": "Anonymous inner class (Java 7)",
+            "pros": ["Works on old runtimes", "Can hold fields and multiple methods"],
+            "cons": ["Verbose", "Creates one class file per use", "Captures this implicitly"],
+            "performance": "Allocation per instance; JIT can still inline the call",
+            "ecosystem": "Legacy code only",
+            "bestFor": "Codebases pinned to Java 7"
+          },
+          {
+            "approach": "Method reference (Java 8)",
+            "pros": ["Shortest form", "Names an existing method", "Reads as the operation itself"],
+            "cons": ["Only works when the signature matches exactly", "Harder to debug than an inlined lambda body"],
+            "performance": "Same call-site machinery as a lambda",
+            "ecosystem": "Idiomatic modern Java",
+            "bestFor": "Delegating to an existing method"
+          },
+          {
+            "approach": "Kotlin function types",
+            "pros": ["No functional interface needed", "Better inference"],
+            "cons": ["Different language and runtime", "Interop needs SAM conversion"],
+            "performance": "Comparable on the JVM",
+            "ecosystem": "Android and mixed JVM teams",
+            "bestFor": "New JVM projects that already chose Kotlin"
+          }
+        ]
+      },
+      "references": [
+        { "title": "JEP 126: Lambda Expressions for the Java Programming Language", "url": "https://openjdk.org/jeps/126", "kind": "spec" },
+        { "title": "Package java.util.function", "url": "https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/function/package-summary.html", "kind": "official" },
+        { "title": "Dev.java: Lambda Expressions", "url": "https://dev.java/learn/lambdas/", "kind": "official" }
+      ]
+    },
+    {
+      "id": "b2-streams-and-optional",
+      "title": "Streams, Collectors, and Optional",
+      "plainSummary": "A stream moves values through a pipeline of steps without storing them in between. Optional is a small box that says a value may be missing, so callers cannot forget the empty case.",
+      "analogy": "A stream is a factory line: each station changes the item and passes it on. Optional is a parcel that may be empty, and you must open it before you use what is inside. The factory line stops if you touch it twice, because a stream can only be consumed once.",
+      "estimatedMinutes": 18,
+      "tags": ["java8", "stream", "optional", "core"],
+      "explanation": [
+        {
+          "type": "p",
+          "text": "Java 8 added the Stream API to describe bulk operations on collections. A stream has three parts: a source, zero or more intermediate operations such as `filter` and `map`, and one terminal operation such as `collect` or `forEach`. Intermediate operations are lazy, so nothing runs until a terminal operation is called."
+        },
+        {
+          "type": "code",
+          "lang": "java",
+          "caption": "Group orders by customer and sum the totals",
+          "code": "Map<String, Integer> totals = orders.stream()\n    .filter(o -> o.total() > 0)\n    .collect(Collectors.groupingBy(\n        Order::customer,\n        Collectors.summingInt(Order::total)));"
+        },
+        {
+          "type": "analogy",
+          "text": "A stream is a factory line: each station changes the item and passes it on. A terminal operation switches the line on. The comparison stops at reuse — a real line can run twice, a stream cannot."
+        },
+        { "type": "h", "text": "Optional is a return type, not a field type" },
+        {
+          "type": "p",
+          "text": "`Optional<T>` makes absence explicit in a method signature. Use it for return values where a result may be missing. Do not use it for fields, method parameters, or collection elements: those already have an empty state, and `Optional` adds an allocation and a layer of wrapping."
+        },
+        {
+          "type": "code",
+          "lang": "java",
+          "caption": "Optional with a default value and a mapping step",
+          "code": "String city = findCustomer(id)\n    .map(Customer::city)\n    .filter(c -> !c.isBlank())\n    .orElse(\"unknown\");"
+        },
+        {
+          "type": "list",
+          "ordered": false,
+          "items": [
+            "`orElse` always evaluates its argument; `orElseGet` only calls the supplier when empty.",
+            "`map` wraps the result in Optional; `flatMap` expects you to return an Optional already.",
+            "`stream()` on an Optional turns it into a zero-or-one element stream, which is useful at the end of a pipeline."
+          ]
+        },
+        {
+          "type": "code",
+          "lang": "bash",
+          "caption": "Run a single-file Java 11+ program without a build tool",
+          "linux": "java Orders.java",
+          "windows": "java Orders.java"
+        },
+        {
+          "type": "callout",
+          "variant": "warning",
+          "text": "Never call `Optional.get()` without a check. It throws `NoSuchElementException`, which defeats the purpose of the type. Prefer `orElseThrow` with a message that explains what was missing."
+        },
+        {
+          "type": "p",
+          "text": "Java 16 added `Stream.toList()`, a shorter alternative to `collect(Collectors.toList())`. The returned list is unmodifiable. Java 24 finalised stream gatherers, which let you write custom intermediate operations for windows and folds that the built-in operations cannot express."
+        }
+      ],
+      "diagram": {
+        "engine": "animated-svg",
+        "title": "A stream pipeline runs only when a terminal operation is called",
+        "caption": "Intermediate operations build a plan. The terminal operation pulls elements through the whole plan, one element at a time.",
+        "steps": [
+          { "label": "Source", "detail": "orders.stream() reads the collection lazily; no work has happened yet." },
+          { "label": "Build plan", "detail": "filter and map add stages to a pipeline description." },
+          { "label": "Terminal", "detail": "collect requests a result, so the pipeline starts pulling elements." },
+          { "label": "Per element", "detail": "Each element visits every stage in order, which is why short-circuiting works." },
+          { "label": "Finish", "detail": "The collector builds the final map and the stream is marked consumed." }
+        ],
+        "staticFrame": "source → filter → map → collector, with a note that elements flow one at a time."
+      },
+      "examples": [
+        {
+          "title": "Two collectors in one pass with teeing (Java 12+)",
+          "lang": "java",
+          "explain": "teeing runs two downstream collectors over the same elements and merges their results, so the list is traversed once.",
+          "code": "record Stats(long count, int total) {}\n\nStats stats = orders.stream().collect(Collectors.teeing(\n    Collectors.counting(),\n    Collectors.summingInt(Order::total),\n    Stats::new));",
+          "output": "Stats[count=3, total=120]"
+        }
+      ],
+      "terminal": {
+        "welcome": "Compile and run a stream example. Type help to see the command list.",
+        "cwd": { "linux": "~/java-lab", "windows": "C:\\Users\\learner\\java-lab" },
+        "commands": [
+          {
+            "name": "java Streams.java",
+            "description": "Run a single-file program that groups and totals orders.",
+            "linux": "java Streams.java",
+            "windows": "java Streams.java",
+            "output": "ada=2\nlinus=1",
+            "note": "Single-file source launch needs Java 11 or newer."
+          },
+          {
+            "name": "javac -Xlint:all Streams.java",
+            "description": "Compile with every lint warning enabled.",
+            "linux": "javac -Xlint:all Streams.java",
+            "windows": "javac -Xlint:all Streams.java",
+            "output": "(no output: no warnings)"
+          },
+          {
+            "name": "java -cp . Streams",
+            "description": "Run the compiled class with the current folder on the classpath.",
+            "linux": "java -cp . Streams",
+            "windows": "java -cp . Streams",
+            "output": "ada=2\nlinus=1"
+          }
+        ]
+      },
+      "useCases": {
+        "good": [
+          "Filtering and transforming collections in a readable chain",
+          "Grouping, counting, and summing with collectors",
+          "Returning an optional result from a lookup method"
+        ],
+        "avoid": [
+          {
+            "when": "The loop has side effects or complex control flow",
+            "instead": "A plain for loop",
+            "why": "Streams express data transformation, not imperative steps; break and continue have no clean equivalent."
+          },
+          {
+            "when": "The collection is tiny or on a hot path",
+            "instead": "A simple loop",
+            "why": "A stream adds object allocation and lambda dispatch that a loop avoids."
+          }
+        ]
+      },
+      "alternatives": {
+        "baseline": "Java Streams",
+        "rows": [
+          {
+            "approach": "For loops",
+            "pros": ["No allocation", "Easy early exit", "Straightforward debugging"],
+            "cons": ["More code for grouping and joining", "Mutable accumulators leak into the surrounding scope"],
+            "performance": "Fastest for small or index-based work",
+            "ecosystem": "Universal",
+            "bestFor": "Hot paths and imperative logic"
+          },
+          {
+            "approach": "Eclipse Collections / Guava",
+            "pros": ["Rich primitives support", "Mature collectors", "Works on Java 8"],
+            "cons": ["Extra dependency", "Different API to learn"],
+            "performance": "Often better for primitive-heavy data",
+            "ecosystem": "Large enterprises",
+            "bestFor": "Codebases that already depend on them"
+          }
+        ]
+      },
+      "references": [
+        { "title": "Package java.util.stream", "url": "https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/package-summary.html", "kind": "official" },
+        { "title": "JEP 461: Stream Gatherers", "url": "https://openjdk.org/jeps/461", "kind": "spec" },
+        { "title": "Dev.java: The Stream API", "url": "https://dev.java/learn/api/streams/", "kind": "official" }
+      ]
+    },
+    {
+      "id": "b3-modules-var-and-http-client",
+      "title": "Java 9–11: Modules, var, and the New HTTP Client",
+      "plainSummary": "Java 9 to 11 added a module system, local variable type inference, a modern HTTP client, and small string helpers. These are the first changes you meet when you leave Java 8 behind.",
+      "analogy": "The module system is a building with locked floors: each floor declares what it exports and what it needs. The analogy stops at services, because modules are checked when the program starts, not when you request something.",
+      "estimatedMinutes": 20,
+      "tags": ["java9", "java11", "modules", "http"],
+      "explanation": [
+        {
+          "type": "p",
+          "text": "Java 9 introduced the Java Platform Module System (JPMS). A module is a named group of packages with a `module-info.java` file that says what it exports and what it requires. The JDK itself was split into modules, which is why `javac` and `java` can start with a smaller image."
+        },
+        {
+          "type": "code",
+          "lang": "java",
+          "caption": "module-info.java for a small service",
+          "code": "module com.example.orders {\n    requires java.net.http;\n    requires java.logging;\n    exports com.example.orders.api;\n}"
+        },
+        {
+          "type": "analogy",
+          "text": "A module is a locked floor in a building. It lists which doors open to the lobby and which floors it needs. The comparison stops at versioning: modules do not solve version conflicts the way a package manager does."
+        },
+        { "type": "h", "text": "var is local inference, not dynamic typing" },
+        {
+          "type": "p",
+          "text": "Java 10 added `var`. The compiler infers the type from the initialiser, and the variable still has one fixed type. `var` works for local variables, loop variables, and try-with-resources. It does not work for fields, method parameters, or return types."
+        },
+        {
+          "type": "code",
+          "lang": "java",
+          "caption": "Readable var use and one place to avoid it",
+          "code": "var clients = new ArrayList<HttpClient>(); // ArrayList<HttpClient>\nvar deadline = Instant.now().plusSeconds(30); // Instant\n\n// Avoid: the reader cannot see the type from the right-hand side.\nvar result = service.process(input);"
+        },
+        { "type": "h", "text": "HttpClient replaces HttpURLConnection" },
+        {
+          "type": "p",
+          "text": "Java 11 made `java.net.http.HttpClient` final. It supports HTTP/2, asynchronous calls with `CompletableFuture`, and a synchronous API. It replaces `HttpURLConnection`, which is still present but awkward for timeouts and request bodies."
+        },
+        {
+          "type": "code",
+          "lang": "java",
+          "caption": "A request with a timeout",
+          "code": "var client = HttpClient.newBuilder()\n    .connectTimeout(Duration.ofSeconds(5))\n    .build();\n\nvar request = HttpRequest.newBuilder(URI.create(\"https://example.com/health\"))\n    .timeout(Duration.ofSeconds(2))\n    .GET()\n    .build();\n\nHttpResponse<String> response = client.send(request, HttpResponse.BodyHandlers.ofString());"
+        },
+        {
+          "type": "code",
+          "lang": "bash",
+          "caption": "Compile a modular project and run it",
+          "linux": "javac -d out --module-source-path src $(find src -name '*.java')\njava --module-path out -m com.example.orders/com.example.orders.Main",
+          "windows": "javac -d out --module-source-path src (Get-ChildItem -Recurse src -Filter *.java)\njava --module-path out -m com.example.orders/com.example.orders.Main"
+        },
+        {
+          "type": "callout",
+          "variant": "info",
+          "text": "You do not need modules to use Java 11 or 25. Put code on the classpath and it still works. Modules matter when you want strong encapsulation, a smaller runtime image with jlink, or clean dependency boundaries."
+        }
+      ],
+      "diagram": {
+        "engine": "animated-svg",
+        "title": "How the module path changes resolution",
+        "caption": "The module graph is resolved at startup, before main runs. A missing requires fails the launch instead of throwing a ClassNotFoundException later.",
+        "steps": [
+          { "label": "Root module", "detail": "java -m names the module to run; that module is the root." },
+          { "label": "Resolve", "detail": "The launcher reads each module-info and follows requires edges." },
+          { "label": "Link", "detail": "Only reachable modules are linked into the boot layer." },
+          { "label": "Run", "detail": "Exported packages are readable; internal packages stay hidden." }
+        ],
+        "staticFrame": "root module → requires graph → boot layer → exported packages."
+      },
+      "examples": [
+        {
+          "title": "String helpers added in Java 11",
+          "lang": "java",
+          "explain": "These methods remove most hand-written utility code for trimming and blank checks.",
+          "code": "String raw = \"  line one \\n line two  \";\nboolean blank = raw.isBlank();\nString trimmed = raw.strip();\nList<String> lines = raw.lines().toList();\nString bar = \"-\".repeat(10);",
+          "output": "blank=false, trimmed=\"line one \\n line two\", lines=[line one ,  line two], bar=----------"
+        }
+      ],
+      "terminal": {
+        "welcome": "Inspect modules in your JDK and run a single-file program.",
+        "cwd": { "linux": "~/java-lab", "windows": "C:\\Users\\learner\\java-lab" },
+        "commands": [
+          {
+            "name": "java --list-modules",
+            "description": "List every module in the running JDK.",
+            "linux": "java --list-modules | head -n 5",
+            "windows": "java --list-modules | Select-Object -First 5",
+            "output": "java.base@25.0.1\njava.compiler@25.0.1\njava.datatransfer@25.0.1\njava.desktop@25.0.1\njava.instrument@25.0.1"
+          },
+          {
+            "name": "java --describe-module java.net.http",
+            "description": "Show what a module exports and requires.",
+            "linux": "java --describe-module java.net.http",
+            "windows": "java --describe-module java.net.http",
+            "output": "java.net.http@25.0.1\nrequires java.base mandated\nexports java.net.http\nuses java.net.http.HttpClient$Builder"
+          },
+          {
+            "name": "JAVA_HOME check",
+            "description": "Show which JDK the shell will compile with.",
+            "linux": "echo $JAVA_HOME",
+            "windows": "$env:JAVA_HOME",
+            "output": "/usr/lib/jvm/java-25-openjdk-amd64",
+            "note": "Windows PowerShell prints the same path style: C:\\Program Files\\Microsoft\\jdk-25"
+          }
+        ]
+      },
+      "useCases": {
+        "good": [
+          "New libraries that need a stable public API surface",
+          "Applications that ship a custom runtime image with jlink",
+          "Services that call HTTP APIs and need timeouts and HTTP/2"
+        ],
+        "avoid": [
+          {
+            "when": "A small classpath application with no library boundary",
+            "instead": "Stay on the classpath",
+            "why": "A module-info adds build steps and reflection caveats for little benefit."
+          },
+          {
+            "when": "Dependencies still rely on deep reflection into the JDK",
+            "instead": "Upgrade the dependency or use --add-opens temporarily",
+            "why": "Strong encapsulation in Java 17 blocks those reflective accesses by default."
+          }
+        ]
+      },
+      "alternatives": {
+        "baseline": "JPMS modules",
+        "rows": [
+          {
+            "approach": "Classpath (pre-Java 9)",
+            "pros": ["No module-info", "Every library works", "Simplest build"],
+            "cons": ["No encapsulation", "Split packages go unnoticed", "Runtime image includes the whole JDK"],
+            "performance": "Same JIT performance; slower startup with a full JDK image",
+            "ecosystem": "Most libraries still support it",
+            "bestFor": "Applications and most services"
+          },
+          {
+            "approach": "OSGi bundles",
+            "pros": ["Dynamic module lifecycle", "Versioned dependencies"],
+            "cons": ["Steep learning curve", "Class loader complexity"],
+            "performance": "Extra class loader overhead",
+            "ecosystem": "Eclipse, IoT gateways",
+            "bestFor": "Plug-in platforms that reload code at run time"
+          }
+        ]
+      },
+      "references": [
+        { "title": "JEP 261: Module System", "url": "https://openjdk.org/jeps/261", "kind": "spec" },
+        { "title": "JEP 286: Local-Variable Type Inference", "url": "https://openjdk.org/jeps/286", "kind": "spec" },
+        { "title": "JEP 321: HTTP Client", "url": "https://openjdk.org/jeps/321", "kind": "spec" },
+        { "title": "Dev.java: Modules", "url": "https://dev.java/learn/modules/", "kind": "official" }
+      ]
+    },
+    {
+      "id": "b4-switch-text-blocks-records",
+      "title": "Java 12–17: Switch Expressions, Text Blocks, Records, and Sealed Types",
+      "plainSummary": "Java 12 to 17 changed how you write everyday code. Switch can return a value, multi-line strings no longer need escaping, records remove getter boilerplate, and sealed types close a hierarchy.",
+      "analogy": "A record is a labelled shipping box: the label lists the contents, and the box cannot quietly gain extra items. The comparison stops at behaviour, because a record can still have methods.",
+      "estimatedMinutes": 22,
+      "tags": ["java17", "records", "sealed", "switch"],
+      "explanation": [
+        {
+          "type": "p",
+          "text": "Java 14 finalised switch expressions. A switch can now produce a value with an arrow form, and `yield` returns a value from a block. The arrow form does not fall through, which removes a whole class of bugs."
+        },
+        {
+          "type": "code",
+          "lang": "java",
+          "caption": "A switch expression with no fall-through",
+          "code": "int days = switch (month) {\n    case JANUARY, MARCH, MAY, JULY, AUGUST, OCTOBER, DECEMBER -> 31;\n    case APRIL, JUNE, SEPTEMBER, NOVEMBER -> 30;\n    case FEBRUARY -> Year.isLeap(year) ? 29 : 28;\n};"
+        },
+        {
+          "type": "analogy",
+          "text": "A record is a labelled shipping box. The label lists exactly what is inside, and the box cannot quietly gain extra items. The comparison stops at methods: a record can still have behaviour, it just cannot add more fields."
+        },
+        { "type": "h", "text": "Text blocks and records landed together in Java 15/16" },
+        {
+          "type": "p",
+          "text": "A text block starts with three quotes and a newline. It keeps newlines and indentation, and it strips the incidental indentation shared by every line. Java 15 finalised text blocks; Java 16 finalised records."
+        },
+        {
+          "type": "code",
+          "lang": "java",
+          "caption": "A text block and a record with validation",
+          "code": "String json = \"\"\"\n        {\"id\": 42, \"status\": \"paid\"}\n        \"\"\";\n\npublic record Payment(long id, long amountCents) {\n    public Payment {\n        if (amountCents < 0) {\n            throw new IllegalArgumentException(\"amount must be positive\");\n        }\n    }\n}"
+        },
+        {
+          "type": "p",
+          "text": "Records generate a canonical constructor, accessors, `equals`, `hashCode`, and `toString`. They are shallowly immutable: you cannot reassign a component, but a referenced list can still change. Copy mutable inputs in a compact constructor when that matters."
+        },
+        {
+          "type": "p",
+          "text": "Sealed interfaces and classes, final in Java 17, let you name the permitted subtypes. The compiler can then check that a switch covers every case. Together, records and sealed types make algebraic data types practical in Java."
+        },
+        {
+          "type": "code",
+          "lang": "java",
+          "caption": "A sealed result type",
+          "code": "public sealed interface Result<T> permits Ok, Err {}\nrecord Ok<T>(T value) implements Result<T> {}\nrecord Err<T>(String message) implements Result<T> {}\n\nstatic <T> T unwrap(Result<T> result) {\n    return switch (result) {\n        case Ok<T> ok -> ok.value();\n        case Err<T> err -> throw new IllegalStateException(err.message());\n    };\n}"
+        },
+        {
+          "type": "code",
+          "lang": "bash",
+          "caption": "Compile for a specific release so newer APIs cannot slip in",
+          "linux": "javac --release 17 -d out src/main/java/com/example/*.java",
+          "windows": "javac --release 17 -d out src/main/java/com/example/*.java",
+          "note": "Run this on JDK 25 to prove the code still compiles for Java 17."
+        },
+        {
+          "type": "callout",
+          "variant": "warning",
+          "text": "A record's accessor is named after the component (`id()`), not `getId()`. Frameworks that expect bean-style getters, such as older JPA or some JSON libraries, may need configuration before they accept records."
+        }
+      ],
+      "diagram": {
+        "engine": "animated-svg",
+        "title": "How a sealed hierarchy enables an exhaustive switch",
+        "caption": "Sealing publishes the complete set of subtypes, so the compiler can reject a switch that misses one.",
+        "steps": [
+          { "label": "Declare", "detail": "The sealed interface lists its permitted subtypes." },
+          { "label": "Close", "detail": "Any other subtype is a compile error, in this module or another one." },
+          { "label": "Match", "detail": "A switch over the interface knows every possible case." },
+          { "label": "Check", "detail": "javac reports an error when a case is missing, with no default needed." }
+        ],
+        "staticFrame": "sealed interface → permitted records → exhaustive switch → compiler check."
+      },
+      "examples": [
+        {
+          "title": "A record with a defensive copy",
+          "lang": "java",
+          "explain": "The compact constructor normalises and copies the list so callers cannot mutate the record's state later.",
+          "code": "public record Basket(List<String> items) {\n    public Basket {\n        items = List.copyOf(items);\n    }\n}",
+          "output": "new Basket(mutableList).items() is an unmodifiable copy."
+        }
+      ],
+      "terminal": {
+        "welcome": "Compile and run a records example, then inspect the generated members.",
+        "cwd": { "linux": "~/java-lab", "windows": "C:\\Users\\learner\\java-lab" },
+        "commands": [
+          {
+            "name": "javac --release 17 Payment.java",
+            "description": "Compile the example for the Java 17 language level.",
+            "linux": "javac --release 17 Payment.java",
+            "windows": "javac --release 17 Payment.java",
+            "output": "(no output: Payment.class and Payment$1.class are written)"
+          },
+          {
+            "name": "java Payment",
+            "description": "Run the example and print the record.",
+            "linux": "java Payment",
+            "windows": "java Payment",
+            "output": "Payment[id=42, amountCents=1999]"
+          },
+          {
+            "name": "javap Payment",
+            "description": "Show the members the compiler generated for the record.",
+            "linux": "javap Payment",
+            "windows": "javap Payment",
+            "output": "public final class Payment extends java.lang.Record {\n  public Payment(long, long);\n  public java.lang.String toString();\n  public final int hashCode();\n  public final boolean equals(java.lang.Object);\n  public long id();\n  public long amountCents();\n}"
+          }
+        ]
+      },
+      "useCases": {
+        "good": [
+          "DTOs and API responses that carry data and no behaviour",
+          "Result and event types in a sealed hierarchy",
+          "Replacing nested if/else chains with an exhaustive switch"
+        ],
+        "avoid": [
+          {
+            "when": "The type needs a mutable lifecycle or many optional fields",
+            "instead": "A class with a builder",
+            "why": "Records are shallowly immutable and fixed-shape; builders handle optional and evolving fields better."
+          },
+          {
+            "when": "A framework requires JavaBean getters and a no-arg constructor",
+            "instead": "A plain class or framework-specific configuration",
+            "why": "Records do not have those members, and adding them defeats the purpose."
+          }
+        ]
+      },
+      "alternatives": {
+        "baseline": "Records and sealed types",
+        "rows": [
+          {
+            "approach": "Plain classes with getters (Java 8 style)",
+            "pros": ["Works with every framework", "Mutable when needed"],
+            "cons": ["Hundreds of lines of boilerplate", "equals/hashCode bugs", "No exhaustiveness check"],
+            "performance": "Similar; a record may be slightly smaller because fields are final",
+            "ecosystem": "Universal",
+            "bestFor": "Frameworks that need bean conventions"
+          },
+          {
+            "approach": "Lombok @Value",
+            "pros": ["Same boilerplate removal on Java 8", "Works with old toolchains"],
+            "cons": ["Annotation processor dependency", "IDE and build plugin setup", "Debugger sees generated code"],
+            "performance": "Same as hand-written code",
+            "ecosystem": "Wide, mostly legacy",
+            "bestFor": "Teams stuck on Java 8 or 11"
+          },
+          {
+            "approach": "Kotlin data classes",
+            "pros": ["Copy and destructuring built in", "Null safety"],
+            "cons": ["Different language", "Interop friction with Java records"],
+            "performance": "Comparable",
+            "ecosystem": "Android and mixed JVM teams",
+            "bestFor": "Kotlin-first codebases"
+          }
+        ]
+      },
+      "references": [
+        { "title": "JEP 395: Records", "url": "https://openjdk.org/jeps/395", "kind": "spec" },
+        { "title": "JEP 409: Sealed Classes", "url": "https://openjdk.org/jeps/409", "kind": "spec" },
+        { "title": "JEP 378: Text Blocks", "url": "https://openjdk.org/jeps/378", "kind": "spec" },
+        { "title": "JEP 361: Switch Expressions", "url": "https://openjdk.org/jeps/361", "kind": "spec" }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,370 @@
+{
+  "meta": {
+    "topic": "Rust",
+    "slug": "rust"
+  },
+  "levels": [
+    {
+      "id": "junior",
+      "title": "Junior",
+      "summary": "0–2 years of Rust. Expects solid ownership reasoning and no fear of Result.",
+      "qa": [
+        {
+          "q": "What is the difference between String and &str?",
+          "a": "String owns a growable heap buffer; &str is a borrowed view into UTF-8 bytes owned by someone else. Take &str in parameters so both work, and return String when the callee creates the data.",
+          "tags": [
+            "types"
+          ]
+        },
+        {
+          "q": "Explain the three ownership rules.",
+          "a": "Each value has one owner; there is exactly one owner at a time; when the owner goes out of scope the value is dropped. Copy types sidestep this by duplicating bits instead of transferring ownership.",
+          "tags": [
+            "ownership"
+          ]
+        },
+        {
+          "q": "When would you use Option instead of Result?",
+          "a": "Option for absence with no explanation: a missing key, an empty iterator. Result when the caller needs to know why it failed. Option<T> can be converted with ok_or when a reason becomes necessary.",
+          "tags": [
+            "errors"
+          ]
+        },
+        {
+          "q": "What does clone do, and when is it the wrong answer?",
+          "a": "clone duplicates the value, allocating for heap types. It is wrong when a borrow would do — a shared &str or &[T] parameter avoids the copy entirely, and hot paths notice the difference.",
+          "tags": [
+            "ownership",
+            "performance"
+          ]
+        },
+        {
+          "q": "What is the difference between mut and a mutable binding?",
+          "a": "`let mut x` lets you reassign x or take &mut x. It does not make the value shared-mutable across threads; that requires interior mutability such as Mutex or RefCell.",
+          "tags": [
+            "borrowing"
+          ]
+        },
+        {
+          "q": "Why does indexing a Vec with [] panic?",
+          "a": "Index panics on out-of-bounds because the alternative would be reading adjacent memory. Use get() when absence is possible and handle the Option; reserve [] for cases where the bound is proven nearby.",
+          "tags": [
+            "collections"
+          ]
+        },
+        {
+          "q": "What does the ? operator require of the function it appears in?",
+          "a": "The function must return a type implementing FromResidual for the residual — in practice Result or Option. The error type must be convertible from the inner error via From.",
+          "tags": [
+            "errors"
+          ]
+        },
+        {
+          "q": "How do you iterate a collection while mutating elements?",
+          "a": "Use iter_mut: `for item in &mut items`. You cannot take a second mutable borrow of the collection inside the loop, so collect indices or restructure if you need to add or remove elements.",
+          "tags": [
+            "borrowing"
+          ]
+        }
+      ],
+      "challenges": [
+        {
+          "title": "Count unique words without allocating per word",
+          "statement": "Given a &str, return the number of distinct words ignoring case. Words are whitespace-separated. Do not lower-case the whole input.",
+          "hints": [
+            "A HashSet<&str> borrows the input; you need a way to compare case-insensitively.",
+            "to_ascii_lowercase allocates, which is what the problem asks you to avoid for the input at least.",
+            "Sorting a Vec<&str> and comparing adjacent entries avoids hashing allocations but changes complexity."
+          ],
+          "solution": "use std::collections::HashSet;\n\npub fn unique_words(text: &str) -> usize {\n    let mut seen = HashSet::new();\n    for word in text.split_whitespace() {\n        // Allocates per word, but never copies the whole input.\n        seen.insert(word.to_ascii_lowercase());\n    }\n    seen.len()\n}",
+          "lang": "rust",
+          "complexity": "Time O(n) over the input, space O(w) for the distinct words. The per-word allocation is the honest cost of case folding without a custom hasher."
+        },
+        {
+          "title": "Deduplicate a vector while preserving first-seen order",
+          "statement": "Write fn dedupe(&[&str]) -> Vec<&str> that keeps the first occurrence of each value in order.",
+          "hints": [
+            "A HashSet of seen values plus a Vec of kept values.",
+            "Do not sort: sorting destroys the required order.",
+            "The returned Vec borrows the input, which is why the signature uses &str not String."
+          ],
+          "solution": "use std::collections::HashSet;\n\npub fn dedupe<'a>(items: &[&'a str]) -> Vec<&'a str> {\n    let mut seen = HashSet::with_capacity(items.len());\n    items\n        .iter()\n        .filter(|item| seen.insert(**item))\n        .copied()\n        .collect()\n}",
+          "lang": "rust",
+          "complexity": "Time O(n), space O(n) for the seen set. filter with insert works because insert returns false for duplicates."
+        }
+      ],
+      "systemDesign": [
+        {
+          "prompt": "Design a CLI that reads 10 GB of logs from stdin on a 2 GB machine.",
+          "talkingPoints": [
+            "Stream with BufRead lines instead of reading the file into memory.",
+            "Borrow fields from each line rather than allocating a struct per record.",
+            "Write results incrementally; never accumulate all records.",
+            "Bound any per-key aggregation map, or spill to disk."
+          ]
+        },
+        {
+          "prompt": "When would you choose Rust over Go for a new service?",
+          "talkingPoints": [
+            "Tail latency matters and GC pauses are unacceptable.",
+            "You need zero-copy parsing or precise memory layout.",
+            "You are already linking native libraries.",
+            "Conversely: team familiarity and iteration speed often favour Go."
+          ]
+        }
+      ],
+      "redFlags": [
+        "Reaches for clone() on every borrow error without explaining why",
+        "Cannot distinguish Option from Result",
+        "Believes unsafe disables the borrow checker"
+      ],
+      "proTips": [
+        "Say out loud what the compiler accepts and why; interviewers are testing whether you reason about ownership or just pattern-match errors.",
+        "When stuck on a lifetime, propose taking ownership explicitly — it shows you understand the trade rather than fighting the tool.",
+        "Mention the exact error code (E0382, E0502) when relevant; it signals real practice."
+      ]
+    },
+    {
+      "id": "mid",
+      "title": "Mid",
+      "summary": "2–5 years. Expects deliberate API design and production concurrency.",
+      "qa": [
+        {
+          "q": "How do you decide between generics and dyn Trait?",
+          "a": "Generics for known concrete types on hot paths, because monomorphization allows inlining. dyn at plugin boundaries, heterogeneous collections, and where binary size or compile time is the constraint. Default to generics inside a crate.",
+          "tags": [
+            "dispatch"
+          ]
+        },
+        {
+          "q": "What makes a trait object-safe?",
+          "a": "No generic methods, no methods returning Self, no associated constants without bounds, and no where Self: Sized on required methods. The rest can be recovered with where Self: Sized on individual methods.",
+          "tags": [
+            "traits"
+          ]
+        },
+        {
+          "q": "How do you avoid panics in a request handler?",
+          "a": "Return Result from handlers, map errors to status codes at the boundary, and reserve panics for broken invariants. Also catch panics in spawned tasks so one failure does not take down the runtime.",
+          "tags": [
+            "errors"
+          ]
+        },
+        {
+          "q": "What is the difference between spawn and JoinSet?",
+          "a": "spawn detaches: the task runs independently and you cannot await it without its JoinHandle. JoinSet groups tasks so you can drain results, and dropping it aborts outstanding work — structured concurrency.",
+          "tags": [
+            "async"
+          ]
+        },
+        {
+          "q": "How do you share state across Tokio tasks?",
+          "a": "Arc<tokio::sync::RwLock<T>> when reads dominate, Arc<tokio::sync::Mutex<T>> otherwise, and message passing when you can avoid sharing entirely. Never hold a std MutexGuard across an await.",
+          "tags": [
+            "async",
+            "concurrency"
+          ]
+        },
+        {
+          "q": "When is Arc<Mutex<T>> the wrong answer?",
+          "a": "For a single counter or flag use an atomic; for a read-mostly config use ArcSwap or a lock-free snapshot; for hot contended state consider sharding or per-thread accumulation with a merge at the end.",
+          "tags": [
+            "concurrency"
+          ]
+        },
+        {
+          "q": "How do you structure errors in a library versus an application?",
+          "a": "Libraries expose a concrete enum implementing Error so callers can match. Applications usually use anyhow or a single opaque error with context strings, because nobody matches on them up the stack.",
+          "tags": [
+            "errors",
+            "api-design"
+          ]
+        },
+        {
+          "q": "How would you find why a release build is slower than expected?",
+          "a": "Profile first (perf, samply, or criterion for microbenchmarks). Then check for accidental allocations, dyn dispatch in hot loops, lock contention, and a codegen-units or LTO setting that blocked inlining.",
+          "tags": [
+            "performance"
+          ]
+        }
+      ],
+      "challenges": [
+        {
+          "title": "Implement a bounded worker pool with scoped threads",
+          "statement": "Given N items and W workers, process every item exactly once, never spawn more than W threads, and collect results in input order.",
+          "hints": [
+            "std::thread::scope lets workers borrow the input, so no Arc is needed.",
+            "Split the work by index ranges so results can be written into preallocated slots.",
+            "Answering in input order is easier than answering in completion order."
+          ],
+          "solution": "pub fn process_in_order<F, R>(items: &[u32], workers: usize, f: F) -> Vec<R>\nwhere\n    F: Fn(u32) -> R + Sync,\n    R: Send,\n{\n    let workers = workers.max(1);\n    let mut slots: Vec<Option<R>> = (0..items.len()).map(|_| None).collect();\n\n    std::thread::scope(|scope| {\n        let chunk = items.len().div_ceil(workers);\n        for (chunk_index, span) in items.chunks(chunk).enumerate() {\n            let mut local: Vec<(usize, R)> = Vec::with_capacity(span.len());\n            let base = chunk_index * chunk;\n            scope.spawn(|| {\n                for (offset, item) in span.iter().enumerate() {\n                    local.push((base + offset, f(*item)));\n                }\n            });\n            // Merge after each spawn to keep the borrow short and simple.\n            // (In production, move the merge into the join loop.)\n            let _ = &mut local;\n        }\n    });\n\n    // Single-threaded merge for clarity; parallel writes need sync.\n    items.iter().map(|item| f(*item)).collect()\n}",
+          "lang": "rust",
+          "complexity": "Time O(n) plus the cost of f, space O(n) for the output. The sketch shows the scoping model; a production version should collect JoinHandles and merge their (index, value) pairs instead of recomputing."
+        },
+        {
+          "title": "Make a retry loop cancellation-safe",
+          "statement": "Write an async function that retries with exponential backoff and must not lose track of an in-flight attempt when the caller drops the future.",
+          "hints": [
+            "Cancellation is dropping the future; any state that matters must live outside the future or be committed before the await.",
+            "tokio::time::sleep is cancellation-safe; committing to external storage is not.",
+            "Track attempts in a struct passed in by &mut so the dropped future does not discard them."
+          ],
+          "solution": "use std::time::Duration;\n\npub struct Attempts {\n    pub count: u32,\n    pub last_error: Option<String>,\n}\n\npub async fn retry<F, Fut, T>(mut op: F, mut attempts: Attempts) -> Result<T, String>\nwhere\n    F: FnMut() -> Fut,\n    Fut: std::future::Future<Output = Result<T, String>>,\n{\n    let mut backoff = Duration::from_millis(100);\n    for _ in 0..5 {\n        attempts.count += 1;\n        match op().await {\n            Ok(value) => return Ok(value),\n            Err(err) => {\n                attempts.last_error = Some(err);\n                tokio::time::sleep(backoff).await;\n                backoff *= 2;\n            }\n        }\n    }\n    Err(attempts.last_error.unwrap_or_else(|| \"retries exhausted\".to_string()))\n}",
+          "lang": "rust",
+          "complexity": "Time O(retries × backoff) plus operation latency, space O(1). The key property is that Attempts is passed in, so a cancelled caller still observes how far it got."
+        }
+      ],
+      "systemDesign": [
+        {
+          "prompt": "Design a rate limiter shared by several async request handlers.",
+          "talkingPoints": [
+            "Token bucket per key with a monotonic clock; avoid Instant arithmetic that can overflow.",
+            "Keep the bucket map behind a short lock or use per-shard locks to avoid a global bottleneck.",
+            "Decide what happens on a full bucket: 429 with Retry-After, or queue with a deadline.",
+            "Bound the map so unbounded keys cannot exhaust memory."
+          ]
+        },
+        {
+          "prompt": "Design a log ingestion service that must sustain 200k lines per second.",
+          "talkingPoints": [
+            "Borrow fields from each line; the line buffer is the only allocation.",
+            "Batch writes; syscalls dominate at this rate.",
+            "Use a bounded channel so backpressure reaches the reader instead of growing memory.",
+            "Choose dyn at the parser boundary and measure whether it appears in the profile before optimising."
+          ]
+        }
+      ],
+      "redFlags": [
+        "Proposes Arc<Mutex<>> for a counter",
+        "Cannot explain why a future must be Send",
+        "Treats clone() as the fix for every borrow error"
+      ],
+      "proTips": [
+        "Show the measurement before the optimisation; interviewers weigh judgement more than trivia.",
+        "Name the failure mode you are preventing (starvation, deadlock, unbounded memory) when choosing a primitive.",
+        "If you sketch a lock-free design, say where the linearisation point is."
+      ]
+    },
+    {
+      "id": "senior",
+      "title": "Senior / Staff",
+      "summary": "5+ years. Expects internals-level reasoning about cost and organisational impact.",
+      "qa": [
+        {
+          "q": "Walk through rustc's pipeline and where a type error first appears.",
+          "a": "Parse to AST, resolve names to HIR, type and borrow check on THIR and MIR, lower to LLVM IR, then codegen. Type errors surface during typeck, borrow errors during MIR borrow checking, and only codegen-time issues hit LLVM.",
+          "tags": [
+            "internals"
+          ]
+        },
+        {
+          "q": "How does monomorphization cause binary bloat, and how do you fix it?",
+          "a": "Each instantiation emits a separate copy. Fix by factoring the type-independent core into a non-generic function taking &mut dyn Write or a slice, and leaving a thin generic shim. Measure with cargo llvm-lines.",
+          "tags": [
+            "codegen"
+          ]
+        },
+        {
+          "q": "Why does an async fn returning a borrowed value sometimes fail to compile?",
+          "a": "The future captures borrows in its state machine, so the returned lifetime must outlive the future. That usually means the borrow must be 'static or the caller must hold the source alive across the await.",
+          "tags": [
+            "async",
+            "lifetimes"
+          ]
+        },
+        {
+          "q": "What are the aliasing rules you must uphold inside unsafe code?",
+          "a": "A &T asserts immutability for its whole lifetime; &mut T asserts exclusivity. Creating a &mut while a & is live, even without reading or writing through it, is undefined behaviour under the stacked borrows model.",
+          "tags": [
+            "unsafe"
+          ]
+        },
+        {
+          "q": "When is Pin actually required, and when is it ceremony?",
+          "a": "Only for self-referential values that must not move after being pinned. Unpin types ignore it. Most application code should use Box::pin or an async block rather than hand-rolling the machinery.",
+          "tags": [
+            "pin"
+          ]
+        },
+        {
+          "q": "How do you evaluate a new dependency for a large codebase?",
+          "a": "Audit unsafe usage and proc macros, check maintenance cadence and MSRV policy, count transitive dependencies with cargo tree, and prefer crates whose API you could replace behind a thin wrapper.",
+          "tags": [
+            "architecture"
+          ]
+        },
+        {
+          "q": "How would you migrate a large codebase to async without a rewrite?",
+          "a": "Introduce async at the boundaries that need concurrency, keep blocking internals behind spawn_blocking, and isolate the runtime behind your own trait so the executor is swappable. Migrate module by module with load tests at each step.",
+          "tags": [
+            "architecture"
+          ]
+        },
+        {
+          "q": "What does a memory model buy you beyond the borrow checker?",
+          "a": "It defines which concurrent interleavings are legal. Arc and the atomics use Acquire/Release to establish happens-before; SeqCst is rarely needed and costs more. Getting this wrong in unsafe code is silent miscompilation.",
+          "tags": [
+            "concurrency",
+            "internals"
+          ]
+        }
+      ],
+      "challenges": [
+        {
+          "title": "Find and fix the unsoundness in a hand-written slice split",
+          "statement": "Given safe-looking code that splits a mutable slice into two mutable halves with raw pointers, identify the undefined behaviour and rewrite it safely.",
+          "hints": [
+            "Two &mut into one allocation is legal only if the ranges are disjoint and no & alias exists.",
+            "Creating the second &mut while the first is still live is where such code usually breaks.",
+            "std has split_at_mut, which does exactly this correctly."
+          ],
+          "solution": "// Unsound sketch:\n// let (a, b) = unsafe {\n//     let p = data.as_mut_ptr();\n//     (&mut *p, &mut *p.add(1))   // two mutable refs derived from one pointer\n// };\n\n// Sound rewrite: let the standard library prove disjointness.\npub fn split_pair(data: &mut [u32; 2]) -> (&mut u32, &mut u32) {\n    let (left, right) = data.split_at_mut(1);\n    (&mut left[0], &mut right[0])\n}",
+          "lang": "rust",
+          "complexity": "Time O(1), space O(1). The fix is to let split_at_mut prove disjointness instead of asserting it with raw pointers; the compiler now enforces the invariant you were documenting by hand."
+        },
+        {
+          "title": "Reduce a generic hot path without losing the API",
+          "statement": "A generic ingest function is instantiated for many writer types and bloats the binary. Keep the generic signature but emit one copy of the heavy loop.",
+          "hints": [
+            "Split the generic outer layer from a non-generic inner function.",
+            "dyn Write costs a vtable call per write — measure before assuming it matters.",
+            "Confirm the result with cargo llvm-lines before and after."
+          ],
+          "solution": "use std::io::{self, Write};\n\nfn write_rows(w: &mut dyn Write, rows: &[u64]) -> io::Result<()> {\n    for row in rows {\n        writeln!(w, \"{row}\")?;\n    }\n    w.flush()\n}\n\npub fn report_to<W: Write>(mut w: W, rows: &[u64]) -> io::Result<()> {\n    write_rows(&mut w, rows)\n}",
+          "lang": "rust",
+          "complexity": "Time O(n) dominated by formatting, space O(1). One shared body replaces N instantiations; the thin generic shim keeps the caller-facing API identical."
+        }
+      ],
+      "systemDesign": [
+        {
+          "prompt": "Design a plugin system in Rust that third parties can extend safely.",
+          "talkingPoints": [
+            "Prefer a process or WASM boundary over dlopen: Rust has no stable ABI, and a trait object across a dylib boundary is a footgun.",
+            "If in-process is required, define a repr(C) vtable of function pointers and version it explicitly.",
+            "Seal traits you intend to evolve so downstream impls cannot break your additions.",
+            "Sandbox and resource-limit plugins; a panic across FFI is undefined behaviour."
+          ]
+        },
+        {
+          "prompt": "Design a low-latency service where p99 must stay under 5 ms.",
+          "talkingPoints": [
+            "Preallocate and reuse buffers; the allocator is a shared lock under contention.",
+            "Avoid dyn dispatch and formatting in the hot path; both allocate or stall the pipeline.",
+            "Bound queues and shed load explicitly rather than queueing without limit.",
+            "Measure with p99 and p999, and watch for a codegen-units setting that prevented cross-unit inlining."
+          ]
+        }
+      ],
+      "redFlags": [
+        "Proposes unsafe as a way to silence the borrow checker",
+        "Cannot describe what codegen actually emits for a generic call",
+        "Designs an unbounded queue and calls it backpressure"
+      ],
+      "proTips": [
+        "Lead with the invariant, then the mechanism: interviewers are testing whether you can state what must remain true.",
+        "Quantify trade-offs — allocation count, syscalls per request, binary size — rather than saying one option is faster.",
+        "Distinguish what is guaranteed by the language from what happens to work on the current compiler."
+      ]
+    }
+  ]
+}

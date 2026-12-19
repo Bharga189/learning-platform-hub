@@ -1,0 +1,478 @@
+{
+  "meta": {
+    "topic": "Angular",
+    "slug": "angular",
+    "version": "Angular 22"
+  },
+  "levels": [
+    {
+      "id": "junior",
+      "title": "Junior",
+      "summary": "Checks that you can build and explain a small app: components, signals, services, routes, and the reason a value appears on screen.",
+      "qa": [
+        {
+          "q": "What is a component in Angular?",
+          "a": "A TypeScript class plus a template. The class holds data and methods, the template renders them. Since Angular 19 components are standalone, so one file declares what its template may use. A page is a tree of components.",
+          "tags": [
+            "components"
+          ]
+        },
+        {
+          "q": "What is the difference between `{{ value }}`, `[value]`, and `(event)`?",
+          "a": "`{{ }}` prints text. `[x]` sets a DOM property or a component input to an expression. `(x)` registers a listener that runs when the event fires. They are one-way: data flows down with brackets, events flow up with parentheses.",
+          "tags": [
+            "templates"
+          ]
+        },
+        {
+          "q": "Why does `@for` need a `track` expression?",
+          "a": "`track` tells Angular which DOM node belongs to which item. With a stable id, a changed list moves existing nodes and keeps focus and scroll. Without a good track, Angular rebuilds rows on every update.",
+          "tags": [
+            "control flow"
+          ]
+        },
+        {
+          "q": "What is a signal, and what are `set` and `update` for?",
+          "a": "A signal is a box with a value that notifies the code that read it. `set` replaces the value; `update` takes the old value and returns a new one. Reading a signal in a template makes the view update when the value changes.",
+          "tags": [
+            "signals"
+          ]
+        },
+        {
+          "q": "Why use `computed` instead of a method in the template?",
+          "a": "A method runs on every check. A `computed` runs once per dependency change and caches the result. It also gives the value a clear name and a place to test.",
+          "tags": [
+            "signals",
+            "computed"
+          ]
+        },
+        {
+          "q": "What does `inject()` do?",
+          "a": "It asks the injector for an instance of a class or token and returns it. It works in a constructor, in a field initialiser, and in provider factories. It does not work in a timer callback, where there is no injection context.",
+          "tags": [
+            "DI"
+          ]
+        },
+        {
+          "q": "What is the difference between `routerLink` and `href`?",
+          "a": "`href` asks the browser to load a new document, which throws away app state. `routerLink` changes the URL with the history API and lets the router swap the component, so the app keeps running.",
+          "tags": [
+            "routing"
+          ]
+        },
+        {
+          "q": "Where should shared state live?",
+          "a": "In a service provided at the root, holding signals. Components read and write those signals, so every screen sees the same value. Component-local state stays in the component.",
+          "tags": [
+            "services",
+            "state"
+          ]
+        },
+        {
+          "q": "What is a standalone component?",
+          "a": "A component that declares its own dependencies in an `imports` array instead of being declared in an NgModule. It can still use NgModules through imports, but new apps do not create NgModules.",
+          "tags": [
+            "components"
+          ]
+        },
+        {
+          "q": "How do you pass data from a parent to a child, and back?",
+          "a": "Down with an input: `input.required<Issue>()` in the child, `[issue]=\"issue\"` in the parent. Up with an output: `output<number>()`, and the parent binds `(toggle)=\"close($event)\"`. The child reports intent; the parent owns the data.",
+          "tags": [
+            "components",
+            "inputs"
+          ]
+        }
+      ],
+      "challenges": [
+        {
+          "title": "Build a filtered, counted task list",
+          "statement": "Create a component with a text input and a list of tasks. Typing filters the list case-insensitively. Show '3 of 7 tasks' and a button that clears the filter.",
+          "hints": [
+            "Two signals are enough: `tasks` and `query`.",
+            "Use `computed` for `visible` and for the count text.",
+            "Bind the input with `[value]` and `(input)`, not `ngModel`."
+          ],
+          "solution": "interface Task { id: number; title: string; done: boolean }\n\nexport class Tasks {\n  readonly tasks = signal<Task[]>([\n    { id: 1, title: 'Write the plan', done: true },\n    { id: 2, title: 'Build the form', done: false },\n  ]);\n  readonly query = signal('');\n\n  readonly visible = computed(() => {\n    const term = this.query().toLowerCase();\n    return this.tasks().filter((task) => task.title.toLowerCase().includes(term));\n  });\n  readonly summary = computed(() => `${this.visible().length} of ${this.tasks().length} tasks`);\n\n  onInput(event: Event): void {\n    this.query.set((event.target as HTMLInputElement).value);\n  }\n\n  clear(): void {\n    this.query.set('');\n  }\n}",
+          "lang": "typescript",
+          "complexity": "O(n) filtering per keystroke, n = number of tasks. Fine to a few thousand rows; paginate beyond that."
+        },
+        {
+          "title": "Explain why a click does not update the page",
+          "statement": "A reviewer shows you a component with `rows: Row[] = []` and `add() { this.rows.push(row); }`. The list stays empty on screen. Explain the cause and give two fixes.",
+          "hints": [
+            "Angular 22 is zoneless by default and components are OnPush.",
+            "A push does not change the array reference and does not notify anything.",
+            "One fix is a signal; another is a new array plus a manual check (weaker)."
+          ],
+          "solution": "export class Fixed {\n  readonly rows = signal<Row[]>([]);\n\n  add(row: Row): void {\n    // New reference; every view that reads rows is marked dirty.\n    this.rows.update((list) => [...list, row]);\n  }\n}\n\n// Weaker alternative for non-signal state:\n// constructor(private cdr: ChangeDetectorRef) {}\n// add(row: Row) { this.rows = [...this.rows, row]; this.cdr.markForCheck(); }",
+          "lang": "typescript",
+          "complexity": "The signal version is O(n) per add for the copy; the push was O(1) but invisible to Angular."
+        },
+        {
+          "title": "Add a route with a guard",
+          "statement": "Add an `/admin` route that loads lazily and redirects a non-admin user to `/login` with a `returnTo` query parameter.",
+          "hints": [
+            "A guard can return `true`, `false`, or a `UrlTree`.",
+            "`Router.createUrlTree` builds the redirect.",
+            "Use `loadComponent` so the admin code is a separate chunk."
+          ],
+          "solution": "export const adminGuard: CanActivateFn = (_route, state) => {\n  if (inject(Session).isAdmin()) return true;\n  return inject(Router).createUrlTree(['/login'], { queryParams: { returnTo: state.url } });\n};\n\nexport const routes: Routes = [\n  {\n    path: 'admin',\n    canActivate: [adminGuard],\n    loadComponent: () => import('./admin/admin-page').then((m) => m.AdminPage),\n  },\n];",
+          "lang": "typescript",
+          "complexity": "Constant time; the lazy chunk downloads only after the guard passes."
+        }
+      ],
+      "systemDesign": [
+        {
+          "prompt": "Design the structure of a small issue tracker: what are the components, services, and routes?",
+          "talkingPoints": [
+            "An app shell with a router outlet and lazy feature routes.",
+            "One root store service with signals for issues, filter, and the derived list.",
+            "A row component and a form component, both standalone.",
+            "Say where each piece of state lives and who owns the writes."
+          ]
+        },
+        {
+          "prompt": "How would you keep the URL in step with a filter and a page number?",
+          "talkingPoints": [
+            "Put filter and page in the query string through router.navigate or routerLink queryParams.",
+            "Read them back with withComponentInputBinding() or the router's parameter signals.",
+            "Trade-off: shareable links and a working back button, at the cost of more code than a local signal."
+          ]
+        }
+      ],
+      "redFlags": [
+        "Cannot explain what causes a template to update",
+        "Uses `setTimeout` to fix a missing update",
+        "Subscribes in the constructor and never unsubscribes",
+        "Calls `new Service()` in a component"
+      ],
+      "proTips": [
+        "Say the user-visible outcome first, then the mechanism.",
+        "When unsure, describe what you would log or check in the browser rather than guessing.",
+        "Name the version you used, for example Angular 22 with signals and zoneless change detection."
+      ]
+    },
+    {
+      "id": "mid",
+      "title": "Mid-level",
+      "summary": "Checks production habits: data loading without races, typed forms, cheap change detection, and tests that survive refactors.",
+      "qa": [
+        {
+          "q": "How does `httpResource` differ from `HttpClient.get().subscribe()`?",
+          "a": "`httpResource` turns a URL signal into a state signal with value, error, and loading, cancels stale requests, and needs no unsubscribe. `HttpClient` returns an observable for one request and leaves loading state, cancellation, and cleanup to you.",
+          "tags": [
+            "http",
+            "resource"
+          ]
+        },
+        {
+          "q": "When do you still choose an observable over a signal?",
+          "a": "When the sequence matters: live prices, retries with backoff, websocket messages, or combining several streams. Signals hold one current value, so they cannot represent a stream of events.",
+          "tags": [
+            "rxjr",
+            "signals"
+          ]
+        },
+        {
+          "q": "What is the role of an HTTP interceptor?",
+          "a": "It is a function that sees each request and response. Use it for auth headers, correlation ids, timing, and turning a 401 into a redirect. Register with `withInterceptors`. Keep business rules out of it.",
+          "tags": [
+            "http",
+            "interceptors"
+          ]
+        },
+        {
+          "q": "Why is `OnPush` the default now, and what does it change about how you write code?",
+          "a": "It makes checks cheap and predictable: a component is checked when an input reference changes, when its own template fires an event, or when a signal it reads changes. So state must be signals or new references, and mutation of plain fields stops working unless you mark the view.",
+          "tags": [
+            "change detection",
+            "OnPush"
+          ]
+        },
+        {
+          "q": "What does zoneless change detection remove, and what does it add?",
+          "a": "It removes Zone.js, which patched async APIs and checked the whole app after each one. Startup is smaller and checks are targeted. It adds a requirement: every value that drives the view must notify Angular, which in practice means signals or explicit marking.",
+          "tags": [
+            "zoneless"
+          ]
+        },
+        {
+          "q": "Explain `linkedSignal` with a real use case.",
+          "a": "It is a writable signal that resets when a source changes. Example: a page size the user can change, which resets to 20 when the filter changes. `computed` cannot do this because the user needs to write it.",
+          "tags": [
+            "signals"
+          ]
+        },
+        {
+          "q": "How do you test a component that loads data?",
+          "a": "Provide `provideHttpClientTesting()`, create the fixture, wait with `whenStable()`, then flush the expected request and assert the DOM. For a store, override it with `useValue` and assert the rendered states for loading, data, and error.",
+          "tags": [
+            "testing"
+          ]
+        },
+        {
+          "q": "What is a component harness, and when is it worth it?",
+          "a": "A small class that drives a component through its public API instead of CSS selectors. Angular Material ships harnesses. It is worth it for third-party or shared components whose markup may change.",
+          "tags": [
+            "testing"
+          ]
+        },
+        {
+          "q": "How do you make a route-scoped store reset when the user leaves?",
+          "a": "Provide the store in the route's `providers` array. Angular creates the instance when the route activates and destroys it on exit, and `DestroyRef.onDestroy` runs cleanup. A root provider would keep the state for the whole session.",
+          "tags": [
+            "DI",
+            "routing"
+          ]
+        },
+        {
+          "q": "What can go wrong with optimistic updates, and how do you limit the damage?",
+          "a": "The UI shows a change the server rejects, so the user believes it is saved. Keep the previous value, roll back on error, show a message, and avoid optimistic updates for money or permissions.",
+          "tags": [
+            "http",
+            "state"
+          ]
+        }
+      ],
+      "challenges": [
+        {
+          "title": "Debounced server search with race safety",
+          "statement": "Search an API as the user types. Do not send a request for fewer than two characters, wait for a pause, and make sure an old response can never overwrite a newer one.",
+          "hints": [
+            "Return `undefined` from the URL function to suspend the resource.",
+            "Put the debounce in an effect that writes a settled signal.",
+            "`httpResource` cancels the previous request when the URL changes."
+          ],
+          "solution": "readonly typing = signal('');\nreadonly settled = signal('');\nreadonly results = httpResource<Issue[]>(() => {\n  const term = this.settled().trim();\n  if (term.length < 2) return undefined;\n  return `/api/search?q=${encodeURIComponent(term)}`;\n});\n\nconstructor() {\n  let timer: ReturnType<typeof setTimeout> | undefined;\n  effect(() => {\n    const value = this.typing();\n    clearTimeout(timer);\n    timer = setTimeout(() => this.settled.set(value), 300);\n  });\n  inject(DestroyRef).onDestroy(() => clearTimeout(timer));\n}",
+          "lang": "typescript",
+          "complexity": "One request per pause. Cancellation makes the worst case one wasted request, not a lost update."
+        },
+        {
+          "title": "Fix a form that validates too late",
+          "statement": "Users can submit an invalid form because the button is enabled. The model is a signal, and errors are rendered. Find the three likely causes.",
+          "hints": [
+            "Is `FormField` imported in the component?",
+            "Does the button bind `f().invalid()` or a stale boolean?",
+            "Are the rules attached to the right paths?"
+          ],
+          "solution": "// 1. imports: [FormField] on the component\n// 2. Button: <button [disabled]=\"f().invalid() || saving()\">Save</button>\n// 3. Rules on the fields the user actually edits:\nreadonly f = form(this.model, (path) => {\n  required(path.title);\n  required(path.priority);\n});\n\n// 4. Check in the handler as a backstop:\nsave(event: Event) {\n  event.preventDefault();\n  if (this.f().invalid()) return;\n  // ...\n}",
+          "lang": "typescript",
+          "complexity": "Validation is O(number of fields) per change; the schema runs incrementally, not on the whole model."
+        },
+        {
+          "title": "Cut a slow page without rewriting it",
+          "statement": "A detail page takes 900 ms to become interactive. Propose three changes, ordered by effort, and say how you would measure each.",
+          "hints": [
+            "What is in the initial bundle that is not needed on first paint?",
+            "Which table or chart can load later?",
+            "Is the page rendered on the server already?"
+          ],
+          "solution": "// 1. Lazy-load the route (low effort)\n{ path: 'issues/:id', loadComponent: () => import('./detail').then(m => m.Detail) }\n\n// 2. Defer the heavy chart (low effort)\n@defer (on viewport; prefetch on idle) {\n  <app-usage-chart [data]=\"series()\" />\n}\n\n// 3. Add SSR with hydration for the route, so the HTML arrives first\nprovideClientHydration(withEventReplay())\n\n// Measure: ng build --stats-json, Angular DevTools profiler, Chrome Performance panel,\n// and Lighthouse before/after. Keep budgets just above the new size.",
+          "lang": "typescript",
+          "complexity": "Each change moves bytes off the first load. Measure the same page and the same network profile before and after."
+        }
+      ],
+      "systemDesign": [
+        {
+          "prompt": "Design the data layer for a dashboard with five filters and a shared date range.",
+          "talkingPoints": [
+            "All filter state in a root service as signals, including the shared date range.",
+            "One computed params object that every panel reads.",
+            "One httpResource per panel, so a param change cancels every stale request.",
+            "Loading and error state per panel, and the date range kept in the query string."
+          ]
+        },
+        {
+          "prompt": "How do you keep 40 feature teams from slowing each other down in one Angular monorepo?",
+          "talkingPoints": [
+            "Lint-enforced module boundaries and one public API per library.",
+            "A lazy route per feature, and budgets per app.",
+            "One Angular version, updated together with ng update.",
+            "CI fails on a budget or boundary violation."
+          ]
+        },
+        {
+          "prompt": "Design a form used by 20 000 users a day that must not lose work.",
+          "talkingPoints": [
+            "A Signal Form model plus a schema for local rules.",
+            "Autosave a draft to session storage through a debounced effect.",
+            "Map server validation errors back to fields, and retry a failed save.",
+            "Never block the user on a slow save: optimistic state with rollback."
+          ]
+        }
+      ],
+      "redFlags": [
+        "Believes `OnPush` means no updates ever",
+        "Loads data in an effect and wonders why it loops",
+        "No cancellation story for search requests",
+        "Tests assert private fields instead of visible behaviour"
+      ],
+      "proTips": [
+        "Name the trade-off before the recommendation: cancellation, latency, or memory.",
+        "Mention how you would verify the claim: a profiler, a budget, or a failing test first.",
+        "Be explicit about what the server must return; front-end performance often ends at the API shape."
+      ]
+    },
+    {
+      "id": "senior",
+      "title": "Senior",
+      "summary": "Checks depth: renderer behaviour, injector lifetime at scale, build and SSR decisions, and the ability to lead a migration without breaking production.",
+      "qa": [
+        {
+          "q": "Walk through what happens between a signal write and a DOM text update.",
+          "a": "The write bumps the node version and marks consumer views dirty. A scheduler queues one render pass. The pass walks from the root, skips clean views, and runs the update branch of each dirty template function, which compares the new value with the stored one and writes only changed properties.",
+          "tags": [
+            "internals",
+            "change detection"
+          ]
+        },
+        {
+          "q": "Why is a template function split into create and update passes?",
+          "a": "Creation is expensive and happens once: allocate slots, create nodes, register listeners. Updates happen often and should touch only changed values. Keeping them apart keeps the update pass small and predictable.",
+          "tags": [
+            "internals",
+            "Ivy"
+          ]
+        },
+        {
+          "q": "Explain the injector tree and one bug each of the two common mistakes cause.",
+          "a": "Environment injectors sit at the root and per lazy route; element injectors sit per element with directives. Providing a store at the component level creates one instance per component, so two siblings silently disagree. Providing a heavy service per lazy route duplicates caches and doubles memory.",
+          "tags": [
+            "DI"
+          ]
+        },
+        {
+          "q": "How does `injectAsync` change bundle strategy?",
+          "a": "It moves a service behind a dynamic import, so the class and its dependencies ship in their own chunk and load on first use, optionally at idle time. It is a tool for rare, heavy paths such as CSV export or a report renderer, not for the store every screen uses.",
+          "tags": [
+            "DI",
+            "bundle"
+          ]
+        },
+        {
+          "q": "What does incremental hydration buy you over full hydration?",
+          "a": "The server HTML stays visible but inert until a `@defer` block is visible or touched. Less JavaScript runs at startup, and long pages stop hydrating sections the user never reaches. The trade-off is more code paths to test for interactivity timing.",
+          "tags": [
+            "SSR",
+            "hydration"
+          ]
+        },
+        {
+          "q": "How would you migrate a large Zone.js app to zoneless?",
+          "a": "Measure first: count components without signals, find callbacks from third-party libraries. Move state to signals feature by feature, keep `provideZoneChangeDetection` during the migration, then remove the polyfill and hunt the components that stop updating. CI needs a browser test for each feature that depended on implicit checks.",
+          "tags": [
+            "zoneless",
+            "migration"
+          ]
+        },
+        {
+          "q": "A page renders 30 ms slower after an upgrade. How do you find the cause?",
+          "a": "Compare bundle stats before and after, check for components that lost OnPush, look for a new eager import in the root chunk, and profile in the browser with the Angular DevTools profiler. Check the budget output as well. Change one variable at a time.",
+          "tags": [
+            "performance"
+          ]
+        },
+        {
+          "q": "When should a team not use Angular?",
+          "a": "When the deliverable is a few static pages, a widget embedded in another framework, or a team with no TypeScript or RxJS experience and a two-week deadline. Angular pays off in long-lived, multi-team apps with routing, forms, and shared state.",
+          "tags": [
+            "architecture"
+          ]
+        },
+        {
+          "q": "How do you keep tests meaningful at 2 000 test files?",
+          "a": "Test behaviour at the boundary: services and stores directly, components through the DOM, a handful of end-to-end flows in a browser. Ban snapshots of large DOM trees, delete tests that only restate the implementation, and keep the suite under a few minutes so it runs on every push.",
+          "tags": [
+            "testing"
+          ]
+        },
+        {
+          "q": "What is your rule for server state versus client state?",
+          "a": "Server state is a cache of something you do not own: resource per endpoint, explicit staleness, reload on demand. Client state is what the user is doing: filters, drafts, selection. Mixing them in one store is the usual source of stale screens and lost edits.",
+          "tags": [
+            "architecture",
+            "state"
+          ]
+        }
+      ],
+      "challenges": [
+        {
+          "title": "Diagnose a memory leak across route changes",
+          "statement": "Memory grows by 4 MB per visit to a report page and never drops. List the probable causes in order, and the check for each.",
+          "hints": [
+            "A root-provided service that keeps per-route data",
+            "A subscription that outlives the component",
+            "A detached route handle, or a third-party chart that is never destroyed"
+          ],
+          "solution": "// 1. Root store keeps route data:\n//    move the store to the route providers so it is destroyed on exit.\n{ path: 'reports', providers: [ReportStore], children: [...] }\n\n// 2. Subscription leak:\n//    use takeUntilDestroyed(destroyRef) or an httpResource.\nthis.events$.pipe(takeUntilDestroyed()).subscribe(...);\n\n// 3. Chart leak:\nconst chart = new Chart(el);\ninject(DestroyRef).onDestroy(() => chart.destroy());\n\n// Check: Chrome Memory snapshot, compare two visits, look for Detached HTMLElement\n// and growing retained size on the store instance.",
+          "lang": "typescript",
+          "complexity": "The leak is per navigation, so cost grows linearly with session length. Fixing ownership removes it entirely."
+        },
+        {
+          "title": "Design a migration from NgModules to standalone",
+          "statement": "A 400-component app still uses NgModules. Plan the migration in phases with a rollback point at each phase.",
+          "hints": [
+            "Angular ships an automatic migration for standalone declarations.",
+            "Shared modules are the hard part: split them by feature.",
+            "Routing and bootstrap must change together."
+          ],
+          "solution": "// Phase 1: run the schematic on leaf modules, keep NgModules that still export things.\n// ng generate @angular/core:standalone --mode=convert-to-standalone\n\n// Phase 2: split the shared module into feature-sized barrels, then import them directly.\n// Phase 3: convert routing to loadComponent and bootstrapApplication.\n// ng generate @angular/core:standalone --mode=prune-ng-modules\n\n// Rollback: one branch per phase, green build and test suite before the next phase.\n// Measure bundle size and test time at each phase.",
+          "lang": "bash",
+          "complexity": "Each phase is independently shippable. The risky step is the bootstrap swap, which should land alone."
+        },
+        {
+          "title": "Choose between SSR and a client-only app",
+          "statement": "An internal dashboard with 3 000 daily users is slow on first load. The data is behind a login. Argue for or against SSR and quantify the decision.",
+          "hints": [
+            "The first screen is a login page for most sessions.",
+            "The dashboard is personalized and cannot be cached.",
+            "SSR costs a Node runtime and a second deploy target."
+          ],
+          "solution": "// Client-only is the better fit here:\n// - the shell is small and the first screen is a login form;\n// - personalized widgets cannot be cached at the edge;\n// - a Node runtime adds operational cost with little gain for users who return.\n\n// Spend the effort where it pays instead:\n// - lazy routes and @defer for heavy widgets;\n// - budgets that fail the build;\n// - a shared, cached resource for reference data;\n// - measure with the Performance panel on a 4G profile.\n\n// Revisit SSR if public marketing pages or SEO appear.",
+          "lang": "typescript",
+          "complexity": "SSR pays when first paint is public and cacheable. Here the savings are small and the runtime cost is permanent."
+        }
+      ],
+      "systemDesign": [
+        {
+          "prompt": "Design a large app that must stay fast on low-end phones.",
+          "talkingPoints": [
+            "Route-level lazy loading, and @defer for everything below the fold.",
+            "Budget gates in CI, and a design system that does not drag in a heavy UI library.",
+            "SSR or prerender for public pages, plus image budgets.",
+            "A measurement plan on a real mid-range device."
+          ]
+        },
+        {
+          "prompt": "Design a plugin architecture for an Angular app with third-party extensions.",
+          "talkingPoints": [
+            "A multi-provider registry token that lists each extension's manifest.",
+            "Lazy routes per plugin through loadChildren, behind a versioned contract.",
+            "Isolate a failing plugin, and keep the shell independent of every plugin."
+          ]
+        },
+        {
+          "prompt": "Design the upgrade path for a team on Angular 17 that must reach 22 within six months.",
+          "talkingPoints": [
+            "One major per month through ng update, with green CI at each step.",
+            "Adopt signals feature by feature before removing Zone.js.",
+            "Inventory the third-party libraries that block the upgrade.",
+            "A rollback plan per release, and a freeze on unrelated feature work."
+          ]
+        }
+      ],
+      "redFlags": [
+        "Calls everything an internals detail without a decision attached",
+        "Proposes a rewrite when a phased migration exists",
+        "No measurement plan for a performance claim",
+        "Ignores the build pipeline and bundle size"
+      ],
+      "proTips": [
+        "State the decision, the evidence, and the condition that would change your mind.",
+        "Use concrete numbers from your own app, and label estimates as estimates.",
+        "Name the failure mode you are preventing; senior answers are about risk, not features."
+      ]
+    }
+  ]
+}

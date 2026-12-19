@@ -1,0 +1,391 @@
+{
+  "meta": {
+    "topic": "Podman",
+    "slug": "podman",
+    "title": "Capstone: notesd — a rootless, Quadlet-managed notes service"
+  },
+  "overview": "Build a small notes API with the Python standard library, containerise it as a non-root image, run it rootless with a named volume and a mounted secret, then manage it as a Quadlet service that starts at boot. It exercises Tier 1 (run, volume, port publishing), Tier 2 (rootless permissions, secrets, health checks, Quadlet), and Tier 3 (reading State.Error, cgroup limits, and the conmon/runtime path when the service misbehaves).",
+  "architecture": {
+    "engine": "animated-svg",
+    "title": "Capstone architecture",
+    "caption": "systemd starts the generated unit; Podman runs the container rootless; the API reads its secret from /run/secrets and writes SQLite to a named volume.",
+    "steps": [
+      {
+        "label": "systemd",
+        "detail": "The Quadlet generator turns notes.container into notes.service; lingering keeps the user manager alive after logout."
+      },
+      {
+        "label": "podman run",
+        "detail": "The generated unit starts the container as UID 10001 inside a user namespace, with a read-only image and one writable volume."
+      },
+      {
+        "label": "secret mount",
+        "detail": "admin_token is mounted as /run/secrets/admin_token. It never appears in the environment or in podman inspect."
+      },
+      {
+        "label": "SQLite volume",
+        "detail": "notes-data is mounted at /data; the database file lives there and survives container replacement and reboots."
+      },
+      {
+        "label": "health and logs",
+        "detail": "The health check hits /healthz every 15 seconds; logs go to the journal under the unit name."
+      }
+    ],
+    "staticFrame": "Static architecture: Quadlet file, generated systemd unit, rootless container, secret file, named volume, health check, journal logs."
+  },
+  "prerequisites": [
+    "Podman 5.x on Linux (rootless), or Podman machine on macOS/Windows",
+    "A user with /etc/subuid and /etc/subgid entries",
+    "curl for smoke tests",
+    "No Python or SQLite installed on the host — both live in the image"
+  ],
+  "steps": [
+    {
+      "n": 1,
+      "title": "Create the project and the API",
+      "commands": [
+        {
+          "label": "Create the project folder",
+          "linux": "mkdir -p notesd && cd notesd",
+          "windows": "New-Item -ItemType Directory -Force notesd | Out-Null; Set-Location notesd"
+        }
+      ],
+      "files": [
+        {
+          "path": "app.py",
+          "lang": "python",
+          "code": "import json\nimport os\nimport sqlite3\nfrom contextlib import closing\nfrom http.server import BaseHTTPRequestHandler, ThreadingHTTPServer\n\nDB_PATH = os.environ.get(\"NOTES_DB\", \"/data/notes.db\")\nTOKEN_PATH = \"/run/secrets/admin_token\"\nTOKEN = \"\"\nif os.path.exists(TOKEN_PATH):\n    with open(TOKEN_PATH, encoding=\"utf-8\") as handle:\n        TOKEN = handle.read().strip()\n\n\ndef connect():\n    conn = sqlite3.connect(DB_PATH)\n    conn.execute(\n        \"create table if not exists notes (\"\n        \"id integer primary key, body text not null)\"\n    )\n    return conn\n\n\nclass Handler(BaseHTTPRequestHandler):\n    server_version = \"notesd/1.0\"\n\n    def reply(self, status, payload):\n        body = json.dumps(payload).encode(\"utf-8\")\n        self.send_response(status)\n        self.send_header(\"Content-Type\", \"application/json\")\n        self.send_header(\"Content-Length\", str(len(body)))\n        self.end_headers()\n        self.wfile.write(body)\n\n    def do_GET(self):\n        if self.path == \"/healthz\":\n            return self.reply(200, {\"ok\": True})\n        if self.path == \"/notes\":\n            with closing(connect()) as conn:\n                rows = conn.execute(\n                    \"select id, body from notes order by id\"\n                ).fetchall()\n            return self.reply(200, [{\"id\": r[0], \"body\": r[1]} for r in rows])\n        return self.reply(404, {\"error\": \"not found\"})\n\n    def do_POST(self):\n        if self.path != \"/notes\":\n            return self.reply(404, {\"error\": \"not found\"})\n        if TOKEN and self.headers.get(\"X-Admin-Token\") != TOKEN:\n            return self.reply(401, {\"error\": \"unauthorized\"})\n        length = int(self.headers.get(\"Content-Length\", \"0\"))\n        try:\n            payload = json.loads(self.rfile.read(length) or b\"{}\")\n            body = str(payload[\"body\"]).strip()\n        except (ValueError, KeyError):\n            return self.reply(400, {\"error\": \"body required\"})\n        if not body:\n            return self.reply(400, {\"error\": \"body required\"})\n        with closing(connect()) as conn:\n            cursor = conn.execute(\"insert into notes(body) values (?)\", (body,))\n            conn.commit()\n        return self.reply(201, {\"id\": cursor.lastrowid, \"body\": body})\n\n    def log_message(self, fmt, *args):\n        print(f\"{self.address_string()} {fmt % args}\", flush=True)\n\n\nif __name__ == \"__main__\":\n    port = int(os.environ.get(\"PORT\", \"8080\"))\n    print(f\"notesd listening on 0.0.0.0:{port}, db={DB_PATH}\", flush=True)\n    ThreadingHTTPServer((\"0.0.0.0\", port), Handler).serve_forever()\n"
+        },
+        {
+          "path": ".containerignore",
+          "lang": "text",
+          "code": ".git\n__pycache__\n*.pyc\nnotes.db\n*.tar\n"
+        }
+      ],
+      "explain": "The service has two endpoints and one health path, uses only the standard library, and reads an optional admin token from a file. Keeping dependencies at zero makes the image small and the build reproducible.",
+      "terminal": {
+        "commands": [
+          {
+            "name": "Create the project folder",
+            "linux": "mkdir -p notesd && cd notesd",
+            "windows": "New-Item -ItemType Directory -Force notesd | Out-Null; Set-Location notesd",
+            "output": "(no output: the folder exists and is now the working directory)"
+          }
+        ]
+      }
+    },
+    {
+      "n": 2,
+      "title": "Write the Containerfile",
+      "commands": [],
+      "files": [
+        {
+          "path": "Containerfile",
+          "lang": "dockerfile",
+          "code": "FROM docker.io/library/python:3.12-slim\n\nWORKDIR /app\nCOPY app.py ./\n\nRUN useradd --uid 10001 --create-home notes \\\n && mkdir -p /data \\\n && chown 10001:10001 /data\n\nUSER 10001\nENV NOTES_DB=/data/notes.db \\\n    PORT=8080\nEXPOSE 8080\n\nHEALTHCHECK --interval=15s --timeout=3s --retries=3 \\\n  CMD python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/healthz')\"\n\nCMD [\"python\", \"app.py\"]\n"
+        }
+      ],
+      "explain": "The image creates UID 10001 and gives it the only writable directory it needs. The health check lives in the image so every runtime gets it; Quadlet can still override the interval. Running as a non-root user means a compromised process has no path to container root."
+    },
+    {
+      "n": 3,
+      "title": "Build and smoke-test rootless",
+      "commands": [
+        {
+          "label": "Build the image",
+          "linux": "podman build --layers -t localhost/notesd:1.0.0 .",
+          "windows": "podman build --layers -t localhost/notesd:1.0.0 ."
+        },
+        {
+          "label": "Create the data volume",
+          "linux": "podman volume create notes-data",
+          "windows": "podman volume create notes-data"
+        },
+        {
+          "label": "Run the container",
+          "linux": "podman run -d --name notesd -p 127.0.0.1:8080:8080 -v notes-data:/data:Z localhost/notesd:1.0.0",
+          "windows": "podman run -d --name notesd -p 127.0.0.1:8080:8080 -v notes-data:/data:Z localhost/notesd:1.0.0"
+        },
+        {
+          "label": "Wait for startup",
+          "linux": "sleep 2",
+          "windows": "Start-Sleep -Seconds 2"
+        },
+        {
+          "label": "Check the health endpoint",
+          "linux": "curl -fsS http://127.0.0.1:8080/healthz",
+          "windows": "curl.exe -fsS http://127.0.0.1:8080/healthz"
+        },
+        {
+          "label": "Create a note",
+          "linux": "curl -fsS -X POST http://127.0.0.1:8080/notes -d '{\"body\":\"first note\"}'",
+          "windows": "curl.exe -fsS -X POST http://127.0.0.1:8080/notes --data '{\"body\":\"first note\"}'"
+        },
+        {
+          "label": "Read the notes back",
+          "linux": "curl -fsS http://127.0.0.1:8080/notes",
+          "windows": "curl.exe -fsS http://127.0.0.1:8080/notes"
+        }
+      ],
+      "files": [],
+      "explain": "The build uses a non-root image and a named volume. The health check should return `{\"ok\": true}`; the POST and GET prove the SQLite file is writable inside the volume. No token is set yet, so writes are open — step 4 fixes that.",
+      "terminal": {
+        "commands": [
+          {
+            "name": "Build the image",
+            "linux": "podman build --layers -t localhost/notesd:1.0.0 .",
+            "windows": "podman build --layers -t localhost/notesd:1.0.0 .",
+            "output": "COMMIT localhost/notesd:1.0.0\n--> 5f3e2d1c0b9a"
+          },
+          {
+            "name": "Create the volume",
+            "linux": "podman volume create notes-data",
+            "windows": "podman volume create notes-data",
+            "output": "notes-data"
+          },
+          {
+            "name": "Run the container",
+            "linux": "podman run -d --name notesd -p 127.0.0.1:8080:8080 -v notes-data:/data:Z localhost/notesd:1.0.0",
+            "windows": "podman run -d --name notesd -p 127.0.0.1:8080:8080 -v notes-data:/data:Z localhost/notesd:1.0.0",
+            "output": "3f1b9a2c7d4e8f0a1b2c3d4e5f60718293a4b5c6"
+          },
+          {
+            "name": "Check the health endpoint",
+            "linux": "curl -fsS http://127.0.0.1:8080/healthz",
+            "windows": "curl.exe -fsS http://127.0.0.1:8080/healthz",
+            "output": "{\"status\":\"ok\"}"
+          }
+        ]
+      }
+    },
+    {
+      "n": 4,
+      "title": "Add the admin secret and rebuild the container",
+      "commands": [
+        {
+          "label": "Create the admin secret",
+          "linux": "printf 'local-dev-token' | podman secret create admin_token -",
+          "windows": "'local-dev-token' | podman secret create admin_token -"
+        },
+        {
+          "label": "Remove the old container",
+          "linux": "podman rm -f notesd",
+          "windows": "podman rm -f notesd"
+        },
+        {
+          "label": "Rerun with the secret mounted",
+          "linux": "podman run -d --name notesd -p 127.0.0.1:8080:8080 -v notes-data:/data:Z --secret admin_token localhost/notesd:1.0.0",
+          "windows": "podman run -d --name notesd -p 127.0.0.1:8080:8080 -v notes-data:/data:Z --secret admin_token localhost/notesd:1.0.0"
+        },
+        {
+          "label": "Wait for startup",
+          "linux": "sleep 2",
+          "windows": "Start-Sleep -Seconds 2"
+        },
+        {
+          "label": "Write without a token (expect 401)",
+          "linux": "curl -s -o /dev/null -w '%{http_code}\\n' -X POST http://127.0.0.1:8080/notes -d '{\"body\":\"denied\"}'",
+          "windows": "curl.exe -s -o NUL -w \"%{http_code}\" -X POST http://127.0.0.1:8080/notes --data '{\"body\":\"denied\"}'"
+        },
+        {
+          "label": "Write with the token",
+          "linux": "curl -fsS -X POST -H 'X-Admin-Token: local-dev-token' http://127.0.0.1:8080/notes -d '{\"body\":\"allowed\"}'",
+          "windows": "curl.exe -fsS -X POST -H \"X-Admin-Token: local-dev-token\" http://127.0.0.1:8080/notes --data '{\"body\":\"allowed\"}'"
+        }
+      ],
+      "files": [],
+      "explain": "The secret is mounted at /run/secrets/admin_token, and only requests with the matching header are accepted. The first POST returns 401; the second returns 201. `podman inspect notesd --format '{{json .Config.Env}}'` shows no token, which is the point.",
+      "terminal": {
+        "commands": [
+          {
+            "name": "Create the admin secret",
+            "linux": "printf 'local-dev-token' | podman secret create admin_token -",
+            "windows": "'local-dev-token' | podman secret create admin_token -",
+            "output": "admin_token"
+          },
+          {
+            "name": "Rerun with the secret",
+            "linux": "podman run -d --name notesd -p 127.0.0.1:8080:8080 -v notes-data:/data:Z --secret admin_token localhost/notesd:1.0.0",
+            "windows": "podman run -d --name notesd -p 127.0.0.1:8080:8080 -v notes-data:/data:Z --secret admin_token localhost/notesd:1.0.0",
+            "output": "8c7b6a5d4e3f2a1b0c9d8e7f6a5b4c3d2e1f0a9b"
+          },
+          {
+            "name": "Write without a token",
+            "linux": "curl -s -o /dev/null -w '%{http_code}\\n' -X POST http://127.0.0.1:8080/notes -d '{\"body\":\"denied\"}'",
+            "windows": "curl.exe -s -o NUL -w \"%{http_code}\" -X POST http://127.0.0.1:8080/notes --data '{\"body\":\"denied\"}'",
+            "output": "401"
+          }
+        ]
+      }
+    },
+    {
+      "n": 5,
+      "title": "Make it a Quadlet service",
+      "commands": [
+        {
+          "label": "Create the Quadlet folder",
+          "linux": "mkdir -p ~/.config/containers/systemd",
+          "windows": "podman machine ssh \"mkdir -p ~/.config/containers/systemd\""
+        },
+        {
+          "label": "Stop the manual container",
+          "linux": "podman rm -f notesd",
+          "windows": "podman rm -f notesd"
+        },
+        {
+          "label": "Reload systemd",
+          "linux": "systemctl --user daemon-reload",
+          "windows": "podman machine ssh \"systemctl --user daemon-reload\""
+        },
+        {
+          "label": "Start the service",
+          "linux": "systemctl --user start notesd.service",
+          "windows": "podman machine ssh \"systemctl --user start notesd.service\""
+        },
+        {
+          "label": "Check the service status",
+          "linux": "systemctl --user status notesd.service --no-pager",
+          "windows": "podman machine ssh \"systemctl --user status notesd.service --no-pager\""
+        },
+        {
+          "label": "Keep it running after logout",
+          "linux": "loginctl enable-linger \"$USER\"",
+          "windows": "podman machine ssh 'loginctl enable-linger $(id -un)'"
+        }
+      ],
+      "files": [
+        {
+          "path": "~/.config/containers/systemd/notesd.container",
+          "lang": "ini",
+          "code": "[Unit]\nDescription=notesd API\nAfter=network-online.target\nWants=network-online.target\n\n[Container]\nImage=localhost/notesd:1.0.0\nPublishPort=127.0.0.1:8080:8080\nVolume=notes-data:/data:Z\nSecret=admin_token,type=mount,target=admin_token\nEnvironment=PORT=8080\nHealthCmd=python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/healthz')\"\nHealthInterval=15s\nHealthRetries=3\nHealthStartPeriod=10s\n\n[Service]\nRestart=on-failure\nRestartSec=5\nTimeoutStartSec=120\n\n[Install]\nWantedBy=default.target\n"
+        }
+      ],
+      "explain": "Quadlet translates these keys into a generated unit, so `daemon-reload` is the enable step. The manual container is removed first so the unit can take port 8080 and the volume. Lingering keeps the user manager — and therefore the service — alive after logout and across reboots.",
+      "terminal": {
+        "commands": [
+          {
+            "name": "Create the Quadlet folder",
+            "linux": "mkdir -p ~/.config/containers/systemd",
+            "windows": "podman machine ssh \"mkdir -p ~/.config/containers/systemd\"",
+            "output": "(no output: the folder exists)"
+          },
+          {
+            "name": "Reload systemd",
+            "linux": "systemctl --user daemon-reload",
+            "windows": "podman machine ssh \"systemctl --user daemon-reload\"",
+            "output": "(no output)"
+          },
+          {
+            "name": "Check the service",
+            "linux": "systemctl --user status notesd.service --no-pager",
+            "windows": "podman machine ssh \"systemctl --user status notesd.service --no-pager\"",
+            "output": "● notesd.service - Notes API\n     Active: active (running)"
+          }
+        ]
+      }
+    },
+    {
+      "n": 6,
+      "title": "Verify persistence, restart, and failure reporting",
+      "commands": [
+        {
+          "label": "Restart the service",
+          "linux": "systemctl --user restart notesd.service",
+          "windows": "podman machine ssh \"systemctl --user restart notesd.service\""
+        },
+        {
+          "label": "Find the running container",
+          "linux": "podman ps --filter name=systemd-notesd --format '{{.Names}} {{.Status}}'",
+          "windows": "podman ps --filter name=systemd-notesd --format '{{.Names}} {{.Status}}'"
+        },
+        {
+          "label": "Read the restart counter",
+          "linux": "systemctl --user show notesd.service -p NRestarts -p ActiveState",
+          "windows": "podman machine ssh \"systemctl --user show notesd.service -p NRestarts -p ActiveState\""
+        },
+        {
+          "label": "Count the stored notes",
+          "linux": "podman exec systemd-notesd python -c \"import sqlite3; print(sqlite3.connect('/data/notes.db').execute('select count(*) from notes').fetchone()[0])\"",
+          "windows": "podman exec systemd-notesd python -c \"import sqlite3; print(sqlite3.connect('/data/notes.db').execute('select count(*) from notes').fetchone()[0])\""
+        },
+        {
+          "label": "Watch recent container events",
+          "linux": "podman events --filter container=systemd-notesd --since 5m --format '{{.Status}}'",
+          "windows": "podman events --filter container=systemd-notesd --since 5m --format '{{.Status}}'"
+        }
+      ],
+      "files": [],
+      "explain": "The count should include the notes written before the switch to systemd, proving the volume — not the container — holds the data. `NRestarts` and the unit state show whether systemd is managing it as intended.",
+      "terminal": {
+        "commands": [
+          {
+            "name": "Restart the service",
+            "linux": "systemctl --user restart notesd.service",
+            "windows": "podman machine ssh \"systemctl --user restart notesd.service\"",
+            "output": "(no output: the unit restarted)"
+          },
+          {
+            "name": "Read the restart counter",
+            "linux": "systemctl --user show notesd.service -p NRestarts -p ActiveState",
+            "windows": "podman machine ssh \"systemctl --user show notesd.service -p NRestarts -p ActiveState\"",
+            "output": "NRestarts=1\nActiveState=active"
+          },
+          {
+            "name": "Count the stored notes",
+            "linux": "podman exec systemd-notesd python -c \"import sqlite3; print(sqlite3.connect('/data/notes.db').execute('select count(*) from notes').fetchone()[0])\"",
+            "windows": "podman exec systemd-notesd python -c \"import sqlite3; print(sqlite3.connect('/data/notes.db').execute('select count(*) from notes').fetchone()[0])\"",
+            "output": "2"
+          }
+        ]
+      }
+    }
+  ],
+  "tree": "notesd/\n├── .containerignore\n├── app.py\n├── Containerfile\n└── README.md\n\n~/.config/containers/systemd/\n└── notesd.container\n",
+  "config": [
+    {
+      "path": "README.md",
+      "lang": "markdown",
+      "code": "# notesd\n\nRootless notes API managed by Quadlet.\n\n## Build\n\n    podman build -t localhost/notesd:1.0.0 .\n\n## Secret\n\n    printf 'change-me' | podman secret create admin_token -\n\n## Service\n\n    cp notesd.container ~/.config/containers/systemd/\n    systemctl --user daemon-reload\n    systemctl --user start notesd.service\n    loginctl enable-linger \"$USER\"\n\n## Smoke test\n\n    curl -fsS http://127.0.0.1:8080/healthz\n    curl -fsS -H 'X-Admin-Token: change-me' \\\n      -d '{\"body\":\"hello\"}' http://127.0.0.1:8080/notes\n\n## Logs\n\n    journalctl --user -u notesd.service -f\n"
+    }
+  ],
+  "deploymentChecklist": [
+    "`podman build` completes and the image runs as UID 10001, not root",
+    "`curl http://127.0.0.1:8080/healthz` returns 200 and `podman ps` shows (healthy)",
+    "The admin token is only in `/run/secrets/admin_token`; `podman inspect` contains no token",
+    "Notes survive `podman rm` and a full reboot because they live in the `notes-data` volume",
+    "`systemctl --user daemon-reload` generates the unit and `daemon-reload` is run after every edit",
+    "`loginctl enable-linger $USER` is enabled so the service starts without a login session",
+    "A failed start is visible in `systemctl --user status` and `journalctl --user -u notesd.service`",
+    "Before production, push the image to a registry and pin the digest in the Quadlet file",
+    "Back up the volume (`podman volume export notes-data -o notes-data.tar`) before upgrades"
+  ],
+  "failures": [
+    {
+      "symptom": "Quadlet unit fails to start with 'container name is already in use'",
+      "cause": "A manually started container with the same name still exists",
+      "fix": "`podman rm -f notesd` then `systemctl --user restart notesd.service`. Generated containers are named systemd-notesd, so the manual one is a separate object."
+    },
+    {
+      "symptom": "POST returns 401 even though the secret was created",
+      "cause": "The container was started before the secret existed, or the header name does not match",
+      "fix": "Recreate the container so the secret is mounted, and send `X-Admin-Token` exactly. Check with `podman exec <name> ls -l /run/secrets`."
+    },
+    {
+      "symptom": "Service is active but unhealthy, and the log says 'unable to open database file'",
+      "cause": "The volume is mounted without a label on an SELinux host, or the volume is owned by a UID the container cannot write",
+      "fix": "Use `:Z` on the volume mount and confirm the image's UID owns /data. `podman volume inspect notes-data` shows the mountpoint on the host."
+    },
+    {
+      "symptom": "Service does not start after reboot, but works when started manually",
+      "cause": "Lingering is disabled, so the user manager is not running without a session",
+      "fix": "`loginctl enable-linger $USER`, then reboot and check `systemctl --user is-enabled notesd.service` and the journal."
+    }
+  ],
+  "extensions": [
+    "Push the image to a registry, pin the digest in the Quadlet file, and add `AutoUpdate=registry` with a systemd timer running `podman auto-update`.",
+    "Run the API behind a Caddy container on the same user-defined network, and remove the published port so only Caddy is reachable.",
+    "Add `--read-only` and a tmpfs for /tmp, then move the SQLite file to a dedicated volume and verify writes still succeed.",
+    "Add resource limits (`Memory=256m`, `PidsLimit=100`) and a `podman stats` check under load.",
+    "Replace the Python health check with a static binary or `wget` in the image to avoid depending on the interpreter for probes."
+  ]
+}

@@ -1,0 +1,1565 @@
+{
+  "meta": {
+    "topic": "Talend",
+    "slug": "talend",
+    "documentedVersion": "December 2026 snapshot: Talend Open Studio for Data Integration 8.0.1, Java 17, Apache Karaf 4.x, Talend Data Fabric",
+    "generatedAt": "2026-12-19",
+    "authorNote": "Covers Talend job design and production practice, from installing the Studio to runtime internals, CDC, and deployment. Examples use the free Talend Open Studio for Data Integration. Paid Data Fabric and Cloud features are named where they change the answer, but not taught step by step."
+  },
+  "tiers": [
+    {
+      "id": "basic",
+      "title": "Basic — Foundations",
+      "level": 1,
+      "summary": "After this tier you can install Talend Studio, build a small job, and run it on your own machine.",
+      "assumes": "Basic comfort with files and a terminal. No Java or data-engineering background needed.",
+      "modules": [
+        {
+          "id": "b1-what-is-talend",
+          "title": "What Talend Is and How a Job Runs",
+          "plainSummary": "Talend is a visual tool that builds data pipelines: you drag components onto a canvas, set their options, and Talend writes the Java program for you.",
+          "analogy": "Think of a recipe card with picture steps: you connect ingredients to pans and the kitchen does the cooking. The analogy stops at the code: Talend also writes the recipe as Java, so the result runs without the Studio.",
+          "estimatedMinutes": 14,
+          "tags": ["core", "concepts", "jobs"],
+          "explanation": [
+            {
+              "type": "p",
+              "text": "Talend is an ETL tool (a program that moves and cleans data between systems). You build a job in a visual designer. A job is one pipeline: read data, change it, write it somewhere. Instead of writing code, you drop components (ready-made blocks such as `tFileInputDelimited` or `tMap`) on a canvas and join them with row links (lines that carry data from one block to the next)."
+            },
+            {
+              "type": "p",
+              "text": "Talend is not an interpreter that reads your drawing at run time. When you run or build a job, the Studio generates a Java program from the canvas, compiles it, and runs it on a Java virtual machine (the program that runs Java code). That is why a finished job can run on a server with no Studio installed."
+            },
+            {
+              "type": "h",
+              "text": "ETL and ELT in Talend"
+            },
+            {
+              "type": "p",
+              "text": "Talend can transform data before loading it (ETL) with `tMap`, or load raw rows first (ELT) with `tDBOutput` and transform them later in the database with SQL. Many Talend jobs mix both: light cleaning in `tMap`, heavy joins in the warehouse."
+            },
+            {
+              "type": "h",
+              "text": "What a job is made of"
+            },
+            {
+              "type": "list",
+              "items": [
+                "Components: blocks with a fixed set of options, such as `tFileInputDelimited` (read a text file) or `tDBOutput` (write database rows).",
+                "Row links: the main data path. Each link carries a named row, for example `row1`.",
+                "Subjobs: connected groups of components. A job can have several subjobs that run in order.",
+                "Contexts: named sets of settings, such as file paths and passwords, that change between development and production.",
+                "The repository: the Studio workspace that stores projects, jobs, metadata, and routines."
+              ]
+            },
+            {
+              "type": "table",
+              "head": ["Edition", "What you get", "Who pays"],
+              "rows": [
+                ["Talend Open Studio for Data Integration", "Visual job designer, database and file components, routine editor. Free and open source.", "No one"],
+                ["Talend Data Fabric (paid)", "Studio plus monitoring, Data Catalog, Data Quality, API and ESB tools, and support.", "Companies with many jobs"],
+                ["Talend Cloud", "Run and schedule jobs on managed runners, with shared projects.", "Teams that do not want to run servers"]
+              ]
+            },
+            {
+              "type": "callout",
+              "variant": "info",
+              "text": "This course uses the free Open Studio, so every step works without a license. Paid editions add tools around the Studio; the job design skills are the same."
+            },
+            {
+              "type": "p",
+              "text": "Before you install anything, check that Java runs on your machine with `java --version`, and that Maven (a Java build tool used by Talend 8) is present with `mvn -version`. Then look at where Studio keeps projects: `ls ~/Talend` on Linux or `Get-ChildItem $HOME\\Talend` in PowerShell. The next module covers the install itself."
+            }
+          ],
+          "diagram": {
+            "engine": "animated-svg",
+            "title": "From canvas to running job",
+            "caption": "The Studio turns the drawing into Java once. After that, only the compiled job runs.",
+            "steps": [
+              { "label": "Design", "detail": "You place tFileInputDelimited, tMap, and tFileOutputDelimited on the canvas and connect them with row links." },
+              { "label": "Generate", "detail": "Talend writes a Java class. Each component becomes a method, and each row link becomes a typed row variable." },
+              { "label": "Compile", "detail": "The Java compiler turns the generated class into bytecode. A syntax error stops here, before any data moves." },
+              { "label": "Run", "detail": "The JVM runs the job on your machine: read 1,200 rows, keep 1,163 clean rows, write the output file." },
+              { "label": "Log", "detail": "The console prints start, component stats, and end. Row counts show where records were dropped." }
+            ],
+            "staticFrame": "Five stages: design on the canvas, generate Java, compile, run the JVM, write rows and logs."
+          },
+          "examples": [
+            {
+              "title": "A tMap expression looks like Java",
+              "lang": "java",
+              "code": "// In a tMap output column named clean_amount\nrow1.amount == null ? 0.0 : row1.amount\n\n// The same idea for text, using a Talend routine\nStringHandling.TRIM(row1.customer_name)",
+              "explain": "tMap expressions are Java expressions. `row1` is the incoming row, and routines such as `StringHandling` are helper functions that Talend ships with every project.",
+              "output": "clean_amount = 59.9 for a row with amount 59.9; 0.0 for a row with a null amount"
+            }
+          ],
+          "terminal": {
+            "welcome": "These commands run in a safe simulator, not on your machine. Try `java --version` first.",
+            "cwd": { "linux": "~/talend-lab", "windows": "C:\\Users\\learner\\talend-lab" },
+            "commands": [
+              {
+                "name": "java --version",
+                "description": "Print the Java version. Talend 8 needs Java 11 or 17.",
+                "linux": "java --version",
+                "windows": "java --version",
+                "output": "openjdk 17.0.13 2026-10-15\nOpenJDK Runtime Environment (build 17.0.13+10)\nOpenJDK 64-Bit Server VM (build 17.0.13+10, mixed mode)"
+              },
+              {
+                "name": "mvn -version",
+                "description": "Print the Maven version used to build Talend projects.",
+                "linux": "mvn -version",
+                "windows": "mvn -version",
+                "output": "Apache Maven 3.9.9 (8cc66c5eb210c1fb5c8a2b1c1d0f0d3f)\nJava version: 17.0.13, vendor: Eclipse Adoptium"
+              },
+              {
+                "name": "ls ~/Talend",
+                "description": "List Talend workspaces. Windows uses Get-ChildItem.",
+                "linux": "ls ~/Talend",
+                "windows": "Get-ChildItem $HOME\\Talend",
+                "output": "OrdersHub    (Windows: Mode Name ---- ---- d---- OrdersHub)"
+              }
+            ]
+          },
+          "useCases": {
+            "good": [
+              "Moving nightly order files into a reporting database",
+              "Joining a CRM export with an ERP table on customer id",
+              "A team that wants a visual design that analysts can read"
+            ],
+            "avoid": [
+              { "when": "One analyst needs one number once", "instead": "a read-only SQL query", "why": "A job adds build and maintenance work for a single question." },
+              { "when": "The rule is pure SQL inside one warehouse", "instead": "dbt or warehouse SQL", "why": "Talend adds a layer that the warehouse already covers." },
+              { "when": "You need sub-second reaction to every click", "instead": "an event stream or direct service call", "why": "Most Talend jobs run on a schedule and are minutes behind." }
+            ]
+          },
+          "alternatives": {
+            "baseline": "Talend Open Studio job",
+            "rows": [
+              { "approach": "Informatica PowerCenter", "pros": ["Large enterprise install base", "Strong metadata and governance features"], "cons": ["Expensive license", "Heavy install and admin"], "performance": "High throughput on its own grid", "ecosystem": "Mature enterprise connectors", "bestFor": "Enterprises with existing PowerCenter teams" },
+              { "approach": "SQL Server Integration Services (SSIS)", "pros": ["Included with SQL Server", "Fast with Microsoft tools"], "cons": ["Tied to SQL Server tooling and Windows", "Visual studio project files are harder to review"], "performance": "Fast inside the Microsoft stack", "ecosystem": "Microsoft data platform", "bestFor": "Microsoft-only shops" },
+              { "approach": "dbt plus an orchestrator (Airflow)", "pros": ["Rules live as reviewed SQL", "Cheap and simple"], "cons": ["Needs SQL skills", "Less natural for complex file and API logic"], "performance": "Uses warehouse compute", "ecosystem": "SQL-first analytics", "bestFor": "Warehouse-centric analytics teams" }
+            ]
+          },
+          "references": [
+            { "title": "Talend help center: Studio documentation", "url": "https://help.talend.com/", "kind": "official" },
+            { "title": "Talend open-source component source code (GitHub)", "url": "https://github.com/Talend/tcommon-studio-se", "kind": "source" },
+            { "title": "Extract, transform, load (overview)", "url": "https://en.wikipedia.org/wiki/Extract,_transform,_load", "kind": "article" },
+            { "title": "Qlik Talend: data integration products", "url": "https://www.qlik.com/us/products/talend", "kind": "official" }
+          ]
+        },
+        {
+          "id": "b1-studio-and-first-job",
+          "title": "Studio Setup and Your First Job",
+          "plainSummary": "Install Talend Studio, create a project, and build a job that reads a CSV file, cleans one column, and writes a new file.",
+          "analogy": "Like setting up a workbench before cooking: unpack the tools, make a clear space, and line up the ingredients. The analogy stops at storage: Talend keeps a workspace folder that holds every job and setting, so losing it loses your work.",
+          "estimatedMinutes": 16,
+          "tags": ["setup", "studio", "first-job"],
+          "explanation": [
+            {
+              "type": "p",
+              "text": "You install Talend in three parts: a Java runtime, the Studio itself (a zip file you unpack), and a workspace folder (where projects live). The workspace is a normal directory. Back it up or put it in Git."
+            },
+            {
+              "type": "p",
+              "text": "Unpack the Studio with `unzip TalendOpenStudio_forDataIntegration-8.0.1.zip -d ~/talend` on Linux, or `Expand-Archive -Path TalendOpenStudio_forDataIntegration-8.0.1.zip -DestinationPath $HOME\\talend` in PowerShell on Windows. Start it with `Talend-Studio.sh` on Linux or `Talend-Studio-win-x86_64.exe` on Windows."
+            },
+            {
+              "type": "h",
+              "text": "Create a project and a job"
+            },
+            {
+              "type": "list",
+              "ordered": true,
+              "items": [
+                "On first start, pick a workspace folder, for example `~/Talend/OrdersHub`.",
+                "Choose Create a new project and name it `OrdersHub`.",
+                "In the Repository tree, right-click Job Designs and choose Create job.",
+                "Name the job `orders_stage` and click Finish. An empty canvas opens."
+              ]
+            },
+            {
+              "type": "p",
+              "text": "Build the flow with four steps. Drag `tFileInputDelimited` from the Palette. In its Component tab, set File name/Stream to `data/raw/orders.csv`, Header to 1 row, and Field separator to `;`. Add `tMap`, then `tFileOutputDelimited` with File name `data/out/orders_clean.csv`. Right-click the input and choose Row > Main to connect it to `tMap`, then connect `tMap` to the output the same way."
+            },
+            {
+              "type": "code",
+              "lang": "text",
+              "caption": "The first job in text form",
+              "code": "tFileInputDelimited (data/raw/orders.csv, header 1, separator ;)\n      |  row1: order_id, customer_id, order_date, amount, status\n      v\ntMap (output table: order_id, customer_id, amount, status)\n      |  row2\n      v\ntFileOutputDelimited (data/out/orders_clean.csv, header 1, separator ,)"
+            },
+            {
+              "type": "p",
+              "text": "Open `tMap` and set the properties: `order_id` as String, `customer_id` as Integer, `amount` as Double, and `status` as String. Select the fields on the left and drop them on the right output table. Then run the job with F6 or the Run button. The console below the canvas shows print lines such as `Starting job` and `[statistics] 1200 rows in -> 1200 rows out`."
+            },
+            {
+              "type": "callout",
+              "variant": "warning",
+              "text": "Check the field separator before you run. A comma-separated file read with `;` gives one giant column and no error. Talend shows the first rows when you click the file field and choose Fetch schema, which is a fast way to confirm the schema."
+            },
+            {
+              "type": "p",
+              "text": "When the run succeeds, the new file sits in your project folder. Confirm it exists with `ls project/data/out` on Linux or `Get-ChildItem project\\data\\out` in PowerShell."
+            }
+          ],
+          "diagram": {
+            "engine": "animated-svg",
+            "title": "First pass through orders_stage",
+            "caption": "Each component reads the row link from the one before it, so the row count changes in one place only.",
+            "steps": [
+              { "label": "Configure input", "detail": "tFileInputDelimited opens data/raw/orders.csv, reads the header, and splits each line on ;" },
+              { "label": "Read rows", "detail": "1,200 rows arrive. Talend checks each value against the declared types." },
+              { "label": "Map", "detail": "tMap copies four fields into row2. Text is trimmed, and the output order changes to match the target." },
+              { "label": "Write output", "detail": "tFileOutputDelimited writes 1,200 rows to data/out/orders_clean.csv with a comma separator." },
+              { "label": "Report", "detail": "The console prints the run time and the row count for each component." }
+            ],
+            "staticFrame": "Five steps: configure input, read 1,200 rows, map four fields, write 1,200 rows, report counts."
+          },
+          "examples": [
+            {
+              "title": "Trim and rename a column in tMap",
+              "lang": "java",
+              "code": "// Output column: customer_name (String)\nStringHandling.UPCASE(StringHandling.TRIM(row1.customer_name))\n\n// Output column: order_month (String)\nTalendDate.formatDate(\"yyyy-MM\", TalendDate.parseDate(\"yyyy-MM-dd\", row1.order_date))",
+              "explain": "The first expression trims spaces and changes case. The second parses a text date and prints only the year and month, so a report can group by month.",
+              "output": "\"  ada lovelace \" -> \"ADA LOVELACE\"\n\"2026-12-17\" -> \"2026-12\""
+            }
+          ],
+          "terminal": {
+            "welcome": "Try the setup commands. The simulator prints authored output only.",
+            "cwd": { "linux": "~/talend-lab", "windows": "C:\\Users\\learner\\talend-lab" },
+            "commands": [
+              {
+                "name": "unzip TalendOpenStudio_forDataIntegration-8.0.1.zip",
+                "description": "Unpack Studio on Linux. Windows uses Expand-Archive.",
+                "linux": "unzip TalendOpenStudio_forDataIntegration-8.0.1.zip -d ~/talend",
+                "windows": "Expand-Archive -Path TalendOpenStudio_forDataIntegration-8.0.1.zip -DestinationPath $HOME\\talend",
+                "output": "Archive unpacked to ~/talend/TOS_DI-linux-gtk-x86_64 (Windows: $HOME\\talend\\TOS_DI-win-x86_64)"
+              },
+              {
+                "name": "Talend-Studio.sh",
+                "description": "Start the Studio on Linux. On Windows run the .exe file.",
+                "linux": "~/talend/TOS_DI-linux-gtk-x86_64/Talend-Studio.sh",
+                "windows": "& \"$HOME\\talend\\TOS_DI-win-x86_64\\Talend-Studio-win-x86_64.exe\"",
+                "output": "Workspace: /home/learner/Talend/OrdersHub\nProject: OrdersHub"
+              },
+              {
+                "name": "ls project/data/out",
+                "description": "Check that the job wrote its output file.",
+                "linux": "ls project/data/out",
+                "windows": "Get-ChildItem project\\data\\out",
+                "output": "orders_clean.csv"
+              }
+            ]
+          },
+          "useCases": {
+            "good": [
+              "A quick first job that copies a partner CSV into a clean file",
+              "Teaching a new team member how components connect",
+              "Checking a file schema with Fetch schema before writing a real job"
+            ],
+            "avoid": [
+              { "when": "The file has nested JSON or XML with changing shape", "instead": "tFileInputJSON with a JSON path or a schema-aware parser", "why": "A flat delimited reader cannot follow nested fields." },
+              { "when": "The file is larger than memory", "instead": "stream the file through the job with a database or a chunked reader", "why": "Some file components load all rows before writing, which can run out of heap." }
+            ]
+          },
+          "alternatives": {
+            "baseline": "tFileInputDelimited to tMap to tFileOutputDelimited",
+            "rows": [
+              { "approach": "tFileInputFullRow to tMap", "pros": ["No schema guess needed"], "cons": ["All columns arrive as one text field", "Splitting and typing moves into Java expressions"], "performance": "Slightly faster to start", "ecosystem": "Built into Talend", "bestFor": "Files with irregular columns or bad headers" },
+              { "approach": "tFileInputExcel", "pros": ["Reads .xlsx sheets and cell types"], "cons": ["Slower than text files", "Formatting mistakes break types"], "performance": "Slower on large sheets", "ecosystem": "Built into Talend", "bestFor": "Files that arrive from business users as spreadsheets" },
+              { "approach": "Warehouse COPY or external table", "pros": ["Fastest for bulk load", "No job to maintain"], "cons": ["No cleaning step unless the file is already exact"], "performance": "Database native bulk loader", "ecosystem": "PostgreSQL COPY, Snowflake COPY INTO", "bestFor": "Exact CSV handoffs directly into a warehouse" }
+            ]
+          },
+          "references": [
+            { "title": "Talend help center: getting started with Studio", "url": "https://help.talend.com/", "kind": "official" },
+            { "title": "Talend open-source tFileInputDelimited source", "url": "https://github.com/Talend/tcommon-studio-se", "kind": "source" },
+            { "title": "RFC 4180: common format for CSV files", "url": "https://www.rfc-editor.org/rfc/rfc4180", "kind": "spec" },
+            { "title": "Adoptium: OpenJDK downloads", "url": "https://adoptium.net/", "kind": "official" }
+          ]
+        },
+        {
+          "id": "b1-components-and-tmap",
+          "title": "Components and tMap Transformations",
+          "plainSummary": "tMap joins, filters, and reshapes rows; its expressions are plain Java with helper routines.",
+          "analogy": "A sorting desk with two trays: rows come in from the left, get matched by key, and leave on the right into labeled piles. The analogy stops at errors: one bad expression fails the whole job, not just one row.",
+          "estimatedMinutes": 18,
+          "tags": ["tmap", "transform", "components"],
+          "explanation": [
+            {
+              "type": "p",
+              "text": "Most Talend transformations happen in `tMap`. A tMap has input tables on the left and output tables on the right. An input table is a stream of rows, usually a main link such as `row1`. An output table is a new named row, for example `out1`, with the columns you choose."
+            },
+            {
+              "type": "h",
+              "text": "Lookups and join modes"
+            },
+            {
+              "type": "p",
+              "text": "You can join a second input by adding it as a lookup on an input table. The lookup matches on one or more keys. Each lookup has a match model: `Unique match` expects at most one row, `First match` takes the first, and `All matches` emits one output row per match. Left outer join keeps unmatched main rows with null lookups. Inner join drops them."
+            },
+            {
+              "type": "callout",
+              "variant": "warning",
+              "text": "An inner join silently drops unmatched rows. After the run, compare input and output counts. If the count drops more than you expected, a key format is probably wrong: `1001` vs ` 1001 ` or `1001.0`."
+            },
+            {
+              "type": "h",
+              "text": "Expressions and routines"
+            },
+            {
+              "type": "code",
+              "lang": "java",
+              "caption": "Common tMap expressions",
+              "code": "// Default a null amount to zero\nrow1.amount == null ? 0.0 : row1.amount\n\n// Keep only rows that are not cancelled\n!\"CANCELLED\".equalsIgnoreCase(row1.status)\n\n// Join two text fields into one name\nStringHandling.TRIM(row1.first_name) + \" \" + StringHandling.TRIM(row1.last_name)\n\n// Parse a date written as dd/MM/yyyy\nTalendDate.parseDate(\"dd/MM/yyyy\", row1.order_date)\n\n// Round money to two decimals\nNumeric.round(row1.amount, 2, 4)"
+            },
+            {
+              "type": "p",
+              "text": "Talend ships routines (shared functions) in groups such as `StringHandling` for text, `TalendDate` for dates, `Numeric` for numbers, and `Relational` for null and comparison tests. You can open the Routines folder in the Repository tree to see the Java code of each helper."
+            },
+            {
+              "type": "h",
+              "text": "Other row components"
+            },
+            {
+              "type": "list",
+              "items": [
+                "`tFilterRow` keeps rows that match a condition, such as `row1.amount >= 0`.",
+                "`tAggregateRow` groups rows and computes counts, sums, or max values.",
+                "`tSortRow` sorts on one or more keys before a unique check.",
+                "`tUniqRow` removes duplicate rows by key and sends duplicates to a reject link.",
+                "`tMap` can also use the `Filter` column on an output table to drop rows with an expression."
+              ]
+            },
+            {
+              "type": "p",
+              "text": "Inspect a mapped file with `head -n 3 data/out/orders_clean.csv` on Linux or `Get-Content data/out/orders_clean.csv -TotalCount 3` in PowerShell. Count its lines with `wc -l` or `(Get-Content data/out/orders_clean.csv | Measure-Object -Line).Lines`. Then check for cancelled rows with `grep -c CANCELLED` or `Select-String -Pattern CANCELLED`."
+            }
+          ],
+          "diagram": {
+            "engine": "animated-svg",
+            "title": "tMap lookup with an inner join",
+            "caption": "The lookup match mode decides whether unmatched main rows survive. Change it to Left outer and the count goes up.",
+            "steps": [
+              { "label": "Main rows in", "detail": "1,163 order rows enter tMap from row1." },
+              { "label": "Lookup", "detail": "Each order looks up its customer in a second input on customer_id." },
+              { "label": "Match", "detail": "1,152 orders find a customer. 11 orders have a customer_id missing from the lookup." },
+              { "label": "Join mode", "detail": "With inner join, the 11 unmatched rows are dropped. With left outer join they leave with null customer fields." },
+              { "label": "Output", "detail": "row2 receives 1,152 rows with customer name and plan added." }
+            ],
+            "staticFrame": "Five steps: 1,163 rows in, lookup on customer_id, 1,152 matched, inner join drops 11, 1,152 rows out."
+          },
+          "examples": [
+            {
+              "title": "Clean text and compute a rounded total",
+              "lang": "java",
+              "code": "// column: customer (String)\nStringHandling.UPCASE(StringHandling.TRIM(row1.customer))\n\n// column: total (Double)\nNumeric.round(row1.amount * 1.20, 2, 4)\n\n// column: is_high_value (Boolean)\nrow1.amount != null && row1.amount >= 500",
+              "explain": "Each output column holds one Java expression. Expressions can read any field of the current row and any matched lookup row.",
+              "output": "customer = \" ada lovelace \" -> \"ADA LOVELACE\"\namount = 59.90 -> total = 71.88\namount = 600 -> is_high_value = true"
+            },
+            {
+              "title": "What a tMap expression returns",
+              "lang": "java",
+              "code": "// tMap output column: clean_code (String)\nStringHandling.UPCASE(StringHandling.TRIM(\"  pro \"))",
+              "explain": "`TRIM` removes leading and trailing spaces. `UPCASE` changes letters to capitals. The result is a String with no spaces around it.",
+              "output": "PRO"
+            }
+          ],
+          "terminal": {
+            "welcome": "Count and check rows from the mapped output. Output is authored.",
+            "cwd": { "linux": "~/talend-lab", "windows": "C:\\Users\\learner\\talend-lab" },
+            "commands": [
+              {
+                "name": "wc -l data/out/orders_clean.csv",
+                "description": "Count output lines, including the header. Windows uses Measure-Object.",
+                "linux": "wc -l data/out/orders_clean.csv",
+                "windows": "(Get-Content data/out/orders_clean.csv | Measure-Object -Line).Lines",
+                "output": "1153"
+              },
+              {
+                "name": "head -n 3 data/out/orders_clean.csv",
+                "description": "Show the first three output lines on Linux or Windows.",
+                "linux": "head -n 3 data/out/orders_clean.csv",
+                "windows": "Get-Content data/out/orders_clean.csv -TotalCount 3",
+                "output": "order_id,customer,amount,total\n1001,ADA LOVELACE,59.90,71.88\n1002,GRACE HOPPER,12.50,15.00"
+              },
+              {
+                "name": "grep -c CANCELLED data/out/orders_clean.csv",
+                "description": "Count cancelled rows left in the output. Windows uses Select-String.",
+                "linux": "grep -c CANCELLED data/out/orders_clean.csv",
+                "windows": "(Select-String -Path data/out/orders_clean.csv -Pattern CANCELLED).Count",
+                "output": "0"
+              }
+            ]
+          },
+          "useCases": {
+            "good": [
+              "Joining orders to a customer lookup and adding customer names",
+              "Standardizing text (trim, uppercase) and fixing date formats",
+              "Splitting one input into clean and rejected output tables"
+            ],
+            "avoid": [
+              { "when": "You need a many-to-many join with huge lookup tables", "instead": "join in the database or warehouse with SQL", "why": "A tMap lookup holds the lookup side in memory, which gets slow and can run out of heap." },
+              { "when": "The rule needs a loop across rows of the same table", "instead": "SQL window functions or tAggregateRow", "why": "tMap works one row at a time; it cannot look at neighboring rows." }
+            ]
+          },
+          "alternatives": {
+            "baseline": "tMap with lookup and expressions",
+            "rows": [
+              { "approach": "tJoin", "pros": ["Explicit join component", "Shows both inner and left outer outputs"], "cons": ["Needs sorted input on the key", "More components to wire than tMap"], "performance": "Slightly lower memory use on large inputs", "ecosystem": "Built into Talend", "bestFor": "Joining two large sorted streams" },
+              { "approach": "tFilterRow plus tAggregateRow", "pros": ["No Java needed for simple filters and totals", "Easy for non-programmers to read"], "cons": ["One step per rule", "Expressions are still needed for complex logic"], "performance": "Similar to tMap", "ecosystem": "Built into Talend", "bestFor": "Simple filter and group-by flows" },
+              { "approach": "SQL inside tDBInput", "pros": ["Database does the join and filter", "Uses database indexes"], "cons": ["Rules hide inside SQL text", "Tied to one database dialect"], "performance": "Best when the database is already the source", "ecosystem": "Every database", "bestFor": "Large joins between database tables" }
+            ]
+          },
+          "references": [
+            { "title": "Talend help center: tMap component reference", "url": "https://help.talend.com/", "kind": "official" },
+            { "title": "Talend open-source component sources", "url": "https://github.com/Talend/tcommon-studio-se", "kind": "source" },
+            { "title": "Java operators and expressions (tutorial)", "url": "https://docs.oracle.com/javase/tutorial/java/nutsandbolts/operators.html", "kind": "official" }
+          ]
+        },
+        {
+          "id": "b1-files-databases-and-running",
+          "title": "Files, Databases, and Running a Job",
+          "plainSummary": "Jobs read and write files and database tables, and you can run them from the Studio or from a script on a server.",
+          "analogy": "A job is like a courier route: pick up from one address, drop at another, and sign the log at each stop. The analogy stops at ties: a courier can rerun the same route safely, and a job must also be written to be safe on reruns.",
+          "estimatedMinutes": 17,
+          "tags": ["files", "databases", "run"],
+          "explanation": [
+            {
+              "type": "p",
+              "text": "Talend has components for files and for databases. File components include `tFileInputDelimited` and `tFileOutputDelimited` for CSV, `tFileInputJSON` and `tWriteJSONField` for JSON, and `tFileInputParquet` and `tFileOutputParquet` for Parquet. Database components include `tDBConnection` (one shared connection per job), `tDBInput` (read a table or query), and `tDBOutput` (insert, update, or upsert rows)."
+            },
+            {
+              "type": "p",
+              "text": "Before a database job runs, the job needs a JDBC driver (the Java library that talks to that database). Put the driver jar in the `lib` folder next to the Studio launcher, or add it through the project's libraries. Each database has its own component set, such as `tPostgresqlInput` and `tPostgresqlOutput`, so you can set database-specific options like batch size."
+            },
+            {
+              "type": "h",
+              "text": "A small file-to-database job"
+            },
+            {
+              "type": "code",
+              "lang": "text",
+              "caption": "orders_to_db: read a clean file and upsert into the warehouse",
+              "code": "tDBConnection (warehouse, user, password)\n   |  onSubjobOk\ntFileInputDelimited (data/out/orders_clean.csv)\n   |  row1\ntMap (typed columns: order_id, customer_id, amount, status)\n   |  row2\ntDBOutput (table fact_orders, action INSERT_OR_UPDATE, key order_id)"
+            },
+            {
+              "type": "p",
+              "text": "Run the job in the Studio with F6. The Run tab shows a log line for every component. To run without the Studio, right-click the job and choose Build Job. Pick Standalone job and extract the zip on the server. Inside it you get the compiled jar, a `run` script, and the job's compiled classes."
+            },
+            {
+              "type": "p",
+              "text": "From a terminal, run the generated script: `./OrdersHub_Daily/orders_daily_run.sh` on Linux or `.\\OrdersHub_Daily\\orders_daily_run.bat` in PowerShell. Read its log with `tail -n 20 logs/orders_job.log` on Linux or `Get-Content logs/orders_job.log -Tail 20` on Windows. Check the target row count with `wc -l` or `Measure-Object` on a file output."
+            },
+            {
+              "type": "callout",
+              "variant": "info",
+              "text": "A Talend job log uses levels such as INFO, WARN, and ERROR. `tLogCatcher` can also capture the error rows inside the job so they can be written to a file or database. The Advanced tier shows how."
+            }
+          ],
+          "diagram": {
+            "engine": "animated-svg",
+            "title": "orders_to_db from Studio run to server script",
+            "caption": "The same compiled job runs in both places. The script only sets the Java classpath and starts it.",
+            "steps": [
+              { "label": "Connect", "detail": "tDBConnection opens one connection to the warehouse." },
+              { "label": "Read file", "detail": "tFileInputDelimited reads 1,152 clean rows from orders_clean.csv." },
+              { "label": "Type values", "detail": "tMap sets exact types for the database columns, such as Long for order_id and BigDecimal for amount." },
+              { "label": "Write rows", "detail": "tDBOutput sends 66 inserts and 41 updates, matched on order_id." },
+              { "label": "Log result", "detail": "The log records start, row counts, and finished status. Exit code 0 means success." }
+            ],
+            "staticFrame": "Five steps: connect, read 1,152 rows, type columns, write 66 inserts and 41 updates, log result."
+          },
+          "examples": [
+            {
+              "title": "Build a target database row in tMap",
+              "lang": "java",
+              "code": "// output column: order_id (Long)\nLong.parseLong(row1.order_id)\n\n// output column: amount (BigDecimal)\nnew java.math.BigDecimal(row1.amount).setScale(2, java.math.RoundingMode.HALF_UP)\n\n// output column: loaded_at (Date)\nTalendDate.getCurrentDate()",
+              "explain": "Database columns need exact Java types. A Long key avoids text sort mistakes, and BigDecimal keeps money exact.",
+              "output": "order_id = 1001 (Long), amount = 59.90 (BigDecimal), loaded_at = 2026-12-19 10:15:01"
+            }
+          ],
+          "terminal": {
+            "welcome": "Run the built job and read its log. The simulator shows authored output only.",
+            "cwd": { "linux": "~/talend-lab/OrdersHub_Daily", "windows": "C:\\Users\\learner\\talend-lab\\OrdersHub_Daily" },
+            "commands": [
+              {
+                "name": "orders_daily_run.sh",
+                "description": "Run the standalone job on Linux. Windows uses the .bat file.",
+                "linux": "./orders_daily_run.sh",
+                "windows": ".\\orders_daily_run.bat",
+                "output": "[INFO] Starting job orders_daily\n[INFO] tDBOutput_1: 66 inserts, 41 updates\n[INFO] Job finished at 2026-12-19 10:15:01"
+              },
+              {
+                "name": "tail -n 20 logs/orders_job.log",
+                "description": "Read the last lines of the job log. Windows uses Get-Content -Tail.",
+                "linux": "tail -n 20 logs/orders_job.log",
+                "windows": "Get-Content logs/orders_job.log -Tail 20",
+                "output": "2026-12-19 10:15:01 INFO  orders_daily - Job finished with status OK\n2026-12-19 10:15:01 INFO  orders_daily - rows read: 1152, rows written: 107"
+              },
+              {
+                "name": "wc -l data/out/orders_clean.csv",
+                "description": "Check the row count of a file target.",
+                "linux": "wc -l data/out/orders_clean.csv",
+                "windows": "(Get-Content data/out/orders_clean.csv | Measure-Object -Line).Lines",
+                "output": "1153"
+              }
+            ]
+          },
+          "useCases": {
+            "good": [
+              "Loading a cleaned CSV into a warehouse table",
+              "Copying a table from one database to another",
+              "Running a scheduled job on a server with no Studio installed"
+            ],
+            "avoid": [
+              { "when": "Both ends are the same database", "instead": "INSERT INTO ... SELECT in SQL", "why": "Moving rows out of the database and back in adds time with no gain." },
+              { "when": "Rows must be visible within seconds", "instead": "a streaming job or database trigger", "why": "A job started from a script runs on a schedule." }
+            ]
+          },
+          "alternatives": {
+            "baseline": "Talend job with tFileInputDelimited and tDBOutput",
+            "rows": [
+              { "approach": "Database bulk COPY", "pros": ["Very fast for raw loads", "No extra process"], "cons": ["Cleaning must happen before the file is written", "Errors are reported by the database, not the job"], "performance": "Fastest bulk path", "ecosystem": "PostgreSQL COPY, Snowflake COPY INTO", "bestFor": "Exact flat files going straight into a table" },
+              { "approach": "Talend ELT (tDBOutput raw, then SQL in the warehouse)", "pros": ["Joins and heavy rules use the database engine", "Raw data stays for rebuilds"], "cons": ["Needs warehouse compute", "Rules live in SQL, outside the job canvas"], "performance": "Better for large joins", "ecosystem": "Talend plus warehouse SQL", "bestFor": "Warehouses with spare compute" },
+              { "approach": "Standalone job on a server script", "pros": ["Runs with no Studio", "Fits cron or Task Scheduler"], "cons": ["You must ship the jar and its dependencies", "Secrets need a safe source"], "performance": "Same as Studio run; less memory overhead", "ecosystem": "Java on any server", "bestFor": "Scheduled production runs" }
+            ]
+          },
+          "references": [
+            { "title": "Talend help center: building and running jobs", "url": "https://help.talend.com/", "kind": "official" },
+            { "title": "PostgreSQL: COPY command", "url": "https://www.postgresql.org/docs/current/sql-copy.html", "kind": "official" },
+            { "title": "Apache Parquet documentation", "url": "https://parquet.apache.org/docs/", "kind": "official" },
+            { "title": "JDBC overview (Oracle)", "url": "https://docs.oracle.com/javase/tutorial/jdbc/overview/index.html", "kind": "official" }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "advanced",
+      "title": "Advanced — Production Jobs",
+      "level": 2,
+      "summary": "After this tier you can make jobs safe to rerun, configurable per environment, guarded by rejects, and efficient on real data.",
+      "assumes": "You can build and run a tMap job that reads a file and writes a database table.",
+      "modules": [
+        {
+          "id": "a1-contexts-and-parameters",
+          "title": "Contexts, Parameters, and Environments",
+          "plainSummary": "A context is a named set of settings, so the same job can run in test and production with different paths and passwords.",
+          "analogy": "Like a car's saved seat positions: the car is the same, but each driver presses one button to get their own setup. The analogy stops at secrets: a saved password in a file is visible to anyone who reads the file.",
+          "estimatedMinutes": 15,
+          "tags": ["contexts", "config", "security"],
+          "explanation": [
+            {
+              "type": "p",
+              "text": "A context is a named bag of variables attached to a job. Each context variable has a name, a type, and a value, such as `db_host = localhost` and `out_dir = data/out`. You can create several context groups, for example `Dev` and `Prod`, each with its own values."
+            },
+            {
+              "type": "p",
+              "text": "In expressions, you read a context variable as `context.db_host`. In a component field that accepts context variables, type `context.out_dir` directly instead of a fixed path. Then the job has no hard-coded environment values."
+            },
+            {
+              "type": "h",
+              "text": "Setting the context at run time"
+            },
+            {
+              "type": "p",
+              "text": "When a built job starts, it picks a context group. You can pass one with `--context=Prod`, and override single variables with `--context_param key=value`. Values passed at run time win over values stored in the context group. A context file loaded by `tContextLoad` is another common source: the file has two columns, variable name and value."
+            },
+            {
+              "type": "code",
+              "lang": "text",
+              "caption": "Context groups in the job's Contexts tab",
+              "code": "Variable      Dev                        Prod\n-----------   -------------------------  ---------------------------------\ndb_host       localhost                  warehouse.internal\ndb_name       orders_dev                 orders\nout_dir       data/dev/out               /var/data/orders/out\nmail_to       learner@example.test       data-oncall@example.test"
+            },
+            {
+              "type": "callout",
+              "variant": "warning",
+              "text": "Do not store production passwords in the repository's context values. The repository is a folder people copy and commit. Keep secrets out of it, load them from a secret store or an encrypted file, and grant only the job's database user the access it needs."
+            },
+            {
+              "type": "h",
+              "text": "Contexts and Java routines"
+            },
+            {
+              "type": "p",
+              "text": "If you set a context variable in code, use `context.setProperty(\"out_dir\", \"/var/data/out\")`? No: Talend context values are fields on the generated `context` object, so code normally reads them, not sets them. For values computed during a run, put them in `globalMap`, a map shared by all components in the job."
+            },
+            {
+              "type": "p",
+              "text": "Try the run-time overrides in your project. Set a variable in Linux with `export TS_ENV=prod`, or in PowerShell with `$env:TS_ENV = \"prod\"`. Run the built job with `./orders_daily_run.sh --context=Prod` or `.\\orders_daily_run.bat --context=Prod`. Read the context file with `cat context/prod.properties` on Linux or `Get-Content context\\prod.properties` in PowerShell."
+            }
+          ],
+          "diagram": {
+            "engine": "animated-svg",
+            "title": "How a run-time context value is chosen",
+            "caption": "Later sources override earlier ones. The job fails fast when a required value is missing, before it opens any database.",
+            "steps": [
+              { "label": "Stored group", "detail": "The job starts with the Dev group: db_host = localhost." },
+              { "label": "Context file", "detail": "tContextLoad reads prod.properties and sets db_host = warehouse.internal." },
+              { "label": "Run-time override", "detail": "--context_param db_host=warehouse-replica.internal replaces the loaded value." },
+              { "label": "Check", "detail": "The job checks that db_host and out_dir are not empty. Both pass." },
+              { "label": "Connect", "detail": "tDBConnection opens warehouse-replica.internal. The Dev values never reach the database." }
+            ],
+            "staticFrame": "Five steps: stored Dev value, context file override, run-time override, validation check, connect to the final host."
+          },
+          "examples": [
+            {
+              "title": "Read a context value in a component and in Java",
+              "lang": "java",
+              "code": "// In tFileOutputDelimited File name field:\ncontext.out_dir + \"/orders_clean.csv\"\n\n// In a tMap output column: run_env (String)\ncontext.env_name\n\n// In a routine that builds a file name:\n\"orders_\" + TalendDate.formatDate(\"yyyy-MM-dd\", TalendDate.getCurrentDate()) + \".csv\"",
+              "explain": "Context variables behave like typed fields in expressions. The routine example shows that a computed name can combine a date with fixed text so each day gets its own file.",
+              "output": "\"Prod\" for env_name when the Prod context is active"
+            }
+          ],
+          "terminal": {
+            "welcome": "Try the parameter commands in the safe simulator.",
+            "cwd": { "linux": "~/talend-lab/OrdersHub_Daily", "windows": "C:\\Users\\learner\\talend-lab\\OrdersHub_Daily" },
+            "commands": [
+              {
+                "name": "export TS_ENV=prod",
+                "description": "Set an environment variable on Linux. PowerShell sets $env: with the same name.",
+                "linux": "export TS_ENV=prod",
+                "windows": "$env:TS_ENV = \"prod\"",
+                "output": "(no output on success)"
+              },
+              {
+                "name": "--context=Prod",
+                "description": "Run the job with the Prod context group.",
+                "linux": "./orders_daily_run.sh --context=Prod",
+                "windows": ".\\orders_daily_run.bat --context=Prod",
+                "output": "[INFO] Using context group: Prod\n[INFO] db_host=warehouse.internal\n[INFO] Job finished with status OK"
+              },
+              {
+                "name": "--context_param db_host=",
+                "description": "Override one variable for this run only.",
+                "linux": "./orders_daily_run.sh --context=Prod --context_param db_host=warehouse-replica.internal",
+                "windows": ".\\orders_daily_run.bat --context=Prod --context_param db_host=warehouse-replica.internal",
+                "output": "[INFO] Using context group: Prod\n[INFO] db_host=warehouse-replica.internal (overridden)\n[INFO] Job finished with status OK"
+              },
+              {
+                "name": "cat context/prod.properties",
+                "description": "Show the context file. Windows uses Get-Content.",
+                "linux": "cat context/prod.properties",
+                "windows": "Get-Content context\\prod.properties",
+                "output": "db_host=warehouse.internal\ndb_name=orders\nout_dir=/var/data/orders/out"
+              }
+            ]
+          },
+          "useCases": {
+            "good": [
+              "One job that runs on a laptop, test, and production",
+              "Switching output folders per environment without editing the job",
+              "Passing a date or batch id for one manual run with --context_param"
+            ],
+            "avoid": [
+              { "when": "You need many business settings that non-developers change", "instead": "a small settings table read at job start or a config API", "why": "Rebuilding and redeploying a job for each setting change is slow and risky." },
+              { "when": "The value is a secret and the repository is shared", "instead": "a secret manager or an encrypted file outside Git", "why": "Context values are stored in plain text inside the project." }
+            ]
+          },
+          "alternatives": {
+            "baseline": "Talend contexts and run-time context parameters",
+            "rows": [
+              { "approach": "Environment variables", "pros": ["No files to ship", "Standard on servers and in containers"], "cons": ["Shared across all jobs on the host", "Harder to see per-job values"], "performance": "No run-time cost", "ecosystem": "Linux, Windows, CI systems", "bestFor": "Runner-level secrets and host names" },
+              { "approach": "tContextLoad from a properties file", "pros": ["One file per environment", "Ops can change values without a rebuild"], "cons": ["Plain text secrets if not protected", "Bad file permissions expose credentials"], "performance": "One small read per run", "ecosystem": "Talend built-in component", "bestFor": "Team settings in files kept outside the repository" },
+              { "approach": "Cloud secret manager", "pros": ["Audited access and rotation", "Secrets are never on disk"], "cons": ["Extra service and permissions to set up", "Job needs a client library or API call"], "performance": "One network call at start", "ecosystem": "HashiCorp Vault, AWS Secrets Manager, Azure Key Vault", "bestFor": "Production databases and regulated data" }
+            ]
+          },
+          "references": [
+            { "title": "Talend help center: contexts and variables", "url": "https://help.talend.com/", "kind": "official" },
+            { "title": "OWASP secrets management cheat sheet", "url": "https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html", "kind": "article" },
+            { "title": "The Twelve-Factor App: config", "url": "https://12factor.net/config", "kind": "article" }
+          ]
+        },
+        {
+          "id": "a2-incremental-loads-and-upserts",
+          "title": "Incremental Loads and Upserts",
+          "plainSummary": "Read only rows that changed since the last run, remove duplicate keys, and write them with update-or-insert.",
+          "analogy": "Like refilling a shelf with only new milk cartons and swapping the old ones by date stamp. The analogy stops at deletes: a missing carton is not removed unless the job is told how to spot it.",
+          "estimatedMinutes": 19,
+          "tags": ["incremental", "upsert", "watermark"],
+          "explanation": [
+            {
+              "type": "p",
+              "text": "A full load copies every row on every run. An incremental load copies only rows that changed after the last run. It saves time on big tables, but adds one thing to track: a watermark, the saved point up to which data was already processed."
+            },
+            {
+              "type": "p",
+              "text": "The common watermark is a timestamp field updated by the source, such as `updated_at`. A run reads rows where `updated_at` is greater than the saved value. The job then saves the highest value it actually saw for the next run."
+            },
+            {
+              "type": "code",
+              "lang": "sql",
+              "caption": "Filter changed rows in tDBInput, then deduplicate before upsert",
+              "code": "-- In tDBInput, Use an existing connection, query type Built-in\nSELECT order_id, customer_id, status, amount, updated_at\nFROM orders\nWHERE updated_at > TO_TIMESTAMP('2026-12-16 02:00:00','YYYY-MM-DD HH24:MI:SS')\nORDER BY updated_at;\n\n-- In tMap, the key column order_id maps to a Long.\n-- tUniqRow on order_id keeps one row per key and sends duplicates to the reject link."
+            },
+            {
+              "type": "h",
+              "text": "Writing with update or insert"
+            },
+            {
+              "type": "p",
+              "text": "A database output component has an Action on data option: `INSERT`, `UPDATE`, `DELETE`, or `INSERT_OR_UPDATE`. For `INSERT_OR_UPDATE` or `UPDATE`, mark the key columns in the component's Key column. The job generates code that checks the row and runs update or insert, or it uses the database-specific upsert."
+            },
+            {
+              "type": "callout",
+              "variant": "warning",
+              "text": "Deduplicate the staging rows first. If one key appears twice in the batch, the upsert order is unclear and some databases reject it. Connect tUniqRow before tDBOutput and send the reject rows to a file so you can see them."
+            },
+            {
+              "type": "p",
+              "text": "A watermark can miss late rows: a row stored late with an older timestamp never passes the filter. Overlap the read window by a few minutes, or use a sequence number from the source. Also ask whether the source removes rows; a change feed or a full compare is needed to see deletes."
+            },
+            {
+              "type": "p",
+              "text": "Pass the watermark for a manual run with `--context_param since=2026-12-16T02:00:00Z`. In the log, check the upsert counts with `grep -c \"inserts\" logs/orders_job.log` on Linux, or count matching lines with `(Select-String -Path logs/orders_job.log -Pattern inserts).Count` in PowerShell. Check the target file with `wc -l` or `Measure-Object`."
+            }
+          ],
+          "diagram": {
+            "engine": "animated-svg",
+            "title": "One incremental run with deduplicate and upsert",
+            "caption": "The watermark moves only after the database write commits. A failed run reads the same window again.",
+            "steps": [
+              { "label": "Read watermark", "detail": "The job loads the saved value: 2026-12-16 02:00:00." },
+              { "label": "Extract changes", "detail": "tDBInput reads 110 rows with a newer updated_at. Some order ids appear twice." },
+              { "label": "Deduplicate", "detail": "tUniqRow keeps the newest row per order_id: 107 rows remain, 3 duplicates go to the reject file." },
+              { "label": "Upsert", "detail": "tDBOutput matches on order_id: 41 rows update, 66 rows insert." },
+              { "label": "Save watermark", "detail": "The highest updated_at in the batch, 2026-12-17 01:58:10, is saved for the next run." }
+            ],
+            "staticFrame": "Five steps: read watermark, extract 110 rows, deduplicate to 107, upsert 41 updates and 66 inserts, save watermark 2026-12-17 01:58:10."
+          },
+          "examples": [
+            {
+              "title": "Choose the newest row per key before the upsert",
+              "lang": "java",
+              "code": "// In tMap: parse updated_at to a real Date\ntalendDate.parseDate(\"yyyy-MM-dd'T'HH:mm:ss\", row1.updated_at)\n\n// Filter on the output table (same key) to keep changes newer than the saved point:\nTalendDate.compareDate(row1.updated_at, context.last_watermark) > 0\n\n// Compare two dates from TalendDate.parseDate calls:\nTalendDate.compareDate(\n  TalendDate.parseDate(\"yyyy-MM-dd HH:mm:ss\", \"2026-12-17 01:58:10\"),\n  TalendDate.parseDate(\"yyyy-MM-dd HH:mm:ss\", \"2026-12-16 02:00:00\")\n)",
+              "explain": "`compareDate` returns a negative number, zero, or a positive number. A positive result means the first date is later. This is how you can check the watermark logic without a database.",
+              "output": "1"
+            }
+          ],
+          "terminal": {
+            "welcome": "Run an incremental load with an explicit watermark. Output is authored.",
+            "cwd": { "linux": "~/talend-lab/OrdersHub_Daily", "windows": "C:\\Users\\learner\\talend-lab\\OrdersHub_Daily" },
+            "commands": [
+              {
+                "name": "--context_param since=",
+                "description": "Run the job from a chosen watermark instead of the saved one.",
+                "linux": "./orders_daily_run.sh --context=Dev --context_param since=2026-12-16T02:00:00Z",
+                "windows": ".\\orders_daily_run.bat --context=Dev --context_param since=2026-12-16T02:00:00Z",
+                "output": "[INFO] Extracted 110 rows since 2026-12-16T02:00:00Z\n[INFO] tUniqRow_1: 107 unique, 3 duplicates rejected\n[INFO] tDBOutput_1: 41 updated, 66 inserted\n[INFO] Watermark saved: 2026-12-17T01:58:10Z"
+              },
+              {
+                "name": "grep -c \"inserts\" logs/orders_job.log",
+                "description": "Find the upsert line in the log. Windows uses Select-String.",
+                "linux": "grep -c \"inserts\" logs/orders_job.log",
+                "windows": "(Select-String -Path logs/orders_job.log -Pattern \"inserts\").Count",
+                "output": "1"
+              },
+              {
+                "name": "wc -l data/out/orders_clean.csv",
+                "description": "Check the batch file row count after the run.",
+                "linux": "wc -l data/out/orders_clean.csv",
+                "windows": "(Get-Content data/out/orders_clean.csv | Measure-Object -Line).Lines",
+                "output": "108"
+              }
+            ]
+          },
+          "useCases": {
+            "good": [
+              "Nightly updates to an order table that receives corrections",
+              "Copying changed customer records from a CRM API each hour",
+              "Rerunning yesterday's load with an explicit earlier watermark"
+            ],
+            "avoid": [
+              { "when": "The table is small (a few thousand rows)", "instead": "a full reload into a staging table and a single MERGE", "why": "A full reload is simpler and avoids watermark edge cases." },
+              { "when": "The source does not record when rows change", "instead": "a full compare on a business key, or add a change column in the source", "why": "Without a change marker there is no safe filter." },
+              { "when": "Deletes must flow downstream", "instead": "change data capture or a soft-delete flag", "why": "A plain `updated_at` filter cannot see a row that no longer exists." }
+            ]
+          },
+          "alternatives": {
+            "baseline": "Incremental extract with tDBOutput INSERT_OR_UPDATE",
+            "rows": [
+              { "approach": "Full staging reload then MERGE in the database", "pros": ["No watermark to maintain", "Sees deletes by comparing keys"], "cons": ["Reads the whole source each run", "Needs staging tables and cleanup"], "performance": "Cost grows with source size", "ecosystem": "Every SQL database", "bestFor": "Small or medium tables where correctness beats speed" },
+              { "approach": "Change data capture with tKafkaInput", "pros": ["Sees inserts, updates, and deletes", "Near real time"], "cons": ["Needs database log access", "More moving parts to run and monitor"], "performance": "Very low load on the source", "ecosystem": "Debezium, Kafka, Talend ESB", "bestFor": "Busy databases that need live feeds" },
+              { "approach": "tDBOutput INSERT with append-only partitions", "pros": ["No update logic", "Simple retries when each batch has a run id"], "cons": ["Duplicates after a retry unless the target removes old run ids", "Reports must deduplicate"], "performance": "Fastest write path", "ecosystem": "Partitioned warehouse tables", "bestFor": "Immutable event tables" }
+            ]
+          },
+          "references": [
+            { "title": "Talend help center: tDBOutput and action on data", "url": "https://help.talend.com/", "kind": "official" },
+            { "title": "PostgreSQL: INSERT ... ON CONFLICT", "url": "https://www.postgresql.org/docs/current/sql-insert.html", "kind": "official" },
+            { "title": "Change data capture (overview)", "url": "https://en.wikipedia.org/wiki/Change_data_capture", "kind": "article" }
+          ]
+        },
+        {
+          "id": "a3-error-handling-and-data-quality",
+          "title": "Error Handling, Rejects, and Data Quality",
+          "plainSummary": "Good jobs expect bad rows: they send rejects to their own file, log the reason, and stop only on real failures.",
+          "analogy": "Like a parcel sorting line with a side chute for damaged boxes. The analogy stops at the label: the chute must record why each box was set aside, or nobody can fix the problem later.",
+          "estimatedMinutes": 18,
+          "tags": ["errors", "rejects", "quality"],
+          "explanation": [
+            {
+              "type": "p",
+              "text": "Data quality in a job has two sides. Row-level problems are bad records: a missing key, a negative amount, a text value where a number belongs. Job-level problems are errors: a database is down, a file is locked, a lookup is missing. Handle each kind in its own place."
+            },
+            {
+              "type": "h",
+              "text": "Send bad rows to a reject path"
+            },
+            {
+              "type": "p",
+              "text": "Create a status column in `tMap` with an expression that checks the row. Then route the rows with `tFilterRow`, or use the Filter column of an output table. Clean rows go to the target; bad rows go to a reject file or a reject table with the reason and a timestamp."
+            },
+            {
+              "type": "code",
+              "lang": "java",
+              "caption": "Reject reason in a tMap output column",
+              "code": "Relational.ISNULL(row1.order_id) ? \"MISSING_ORDER_ID\"\n: Relational.ISNULL(row1.customer_id) ? \"MISSING_CUSTOMER_ID\"\n: (row1.amount == null || row1.amount < 0) ? \"BAD_AMOUNT\"\n: \"OK\"\n\n// tFilterRow condition for the clean path:\n\"OK\".equals(row1.check_status)"
+            },
+            {
+              "type": "p",
+              "text": "`tSchemaComplianceCheck` does the first check for free: it tests that each value matches the declared type and sends failed rows to its Reject link. Add your own business checks in tMap after that."
+            },
+            {
+              "type": "callout",
+              "variant": "warning",
+              "text": "Never drop rows without counting them. Write the count of good and rejected rows into the log. A silent `WHERE` clause that removes 40% of the input looks like a clean run."
+            },
+            {
+              "type": "h",
+              "text": "Catch job errors"
+            },
+            {
+              "type": "p",
+              "text": "`tLogCatcher` collects log events at WARN and ERROR level from every component in the job. Connect its flow to a file output or a small table so errors are kept outside the console. `tDie` stops the job at once on a fatal condition; `tWarn` records a problem and lets the job continue. `tPrejob` and `tPostjob` run setup and cleanup such as creating folders or sending a summary."
+            },
+            {
+              "type": "p",
+              "text": "After a run, read the reject file with `head -n 5 rejects/orders_rejected.csv` or `Get-Content rejects\\orders_rejected.csv -TotalCount 5`. Count rejects with `wc -l` or `Measure-Object`. Search the log for errors with `grep -n ERROR logs/orders_job.log` or `Select-String -Path logs\\orders_job.log -Pattern ERROR`."
+            }
+          ],
+          "diagram": {
+            "engine": "animated-svg",
+            "title": "A batch splitting into clean, reject, and error paths",
+            "caption": "Each path has one job: publish clean rows, explain rejected rows, and keep job errors for the operator.",
+            "steps": [
+              { "label": "Read batch", "detail": "1,200 raw rows enter the check." },
+              { "label": "Type check", "detail": "tSchemaComplianceCheck sends 9 rows with bad types to the reject flow." },
+              { "label": "Business check", "detail": "tMap flags 8 missing customer ids and 15 bad amounts. 31 rows leave to rejects with a reason." },
+              { "label": "Clean load", "detail": "1,160 clean rows pass tUniqRow (29 duplicates are rejected there). 1,131 reach tDBOutput." },
+              { "label": "Log", "detail": "tLogCatcher writes 0 ERROR events. The summary line reports 1,131 loaded, 69 rejected." }
+            ],
+            "staticFrame": "Five steps: 1,200 rows, type rejects 9, business rejects 31, duplicate rejects 29, clean load 1,131 and no error events."
+          },
+          "examples": [
+            {
+              "title": "A reject file row with a clear reason",
+              "lang": "text",
+              "code": "order_id,customer_id,amount,check_status,rejected_at\n1014,42,-5.00,BAD_AMOUNT,2026-12-19 10:15:01\n1019,,59.90,MISSING_CUSTOMER_ID,2026-12-19 10:15:01",
+              "explain": "Each rejected row keeps the original values plus a machine-readable reason. Support staff can filter the file, and a later fix can reprocess only those rows.",
+              "output": "2 reject rows ready for review"
+            }
+          ],
+          "terminal": {
+            "welcome": "Inspect the rejects and errors from a run. Output is authored.",
+            "cwd": { "linux": "~/talend-lab/OrdersHub_Daily", "windows": "C:\\Users\\learner\\talend-lab\\OrdersHub_Daily" },
+            "commands": [
+              {
+                "name": "wc -l rejects/orders_rejected.csv",
+                "description": "Count reject lines including the header.",
+                "linux": "wc -l rejects/orders_rejected.csv",
+                "windows": "(Get-Content rejects\\orders_rejected.csv | Measure-Object -Line).Lines",
+                "output": "70"
+              },
+              {
+                "name": "head -n 5 rejects/orders_rejected.csv",
+                "description": "Show the first reject rows.",
+                "linux": "head -n 5 rejects/orders_rejected.csv",
+                "windows": "Get-Content rejects\\orders_rejected.csv -TotalCount 5",
+                "output": "order_id,customer_id,amount,check_status,rejected_at\n1014,42,-5.00,BAD_AMOUNT,2026-12-19 10:15:01\n1019,,59.90,MISSING_CUSTOMER_ID,2026-12-19 10:15:01"
+              },
+              {
+                "name": "grep -n ERROR logs/orders_job.log",
+                "description": "Find error lines in the job log. Windows uses Select-String.",
+                "linux": "grep -n ERROR logs/orders_job.log",
+                "windows": "Select-String -Path logs\\orders_job.log -Pattern ERROR",
+                "output": "(no matches; exit status 1 means no error line was found)"
+              }
+            ]
+          },
+          "useCases": {
+            "good": [
+              "Partner files with occasional missing keys or bad dates",
+              "Keeping a reject file that the business team reviews each morning",
+              "A nightly summary line with loaded and rejected counts"
+            ],
+            "avoid": [
+              { "when": "A rule needs human judgement per row", "instead": "a review queue where a person decides", "why": "A job applies the same rule to every row and cannot tell odd from wrong." },
+              { "when": "The reject rate is over a few percent", "instead": "fix the source or the contract first", "why": "A large reject file hides a broken feed and costs more to clean than to reload." }
+            ]
+          },
+          "alternatives": {
+            "baseline": "Reject flow with tMap status and tLogCatcher",
+            "rows": [
+              { "approach": "Stop on the first bad row (tDie in tMap)", "pros": ["No bad row can pass", "Simple to reason about"], "cons": ["One bad record blocks the whole batch", "Operators must fix and rerun by hand"], "performance": "Fast on clean data, expensive on dirty data", "ecosystem": "Built into Talend", "bestFor": "Strict reference data with no room for error" },
+              { "approach": "Database constraints and rollback", "pros": ["The database enforces the rule for every writer", "Atomic failure"], "cons": ["Error messages are database-specific", "The whole transaction rolls back for one bad row"], "performance": "Little overhead", "ecosystem": "Every relational database", "bestFor": "Rules that must hold no matter which tool writes" },
+              { "approach": "Talend Data Quality (paid)", "pros": ["Shared rules and dashboards", "Pattern matching and profiling"], "cons": ["Extra license", "Another tool to learn and keep in sync"], "performance": "Rule checks add a pass over the data", "ecosystem": "Talend Data Fabric", "bestFor": "Companies with many jobs and a governance team" }
+            ]
+          },
+          "references": [
+            { "title": "Talend help center: tLogCatcher, tDie, tWarn", "url": "https://help.talend.com/", "kind": "official" },
+            { "title": "Talend open-source component sources", "url": "https://github.com/Talend/tcommon-studio-se", "kind": "source" },
+            { "title": "Great Expectations: data validation concepts", "url": "https://docs.greatexpectations.io/docs/", "kind": "official" }
+          ]
+        },
+        {
+          "id": "a4-orchestration-and-performance",
+          "title": "Orchestration, Scheduling, and Performance",
+          "plainSummary": "A master job runs child jobs in order, and a few habits make large jobs use less memory and finish sooner.",
+          "analogy": "A foreman with a checklist: start job A, wait until it finishes, then job B. The analogy stops at failure: a good foreman stops the line when a step fails instead of building on bad parts.",
+          "estimatedMinutes": 18,
+          "tags": ["orchestration", "performance", "tRunJob"],
+          "explanation": [
+            {
+              "type": "p",
+              "text": "A master job (the job that coordinates other jobs) connects several child jobs. `tRunJob` starts another job and waits for it. Put the child jobs after each other on the canvas or use `onSubjobOk` links (links that run the next subjob only when the previous one succeeds) so one failure stops the chain."
+            },
+            {
+              "type": "p",
+              "text": "Jobs are usually scheduled outside Talend with cron on Linux or Task Scheduler on Windows, or with a CI system. Some teams use Talend Cloud scheduling or a job server. Keep the schedule logic in one place and make every job safe to rerun."
+            },
+            {
+              "type": "h",
+              "text": "Subjobs and conditions"
+            },
+            {
+              "type": "p",
+              "text": "A Talend job is made of subjobs. Links such as `onSubjobOk`, `onSubjobError`, and `onComponentOk` control order. Use `tPrejob` for setup (for example create folders) and `tPostjob` for cleanup. A conditional link can check the previous result before running the next block."
+            },
+            {
+              "type": "h",
+              "text": "Where big jobs spend time and memory"
+            },
+            {
+              "type": "list",
+              "items": [
+                "Row-by-row database writes: set Commit every on tDBOutput (for example 1000 rows) so the database does not commit each row.",
+                "Lookup tables in memory: a tMap lookup loads the whole lookup side. Filter lookup inputs in the database before tMap.",
+                "Duplicates: tUniqRow keeps keys in a hash set, so memory grows with the number of distinct keys.",
+                "Logging: very chatty logs at INFO level slow large jobs. Keep summaries and raise the level only for debugging.",
+                "Heap: give the JVM enough memory with a Java option such as -Xmx2g, then watch for OutOfMemoryError in logs."
+              ]
+            },
+            {
+              "type": "code",
+              "lang": "text",
+              "caption": "A master job with a failure path",
+              "code": "tPrejob -> tRunJob (stg_orders)        [onSubjobOk]\n        -> tRunJob (fact_orders)       [onSubjobOk]\n        -> tRunJob (build_reports)     [onSubjobOk]\n        -> tPostjob (send summary)\n\nOn error of any step:\n        -> tRunJob (send_alert)        [onSubjobError]"
+            },
+            {
+              "type": "p",
+              "text": "Run the master script with `./orders_master_run.sh` or `.\\orders_master_run.bat`. Measure the time: `time ./orders_master_run.sh` on Linux, or `Measure-Command { .\\orders_master_run.bat }` in PowerShell. To allow more heap, set the option first with `export JAVA_OPTS=\"-Xmx2g\"` on Linux or `$env:JAVA_OPTS = \"-Xmx2g\"` in PowerShell."
+            }
+          ],
+          "diagram": {
+            "engine": "animated-svg",
+            "title": "Master job runs three child jobs in order",
+            "caption": "Each step starts only after the previous one succeeds. One failure takes the error path and skips the rest.",
+            "steps": [
+              { "label": "Setup", "detail": "tPrejob creates the output folder for today's batch." },
+              { "label": "Stage", "detail": "tRunJob starts stg_orders. It reads 1,200 rows and writes 1,131 clean rows. Duration: 8 s." },
+              { "label": "Load", "detail": "tRunJob starts fact_orders. It upserts 107 rows. Duration: 4 s." },
+              { "label": "Report", "detail": "tRunJob starts build_reports. It writes the daily summary. Duration: 11 s." },
+              { "label": "Finish", "detail": "tPostjob sends the summary mail. Total 23 s; all exit codes 0." }
+            ],
+            "staticFrame": "Five steps: setup, stage 8 s, load 4 s, report 11 s, finish and send summary in 23 s total."
+          },
+          "examples": [
+            {
+              "title": "Pass a value from the master job to a child job",
+              "lang": "java",
+              "code": "// In the master job, a tSetGlobalVar sets a shared value:\nglobalMap.put(\"batch_date\", TalendDate.formatDate(\"yyyy-MM-dd\", TalendDate.getCurrentDate()))\n\n// In tRunJob, open the Context Param tab and pass:\n//   batch_date = (String)globalMap.get(\"batch_date\")\n// Inside the child job, read it as context.batch_date",
+              "explain": "`globalMap` is shared inside one job. tRunJob copies selected values into the child job's context so the child still works when run alone.",
+              "output": "batch_date = 2026-12-19"
+            }
+          ],
+          "terminal": {
+            "welcome": "Run the master job and time it. Output is authored.",
+            "cwd": { "linux": "~/talend-lab/OrdersHub_Daily", "windows": "C:\\Users\\learner\\talend-lab\\OrdersHub_Daily" },
+            "commands": [
+              {
+                "name": "export JAVA_OPTS=\"-Xmx2g\"",
+                "description": "Allow up to 2 GB of heap on Linux. PowerShell uses $env:.",
+                "linux": "export JAVA_OPTS=\"-Xmx2g\"",
+                "windows": "$env:JAVA_OPTS = \"-Xmx2g\"",
+                "output": "(no output on success)"
+              },
+              {
+                "name": "orders_master_run.sh",
+                "description": "Run the master job and all child jobs.",
+                "linux": "./orders_master_run.sh",
+                "windows": ".\\orders_master_run.bat",
+                "output": "[INFO] stg_orders finished in 8s\n[INFO] fact_orders finished in 4s\n[INFO] build_reports finished in 11s\n[INFO] master job finished with status OK"
+              },
+              {
+                "name": "time ./orders_master_run.sh",
+                "description": "Measure total run time on Linux. PowerShell uses Measure-Command.",
+                "linux": "time ./orders_master_run.sh",
+                "windows": "Measure-Command { .\\orders_master_run.bat }",
+                "output": "real 0m23.4s (Windows: TotalSeconds : 23.4)"
+              }
+            ]
+          },
+          "useCases": {
+            "good": [
+              "One nightly chain: stage, load, then build reports",
+              "Reusing a child job in several master jobs",
+              "Sending an alert job when any step fails"
+            ],
+            "avoid": [
+              { "when": "Two jobs must run at the same time every day with no order", "instead": "a scheduler that runs them as parallel tasks", "why": "A sequential master job adds wait time for no benefit." },
+              { "when": "You need retries with backoff and history of every attempt", "instead": "an orchestrator such as Airflow or the scheduler in Talend Cloud", "why": "Master jobs show order and failure, but not rich retry policies and run history." }
+            ]
+          },
+          "alternatives": {
+            "baseline": "Master job with tRunJob and onSubjobOk links",
+            "rows": [
+              { "approach": "cron or Windows Task Scheduler", "pros": ["Already on every server", "Simple to set up"], "cons": ["No run history UI", "Failures are easy to miss"], "performance": "No extra service", "ecosystem": "Operating system built-in", "bestFor": "One or two jobs on a single server" },
+              { "approach": "Apache Airflow", "pros": ["Rich scheduling, retries, and history", "Easy to see failed runs"], "cons": ["Another service to run", "Python DAG files alongside Talend jobs"], "performance": "Scheduler overhead is small", "ecosystem": "Python data engineering", "bestFor": "Many jobs with dependencies" },
+              { "approach": "Talend Cloud scheduling", "pros": ["Schedules, monitoring, and alerts in one place", "Works with cloud runners"], "cons": ["Paid service", "Jobs must be published to the cloud"], "performance": "Runs on managed runners", "ecosystem": "Talend Data Fabric", "bestFor": "Teams already on Talend Cloud" }
+            ]
+          },
+          "references": [
+            { "title": "Talend help center: tRunJob component", "url": "https://help.talend.com/", "kind": "official" },
+            { "title": "Apache Airflow documentation", "url": "https://airflow.apache.org/docs/", "kind": "official" },
+            { "title": "Java: tuning the JVM (Oracle)", "url": "https://docs.oracle.com/en/java/javase/17/gctuning/", "kind": "official" }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "deep",
+      "title": "Deep — Internals and Mastery",
+      "level": 3,
+      "summary": "After this tier you can explain how Talend runs a job, design event-driven loads, test and govern jobs, and deploy them safely.",
+      "assumes": "You have built production jobs with contexts, rejects, and incremental loads.",
+      "modules": [
+        {
+          "id": "d1-talend-runtime-internals",
+          "title": "How Talend Generates and Runs Java Code",
+          "plainSummary": "Talend Studio turns the canvas into Java classes, compiles them, and runs them; the Studio is only the builder, not the engine.",
+          "analogy": "Like a blueprint and a factory: the blueprint is the canvas, and the factory produces the machine that does the work. The analogy stops at repairs: you change the blueprint, not the running machine.",
+          "estimatedMinutes": 20,
+          "tags": ["internals", "java", "runtime"],
+          "explanation": [
+            {
+              "type": "p",
+              "text": "Talend Studio is built on Eclipse (an extensible Java development environment). Each component in the palette has a code generator: a template that writes Java statements for the options you set. When you run a job, the Studio writes a Java class into the project, compiles it, and runs it in a JVM."
+            },
+            {
+              "type": "p",
+              "text": "The generated class has one method per subjob and one block per component. Rows travel as Java objects or arrays with the columns you defined as fields. Links between components become local variables. The shared `globalMap` is a map of values that any component can read or write."
+            },
+            {
+              "type": "h",
+              "text": "Where the generated code lives"
+            },
+            {
+              "type": "p",
+              "text": "In the workspace, the generated sources sit under the project's `code` folder, in subfolders for jobs and routines. The compiled classes and libraries go into the build output. Open the generated file in an editor and you can see the sequence of calls that matches your canvas, the error handling that `tLogCatcher` relies on, and the try/catch block around each component."
+            },
+            {
+              "type": "code",
+              "lang": "java",
+              "caption": "The shape of generated code (simplified, kept close to what the Studio writes)",
+              "code": "public class orders_stage {\n  public static void main(String[] args) {\n    orders_stage job = new orders_stage();\n    job.runJob();\n  }\n\n  public void runJob() {\n    // Each subjob is a method, for example tFileInputDelimited_1Process\n    // Components call the next component through a buffered row flow\n    // globalMap holds cross-component values\n    // errors are caught and passed to tLogCatcher before the job exits\n  }\n}"
+            },
+            {
+              "type": "callout",
+              "variant": "info",
+              "text": "The open-source component code is on GitHub in the Talend organization. Reading one component's `_java` template is the fastest way to learn what an option really does."
+            },
+            {
+              "type": "h",
+              "text": "Runtime pieces beyond the Studio"
+            },
+            {
+              "type": "list",
+              "items": [
+                "Standalone job: the generated jar plus scripts. Runs on any machine with the right Java version.",
+                "Talend Runtime: an Apache Karaf based container (an OSGi server) for routes, web services, and some deployment modes.",
+                "Talend ESB: mediation routes built on Apache Camel and deployed to the runtime.",
+                "Talend Data Fabric cloud: jobs run on remote engines managed by Talend."
+              ]
+            },
+            {
+              "type": "p",
+              "text": "Inspect a project with `ls project/code/jobs` on Linux or `Get-ChildItem project\\code\\jobs` in PowerShell. Look for `globalMap` in the generated code with `grep -n \"globalMap\" project/code/jobs/orders_stage*.java` on Linux, or `Select-String -Path project\\code\\jobs\\orders_stage*.java -Pattern globalMap` in PowerShell. List the classes in the built jar with `jar tf orders_stage.jar` on both systems."
+            }
+          ],
+          "diagram": {
+            "engine": "animated-svg",
+            "title": "Canvas to bytecode: the job lifecycle",
+            "caption": "Only the compiled job runs in production. The Studio is not needed on the server.",
+            "steps": [
+              { "label": "Canvas", "detail": "The job design stores components, links, and options in the project." },
+              { "label": "Code generation", "detail": "Each component's template writes Java: field types, row flows, and option values." },
+              { "label": "Compile", "detail": "The Java compiler produces class files. Missing types or bad expressions fail here." },
+              { "label": "Package", "detail": "The job jar, dependencies, and run scripts are packed into a standalone folder or zip." },
+              { "label": "Execute", "detail": "The JVM runs the classes. Each row link passes rows through buffered flows and component calls run in order." }
+            ],
+            "staticFrame": "Five stages: canvas, generated Java, compiled classes, packaged jar with scripts, JVM execution."
+          },
+          "examples": [
+            {
+              "title": "Call a built-in routine and inspect a generated call",
+              "lang": "java",
+              "code": "// What a tMap expression calls at run time (routine from the project):\nString result = StringHandling.UPCASE(StringHandling.TRIM(\"  pro \"));\n\n// Routines are plain Java static methods in the project's code/routines folder.\n// That is why you can unit-test them with JUnit outside Talend.",
+              "explain": "Talend routines are ordinary Java static methods. Knowing this lets you read their source and test them like any Java code.",
+              "output": "result = \"PRO\""
+            }
+          ],
+          "terminal": {
+            "welcome": "Inspect generated code and a built jar. Output is authored.",
+            "cwd": { "linux": "~/talend-lab", "windows": "C:\\Users\\learner\\talend-lab" },
+            "commands": [
+              {
+                "name": "ls project/code/jobs",
+                "description": "List generated job source folders. Windows uses Get-ChildItem.",
+                "linux": "ls project/code/jobs",
+                "windows": "Get-ChildItem project\\code\\jobs",
+                "output": "orders_stage_1.0 orders_to_db_1.0"
+              },
+              {
+                "name": "grep -n \"globalMap\" project/code/jobs/orders_stage_1.0/orders_stage.java",
+                "description": "Find globalMap use in generated code. Windows uses Select-String.",
+                "linux": "grep -n \"globalMap\" project/code/jobs/orders_stage_1.0/orders_stage.java",
+                "windows": "Select-String -Path project\\code\\jobs\\orders_stage_1.0\\orders_stage.java -Pattern \"globalMap\"",
+                "output": "412:  globalMap.put(\"tFileInputDelimited_1_NB_LINE\", 1200);"
+              },
+              {
+                "name": "jar tf orders_stage.jar",
+                "description": "List the classes packaged in the built job jar. Same command on both systems.",
+                "linux": "jar tf orders_stage.jar",
+                "windows": "jar tf orders_stage.jar",
+                "output": "META-INF/MANIFEST.MF\norders_stage.class\norders_stage$1.class"
+              }
+            ]
+          },
+          "useCases": {
+            "good": [
+              "Debugging a run that fails inside a component",
+              "Reviewing what an option changes in the generated code",
+              "Writing JUnit tests for routines that several jobs share"
+            ],
+            "avoid": [
+              { "when": "You want to hand-edit generated Java as the source of truth", "instead": "change the job design or a routine and regenerate", "why": "The next run overwrites the generated code." },
+              { "when": "You need a custom loader with no Java code", "instead": "a database bulk loader or Talend Studio component", "why": "Learning the generator for a one-off gain costs more than it saves." }
+            ]
+          },
+          "alternatives": {
+            "baseline": "Talend generated Java job",
+            "rows": [
+              { "approach": "Hand-written Java (Spring Batch, plain Java)", "pros": ["Full control over structure", "No generator to learn"], "cons": ["More code to write and review", "No visual design for analysts"], "performance": "Same JVM, tuned by hand", "ecosystem": "Java libraries", "bestFor": "Teams of Java developers with unusual runtime needs" },
+              { "approach": "Apache Camel routes", "pros": ["Event and message routing is native", "Good for API and messaging flows"], "cons": ["Less suited to bulk batch file work than jobs", "Steeper learning curve"], "performance": "Lightweight per message", "ecosystem": "Camel, Karaf, Spring Boot", "bestFor": "Message-based integration" },
+              { "approach": "Python with Airflow and dbt", "pros": ["Easy to hire for and review", "Simple local testing"], "cons": ["No visual job canvas", "Large joins depend on warehouse SQL"], "performance": "Good with vectorized libraries or warehouse SQL", "ecosystem": "Python data stack", "bestFor": "Analytics teams with SQL and Python skills" }
+            ]
+          },
+          "references": [
+            { "title": "Talend help center: Studio and runtime architecture", "url": "https://help.talend.com/", "kind": "official" },
+            { "title": "Talend open-source component repositories", "url": "https://github.com/Talend", "kind": "source" },
+            { "title": "Apache Karaf documentation", "url": "https://karaf.apache.org/manual/latest/", "kind": "official" },
+            { "title": "Apache Camel documentation", "url": "https://camel.apache.org/manual/", "kind": "official" }
+          ]
+        },
+        {
+          "id": "d2-change-data-capture-and-streaming",
+          "title": "CDC, Event-Driven Loads, and Real-Time",
+          "plainSummary": "Instead of polling on a schedule, a job can read a stream of change events and load each change near real time.",
+          "analogy": "Like a news ticker instead of reading the whole newspaper every hour. The analogy stops at replay: a ticker can be replayed from any point, if you keep the messages.",
+          "estimatedMinutes": 20,
+          "tags": ["cdc", "kafka", "streaming"],
+          "explanation": [
+            {
+              "type": "p",
+              "text": "A scheduled job asks the source what changed since the last run. A change data capture (CDC) pipeline records every insert, update, and delete from the database log and sends it as an event. Consumers read the event stream and update their own copies in near real time."
+            },
+            {
+              "type": "h",
+              "text": "Two layers"
+            },
+            {
+              "type": "list",
+              "items": [
+                "Producer: a CDC tool reads the database transaction log. Debezium is a common open-source choice; Talend has its own CDC components and also connects to Kafka.",
+                "Stream: an event log such as Apache Kafka keeps ordered events in topics (named streams). Consumers read at their own position, called an offset.",
+                "Consumer job: a Talend job with `tKafkaInput` reads events, reshapes them in `tMap`, and writes to the target with `tDBOutput` or `tFileOutputDelimited`. `tKafkaOutput` produces events to a topic."
+              ]
+            },
+            {
+              "type": "code",
+              "lang": "text",
+              "caption": "A streaming load job with Kafka",
+              "code": "tKafkaConnection (brokers: broker1:9092,broker2:9092)\n   |  onSubjobOk\ntKafkaInput (topic: orders.changes, consumer group: talend-orders-loader)\n   |  each event: op (c, u, d), key, after {order_id, customer_id, amount, status}\ntMap (turn 'after' fields into the target row; op d marks a delete)\n   |  row2\ntDBOutput (table fact_orders, action INSERT_OR_UPDATE, key order_id)\n\nFor deletes: route op = 'd' to a tDBOutput with action DELETE."
+            },
+            {
+              "type": "p",
+              "text": "Talend also builds routes on Apache Camel for messaging and API flows. A route is a small event path defined in Talend Studio or Java, for example read messages from a queue with `cJMS` and write them with a connector. Routes run on Talend Runtime (Apache Karaf)."
+            },
+            {
+              "type": "callout",
+              "variant": "warning",
+              "text": "Streaming means at-least-once delivery in most setups. An event can arrive twice after a restart. Make the target write idempotent (upserts keyed on the primary key, or deduplication by the event id) before you trust a consumer."
+            },
+            {
+              "type": "p",
+              "text": "Read events from a terminal with `kafka-console-consumer.sh --bootstrap-server broker1:9092 --topic orders.changes --from-beginning` on Linux or `kafka-console-consumer.bat --bootstrap-server broker1:9092 --topic orders.changes --from-beginning` on Windows. Search a job log for replayed events with `grep -c \"replayed\" logs/orders_stream.log` or `(Select-String -Path logs\\orders_stream.log -Pattern replayed).Count`."
+            }
+          ],
+          "diagram": {
+            "engine": "animated-svg",
+            "title": "A change event from database log to target table",
+            "caption": "The offset in the topic is the stream's watermark. The consumer job is safe to restart at the same offset.",
+            "steps": [
+              { "label": "Change", "detail": "An order row is updated in the source database." },
+              { "label": "Capture", "detail": "The database log entry becomes a change event with op = u and the new row values." },
+              { "label": "Topic", "detail": "The event is appended to topic orders.changes at offset 10482." },
+              { "label": "Consume", "detail": "tKafkaInput reads the event; tMap turns the after fields into the target row." },
+              { "label": "Upsert", "detail": "tDBOutput updates order 1001 on its key. The consumer commits offset 10483." }
+            ],
+            "staticFrame": "Five steps: source update, capture event op u, append to topic offset 10482, transform, upsert and commit offset 10483."
+          },
+          "examples": [
+            {
+              "title": "Handling inserts, updates, and deletes from a CDC event",
+              "lang": "java",
+              "code": "// tMap output column: action (String)\n\"d\".equals(row1.op) ? \"DELETE\" : \"INSERT_OR_UPDATE\"\n\n// tMap output column: order_id (Long)\nLong.parseLong(row1.after_order_id)\n\n// For a delete, the after-image is empty; use the key from the event:\nLong.parseLong(\"d\".equals(row1.op) ? row1.key : row1.after_order_id)",
+              "explain": "A delete event carries the key but not the old column values in many formats. Route deletes to a DELETE action and read the key from the event key.",
+              "output": "op = u, order_id = 1001 -> action = INSERT_OR_UPDATE\nop = d, key = 1007 -> action = DELETE, order_id = 1007"
+            }
+          ],
+          "terminal": {
+            "welcome": "Read a Kafka topic and check the stream log. Output is authored.",
+            "cwd": { "linux": "~/talend-lab/stream", "windows": "C:\\Users\\learner\\talend-lab\\stream" },
+            "commands": [
+              {
+                "name": "kafka-console-consumer.sh",
+                "description": "Print events from the topic. Windows uses kafka-console-consumer.bat.",
+                "linux": "kafka-console-consumer.sh --bootstrap-server broker1:9092 --topic orders.changes --from-beginning --max-messages 3",
+                "windows": "kafka-console-consumer.bat --bootstrap-server broker1:9092 --topic orders.changes --from-beginning --max-messages 3",
+                "output": "{\"op\":\"c\",\"key\":1001,\"after\":{\"order_id\":1001,\"amount\":59.90,\"status\":\"PAID\"}}\n{\"op\":\"u\",\"key\":1001,\"after\":{\"order_id\":1001,\"amount\":64.90,\"status\":\"PAID\"}}\n{\"op\":\"d\",\"key\":1007,\"after\":null}"
+              },
+              {
+                "name": "grep -c \"replayed\" logs/orders_stream.log",
+                "description": "Count replayed events after a restart. Windows uses Select-String.",
+                "linux": "grep -c \"replayed\" logs/orders_stream.log",
+                "windows": "(Select-String -Path logs\\orders_stream.log -Pattern \"replayed\").Count",
+                "output": "2"
+              },
+              {
+                "name": "tail -n 10 logs/orders_stream.log",
+                "description": "Show the latest stream log lines.",
+                "linux": "tail -n 10 logs/orders_stream.log",
+                "windows": "Get-Content logs\\orders_stream.log -Tail 10",
+                "output": "2026-12-19 10:31:02 INFO offset=10483 op=u order_id=1001 upserted\n2026-12-19 10:31:02 INFO offset=10484 op=d order_id=1007 deleted"
+              }
+            ]
+          },
+          "useCases": {
+            "good": [
+              "Operational dashboards that must show order changes within seconds",
+              "Copying changes from a busy source database without heavy queries",
+              "Feeding several consumers from one change stream"
+            ],
+            "avoid": [
+              { "when": "A nightly batch load is fast enough", "instead": "an incremental job on a schedule", "why": "Streaming adds brokers, offsets, and monitoring for no business gain." },
+              { "when": "The source database does not keep or expose a change log", "instead": "a watermark job with a short schedule", "why": "CDC needs log access and rights that many managed databases limit." }
+            ]
+          },
+          "alternatives": {
+            "baseline": "Kafka topic with a Talend consumer job",
+            "rows": [
+              { "approach": "Scheduled watermark job", "pros": ["Simple to build and debug", "No broker to run"], "cons": ["Minutes behind", "Misses deletes"], "performance": "Source queries every run", "ecosystem": "Talend Studio only", "bestFor": "Daily or hourly reporting data" },
+              { "approach": "Talend ESB Camel route", "pros": ["Good fit for messages and APIs", "Many connectors"], "cons": ["More moving parts than a plain job", "Runs on Talend Runtime"], "performance": "Low latency per message", "ecosystem": "Camel, JMS, Karaf", "bestFor": "Message-driven integration between systems" },
+              { "approach": "Debezium with Kafka Connect sink", "pros": ["No per-event job code for simple copies", "Handles offsets and schema history"], "cons": ["Transforms live in connector config", "Tricky to shape complex logic"], "performance": "Streams at high volume", "ecosystem": "Kafka Connect ecosystem", "bestFor": "Straight database-to-database replication" }
+            ]
+          },
+          "references": [
+            { "title": "Apache Kafka documentation", "url": "https://kafka.apache.org/documentation/", "kind": "official" },
+            { "title": "Debezium documentation", "url": "https://debezium.io/documentation/", "kind": "official" },
+            { "title": "Talend help center: Kafka components and routes", "url": "https://help.talend.com/", "kind": "official" },
+            { "title": "Apache Camel: enterprise integration patterns", "url": "https://camel.apache.org/components/latest/eips/enterprise-integration-patterns.html", "kind": "official" }
+          ]
+        },
+        {
+          "id": "d3-metadata-lineage-and-testing",
+          "title": "Metadata, Lineage, and Testing",
+          "plainSummary": "Store shared definitions once, keep jobs in version control, and test the rules that decide what data means.",
+          "analogy": "Like a city map that every driver updates: without it each driver guesses the street names. The analogy stops at change: a map error misleads a driver, while a metadata error silently breaks reports.",
+          "estimatedMinutes": 18,
+          "tags": ["metadata", "lineage", "testing", "git"],
+          "explanation": [
+            {
+              "type": "p",
+              "text": "Talend keeps more than jobs in the repository. It stores metadata about connections, schemas, contexts, routines, and business rules. Shared definitions mean one change updates every job that uses them."
+            },
+            {
+              "type": "h",
+              "text": "Metadata you should reuse"
+            },
+            {
+              "type": "list",
+              "items": [
+                "Database connections: create a reusable connection with host, port, user, and database. Jobs read the same definition and the password stays out of job code.",
+                "Schemas: a generic schema stored in the repository can be reused in file components, so column lists stay in one place.",
+                "Routines: Java helpers for rules used in several jobs, such as a phone-number normalizer.",
+                "Business rules and documentation: the Studio can generate job documentation from the design, which helps reviewers."
+              ]
+            },
+            {
+              "type": "p",
+              "text": "Lineage is the path data takes: which source columns feed which target columns through which jobs. Talend Studio can show the job-level path through links. For a full column-level view across many jobs, teams use a catalog tool, such as Talend Data Catalog in the paid edition, or a metadata tool that reads the repository and jobs."
+            },
+            {
+              "type": "h",
+              "text": "Version control"
+            },
+            {
+              "type": "p",
+              "text": "Store the workspace or project folder in Git. Commit jobs, routines, and context files with no secrets. Small, named commits let you see what changed in a job between two runs. Branch and review before a change reaches production."
+            },
+            {
+              "type": "h",
+              "text": "Testing patterns that work"
+            },
+            {
+              "type": "list",
+              "items": [
+                "Unit test shared Java routines with JUnit: feed known inputs and assert the outputs.",
+                "Build a test job with tFixedFlowInput (a component that emits rows you type in), run it through the rule, and check the result with tAssert or by comparing row counts in a tFilterRow.",
+                "Keep a small expected-output file: run the job on sample data, compare the result with the expected file, and fail the build when they differ."
+              ]
+            },
+            {
+              "type": "p",
+              "text": "Check your repository state with `git status` and review changes with `git diff --stat`. Inspect the built jar with `jar tf orders_stage.jar`, which works the same on both systems."
+            }
+          ],
+          "diagram": {
+            "engine": "animated-svg",
+            "title": "From a rule change to a tested build",
+            "caption": "One rule is defined once and reused. The test job catches the regression before the master job runs in production.",
+            "steps": [
+              { "label": "Define", "detail": "A shared routine normalizes phone numbers. Two jobs call it." },
+              { "label": "Change", "detail": "A developer edits the routine on a branch and commits the change." },
+              { "label": "Test", "detail": "JUnit tests run the routine on 12 inputs. One edge case fails and is fixed." },
+              { "label": "Build", "detail": "The CI job builds the affected Talend jobs and runs the test job on sample data." },
+              { "label": "Promote", "detail": "The reviewed change reaches production. The same rule now applies to every job that uses it." }
+            ],
+            "staticFrame": "Five stages: shared rule, branch change, JUnit test passes, CI build and sample compare, production promotion."
+          },
+          "examples": [
+            {
+              "title": "A reusable routine and its JUnit test",
+              "lang": "java",
+              "code": "// code/routines/PhoneRules.java (Talend routine class)\npublic class PhoneRules {\n  public static String normalize(String raw) {\n    if (raw == null) return null;\n    String digits = raw.replaceAll(\"[^0-9]\", \"\");\n    return digits.length() == 10 ? \"+\" + digits : digits;\n  }\n}\n\n// src/test/java/PhoneRulesTest.java\nimport org.junit.jupiter.api.Test;\nimport static org.junit.jupiter.api.Assertions.assertEquals;\n\nclass PhoneRulesTest {\n  @Test\n  void addsCountryCodeToTenDigits() {\n    assertEquals(\"+9876543210\", PhoneRules.normalize(\"(987) 654-3210\"));\n  }\n}\n\n// In a tMap expression:\nPhoneRules.normalize(row1.phone)",
+              "explain": "The test needs no Talend runtime. It checks the rule directly, so a bad edit fails fast before a job runs. Talend users call the same method from any tMap.",
+              "output": "+9876543210"
+            }
+          ],
+          "terminal": {
+            "welcome": "Use Git and jar commands in the simulator. Output is authored.",
+            "cwd": { "linux": "~/talend-lab/OrdersHub", "windows": "C:\\Users\\learner\\talend-lab\\OrdersHub" },
+            "commands": [
+              {
+                "name": "git status",
+                "description": "Show changed and new files in the workspace. Same command on both systems.",
+                "linux": "git status",
+                "windows": "git status",
+                "output": "On branch feature/phone-rules\nChanges not staged for commit:\n  modified:   code/routines/PhoneRules.java"
+              },
+              {
+                "name": "git diff --stat",
+                "description": "Summarize what changed before you commit.",
+                "linux": "git diff --stat",
+                "windows": "git diff --stat",
+                "output": " code/routines/PhoneRules.java | 4 ++--\n 1 file changed, 2 insertions(+), 2 deletions(-)"
+              },
+              {
+                "name": "jar tf orders_stage.jar",
+                "description": "List classes in the built jar after the routine change.",
+                "linux": "jar tf orders_stage.jar",
+                "windows": "jar tf orders_stage.jar",
+                "output": "META-INF/MANIFEST.MF\norders_stage.class\nroutines/PhoneRules.class"
+              }
+            ]
+          },
+          "useCases": {
+            "good": [
+              "A rule such as phone or date normalization used by several jobs",
+              "Reviewing and rolling back a job change with Git",
+              "Catching a broken routine with a fast JUnit test"
+            ],
+            "avoid": [
+              { "when": "A one-off job will never be changed", "instead": "keep the logic in the job itself", "why": "Shared metadata adds structure for reuse that will never happen." },
+              { "when": "You need a full column-level map across hundreds of jobs", "instead": "a dedicated catalog tool that scans sources and jobs", "why": "Studio shows job links, not an organization-wide lineage graph." }
+            ]
+          },
+          "alternatives": {
+            "baseline": "Repository metadata plus Git and JUnit tests",
+            "rows": [
+              { "approach": "Rules inside each job, no shared routines", "pros": ["Each job is self-contained", "No shared change risk"], "cons": ["The same rule is copied many times", "A fix must touch every copy"], "performance": "No difference", "ecosystem": "Plain Talend jobs", "bestFor": "Small teams with few jobs" },
+              { "approach": "SQL-based tests in the warehouse (dbt tests)", "pros": ["Tests live next to the SQL", "Easy to review"], "cons": ["Only covers warehouse transforms", "Does not test Java routines"], "performance": "Runs in the warehouse", "ecosystem": "dbt, warehouse SQL", "bestFor": "Teams that transform inside the warehouse" },
+              { "approach": "Talend Data Catalog (paid)", "pros": ["Automated column-level lineage", "Search and impact analysis across systems"], "cons": ["Extra license and setup", "It needs scans kept up to date"], "performance": "Scanning adds work on a schedule", "ecosystem": "Talend Data Fabric", "bestFor": "Enterprises with many sources and audit needs" }
+            ]
+          },
+          "references": [
+            { "title": "Talend help center: project repository, routines, and metadata", "url": "https://help.talend.com/", "kind": "official" },
+            { "title": "JUnit 5 user guide", "url": "https://junit.org/junit5/docs/current/user-guide/", "kind": "official" },
+            { "title": "Pro Git book", "url": "https://git-scm.com/book/en/v2", "kind": "article" },
+            { "title": "Talend open-source component sources", "url": "https://github.com/Talend/tcommon-studio-se", "kind": "source" }
+          ]
+        },
+        {
+          "id": "d4-deployment-and-operations",
+          "title": "Deploying, Monitoring, and Securing Talend Jobs",
+          "plainSummary": "A production job is built once, shipped as a versioned artifact, run with least privilege, and watched through its logs.",
+          "analogy": "Like shipping a sealed appliance: the box contains everything the machine needs, the label shows the version, and the manual gives reset steps. The analogy stops at repair: a broken job is rebuilt, not fixed in production.",
+          "estimatedMinutes": 19,
+          "tags": ["deployment", "operations", "security"],
+          "explanation": [
+            {
+              "type": "p",
+              "text": "Deployment moves a tested job from a developer machine to a server. The safe pattern is the same for any tool: build the job once, keep the artifact in a versioned place, then deploy that exact artifact through environments."
+            },
+            {
+              "type": "h",
+              "text": "Build and promote"
+            },
+            {
+              "type": "list",
+              "ordered": true,
+              "items": [
+                "Build the job in the Studio or with the Talend CommandLine and Maven in CI. Choose Standalone job (a zip with jar, scripts, and dependencies).",
+                "Label the artifact with a version and the Git commit, for example `orders_daily-1.4.2-a1b2c3d.zip`.",
+                "Store the artifact in an artifact repository: a shared drive, Nexus, Artifactory, or your CI system's storage.",
+                "Deploy to test, run the test job and checks, then deploy the same artifact to production. Never rebuild for production.",
+                "Set the context and secrets on the server, not in the artifact."
+              ]
+            },
+            {
+              "type": "code",
+              "lang": "text",
+              "caption": "A simple CI flow for a Talend job",
+              "code": "1. checkout workspace from Git\n2. mvn build for the job (Talend Maven build)\n3. run JUnit tests for routines and the sample-data test job\n4. archive orders_daily.zip with version and commit label\n5. deploy the archive to the job server\n6. run: orders_daily_run.sh --context=Prod   (Linux)\n        orders_daily_run.bat --context=Prod   (Windows)"
+            },
+            {
+              "type": "h",
+              "text": "Monitoring in practice"
+            },
+            {
+              "type": "p",
+              "text": "At minimum, keep a job log file with a timestamp, a run id, and row counts, and keep the exit code. tLogCatcher inside the job collects WARN and ERROR events; route them to a central file or table. Alert on: non-zero exit codes, no run at the expected time, and a reject count over a threshold. A job that finishes with zero rows loaded on a day with expected data is a failure, even when the exit code is 0."
+            },
+            {
+              "type": "h",
+              "text": "Security habits that matter"
+            },
+            {
+              "type": "list",
+              "items": [
+                "Use a database user with only the permissions the job needs: SELECT on the source, INSERT and UPDATE on the target tables, no DDL.",
+                "Keep secrets out of the repository and out of the artifact. Load them from the server's secret store or an encrypted file with restricted permissions.",
+                "Mask personal data early with a tMap expression or a masking component before writing it to non-production environments.",
+                "Do not log row contents at INFO level. Log counts and keys, not full customer records."
+              ]
+            },
+            {
+              "type": "code",
+              "lang": "java",
+              "caption": "Masking an email in tMap before writing to a test environment",
+              "code": "// output column: email_masked (String)\nRelational.ISNULL(row1.email)\n  ? null\n  : StringHandling.LEFT(row1.email, 2) + \"***@\" + StringHandling.RIGHT(row1.email, 4)",
+              "explain": "Masking at the map step means protected fields never reach a test database in clear form. The rule is visible to reviewers on the canvas.",
+              "output": "\"ada@example.test\" -> \"ad***test\""
+            },
+            {
+              "type": "p",
+              "text": "Check the shipped artifact and its logs: list the zip with `unzip -l orders_daily.zip` on Linux or `Expand-Archive` in PowerShell, find errors with `grep -n ERROR logs/orders_job.log` or `Select-String -Path logs\\orders_job.log -Pattern ERROR`, and check the latest lines with `tail -n 20` or `Get-Content -Tail 20`."
+            }
+          ],
+          "diagram": {
+            "engine": "animated-svg",
+            "title": "Artifact path from build to production",
+            "caption": "The same zip moves through every environment. Only the context and secrets change at each stop.",
+            "steps": [
+              { "label": "Build", "detail": "CI builds orders_daily.zip from commit a1b2c3d and runs the routine tests." },
+              { "label": "Publish", "detail": "The zip is stored as orders_daily-1.4.2-a1b2c3d.zip in the artifact repository." },
+              { "label": "Test deploy", "detail": "The zip is unpacked on the test server and run with --context=Test." },
+              { "label": "Verify", "detail": "Row checks pass and rejects are under 1%. The release is approved." },
+              { "label": "Production run", "detail": "The same zip runs with --context=Prod. Logs are shipped to central storage; exit code 0 and 1,131 rows loaded." }
+            ],
+            "staticFrame": "Five steps: build zip from commit, publish versioned artifact, deploy to test, verify checks, run same zip in production."
+          },
+          "examples": [
+            {
+              "title": "A fixed tLogCatcher output row for central logging",
+              "lang": "java",
+              "code": "// tLogCatcher output columns in tMap:\n// run_id (String)      -> context.run_id\n// level (String)       -> row1.priority\n// job (String)         -> row1.jobName\n// message (String)     -> row1.message\n// logged_at (String)   -> TalendDate.formatDate(\"yyyy-MM-dd HH:mm:ss\", row1.moment)\n\n// Never include row data in message. Log keys and counts only:\n\"loaded \" + globalMap.get(\"rows_written\") + \" rows\"",
+              "explain": "A central log row carries enough to find and fix the problem without exposing customer data. The run id links all lines from one run.",
+              "output": "run_id=20261219-1015 level=ERROR job=orders_daily message=Connection refused"
+            }
+          ],
+          "terminal": {
+            "welcome": "Check an artifact and its logs in the safe simulator.",
+            "cwd": { "linux": "~/talend-lab/deploy", "windows": "C:\\Users\\learner\\talend-lab\\deploy" },
+            "commands": [
+              {
+                "name": "unzip -l orders_daily.zip",
+                "description": "List the files in the built job zip on Linux.",
+                "linux": "unzip -l orders_daily.zip",
+                "windows": "Expand-Archive -Path orders_daily.zip -DestinationPath .\\orders_daily -Force",
+                "output": "orders_daily.jar\norders_daily_run.sh\nlib/ (dependency jars)"
+              },
+              {
+                "name": "grep -n ERROR logs/orders_job.log",
+                "description": "Search the log for errors. Windows uses Select-String.",
+                "linux": "grep -n ERROR logs/orders_job.log",
+                "windows": "Select-String -Path logs\\orders_job.log -Pattern ERROR",
+                "output": "(no matches; exit status 1 means the last run had no ERROR line)"
+              },
+              {
+                "name": "tail -n 20 logs/orders_job.log",
+                "description": "Show the end of the latest run log.",
+                "linux": "tail -n 20 logs/orders_job.log",
+                "windows": "Get-Content logs\\orders_job.log -Tail 20",
+                "output": "2026-12-19 10:15:01 INFO run_id=20261219-1015 rows_read=1200 rows_written=1131 rejected=69\n2026-12-19 10:15:01 INFO orders_daily finished with status OK (exit code 0)"
+              }
+            ]
+          },
+          "useCases": {
+            "good": [
+              "A nightly job that must run the same tested artifact in test and production",
+              "Alerting the on-call person when a run fails or loads zero rows",
+              "Giving the job's database user only read and write rights on its tables"
+            ],
+            "avoid": [
+              { "when": "A developer edits the job on the production server", "instead": "build from Git and redeploy the artifact", "why": "Hand edits cannot be reviewed or reproduced when the job breaks." },
+              { "when": "The log stores full customer rows for debugging", "instead": "log keys, counts, and run ids", "why": "Logs are copied to many systems and personal data spreads with them." }
+            ]
+          },
+          "alternatives": {
+            "baseline": "Standalone job artifact deployed with contexts and logs",
+            "rows": [
+              { "approach": "Talend Runtime (Karaf) deployment", "pros": ["Shared container for routes and services", "Central OSGi management"], "cons": ["Extra server to patch and monitor", "More complex than a plain script for batch jobs"], "performance": "Good for long-running services; batch jobs run fine too", "ecosystem": "Karaf, OSGi, Talend ESB", "bestFor": "Teams running routes, APIs, and jobs together" },
+              { "approach": "Talend Cloud runners", "pros": ["Managed execution and monitoring", "No job server to patch"], "cons": ["Paid subscription", "Jobs must be published and run in the cloud model"], "performance": "Scales runners on demand", "ecosystem": "Talend Data Fabric Cloud", "bestFor": "Teams that want managed operation" },
+              { "approach": "Container image with the standalone job", "pros": ["Same image in every environment", "Fits Kubernetes jobs and CI pipelines"], "cons": ["You build and patch the base image", "Secrets must be injected safely"], "performance": "Startup cost per run is small", "ecosystem": "Docker, Kubernetes", "bestFor": "Platforms that already run containers" }
+            ]
+          },
+          "references": [
+            { "title": "Talend help center: building and deploying jobs", "url": "https://help.talend.com/", "kind": "official" },
+            { "title": "OWASP secrets management cheat sheet", "url": "https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html", "kind": "article" },
+            { "title": "Apache Karaf documentation", "url": "https://karaf.apache.org/manual/latest/", "kind": "official" },
+            { "title": "Apache Maven guide to building projects", "url": "https://maven.apache.org/guides/getting-started/", "kind": "official" }
+          ]
+        }
+      ]
+    }
+  ]
+}

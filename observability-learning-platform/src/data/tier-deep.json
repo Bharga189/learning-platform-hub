@@ -1,0 +1,996 @@
+{
+  "meta": {
+    "topic": "Microservices Observability and Logging",
+    "slug": "observability",
+    "versions": "Logs, metrics and traces with OpenTelemetry 1.x; Prometheus 2.x; Loki 3.x; Tempo 2.x; Jaeger 1.x; Fluent Bit 3.x; Elasticsearch/OpenSearch 8.x",
+    "generatedAt": "2026-12-12"
+  },
+  "tiers": [
+    {
+      "id": "deep",
+      "label": "Deep",
+      "tagline": "Correlation, cardinality and cost, sampling, privacy, and incident drills.",
+      "modules": [
+        {
+          "id": "d1-correlate-signals",
+          "title": "Correlate signals: trace_id everywhere, exemplars, log-based traces",
+          "category": "signals",
+          "plainSummary": "Correlation means one id links metrics, logs, and traces. Exemplars attach a trace id to a metric datapoint so an alert opens the exact failing trace.",
+          "analogy": "Think of a parcel number. The depot board (metric), the letter (log), and the journey film (trace) share it. The limit: a missing number breaks the chain.",
+          "estimatedMinutes": 14,
+          "tags": [
+            "correlation",
+            "exemplars",
+            "trace_id"
+          ],
+          "explanation": [
+            {
+              "type": "p",
+              "text": "Propagation channels: W3C traceparent header for traces, baggage for business ids (order, tenant) within policy and size limits. Logs carry trace_id/span_id fields. Metrics carry exemplars on histograms."
+            },
+            {
+              "type": "h",
+              "text": "Exemplars in Prometheus"
+            },
+            {
+              "type": "p",
+              "text": "An exemplar is a sample trace id stored beside a histogram bucket. Grafana links a latency spike point straight to a trace. Needs OTel Prometheus exporter with exemplars on."
+            },
+            {
+              "type": "h",
+              "text": "Log-based traces (recovery)"
+            },
+            {
+              "type": "p",
+              "text": "When traces drop, logs with trace_id still reconstruct order. Tempo derived fields turn a log line trace_id into a clickable trace link in Grafana."
+            },
+            {
+              "type": "callout",
+              "variant": "warning",
+              "text": "Baggage is not auth. Never trust tenant/order from headers without checks. Size-limit baggage; it travels on every hop."
+            },
+            {
+              "type": "code",
+              "lang": "text",
+              "caption": "Exemplar line (Prometheus exposition)",
+              "code": "http_duration_seconds_bucket{le=\"0.5\"} 900 # {trace_id=\"4f2a\"} 0.42",
+              "note": "Bucket 0.5s holds a link to trace 4f2a at 0.42s."
+            }
+          ],
+          "diagram": {
+            "engine": "animated-svg",
+            "title": "One number, three views",
+            "caption": "Alert point carries trace id, logs join, waterfall explains.",
+            "steps": [
+              {
+                "label": "1. Spike point",
+                "detail": "Histogram bucket with exemplar trace id."
+              },
+              {
+                "label": "2. Click through",
+                "detail": "Grafana opens the trace."
+              },
+              {
+                "label": "3. Logs by trace_id",
+                "detail": "Same id filters three services."
+              },
+              {
+                "label": "4. Root cause",
+                "detail": "Slow span named in seconds."
+              }
+            ],
+            "staticFrame": "metric exemplar -> trace -> logs by id"
+          },
+          "examples": [
+            {
+              "title": "W3C header propagation",
+              "lang": "http",
+              "code": "traceparent: 00-4f2a...-7c1d-01",
+              "explain": "Version-traceid-spanid-flags. Every hop reads and writes.",
+              "output": "Chain survives 5 services"
+            },
+            {
+              "title": "Grafana derived field",
+              "lang": "yaml",
+              "code": "derivedFields: [{matcher: {regex: \"trace_id=(\\\\w+)\"}, url: \"/trace/$${1}\"}]",
+              "explain": "Log text becomes a trace link.",
+              "output": "One click log->trace"
+            }
+          ],
+          "useCases": {
+            "good": [
+              "Incidents where minutes of correlation cost more than storage.",
+              "Teams with alert fatigue from unlinked signals."
+            ],
+            "avoid": [
+              {
+                "when": "You put customer PII in baggage",
+                "instead": "Allowlist business ids, exclude secrets",
+                "why": "Headers leak into every log store."
+              },
+              {
+                "when": "You exemplar every bucket at high rate",
+                "instead": "Sample exemplars, cap labels",
+                "why": "Cardinality and cost creep."
+              }
+            ]
+          },
+          "alternatives": {
+            "baseline": "Manual timestamp matching",
+            "rows": [
+              {
+                "approach": "Trace id in logs + exemplars",
+                "pros": [
+                  "One-click correlation"
+                ],
+                "cons": [
+                  "Needs OTel discipline"
+                ],
+                "performance": "Low",
+                "ecosystem": "OTel, Prometheus, Grafana/Tempo",
+                "bestFor": "Default target"
+              },
+              {
+                "approach": "Log-only correlation",
+                "pros": [
+                  "Cheap recovery path"
+                ],
+                "cons": [
+                  "No timings, manual join"
+                ],
+                "performance": "Low",
+                "ecosystem": "Loki/OpenSearch",
+                "bestFor": "Fallback layer"
+              },
+              {
+                "approach": "No correlation",
+                "pros": [
+                  "Zero work"
+                ],
+                "cons": [
+                  "MTTR (mean time to repair) minutes become hours"
+                ],
+                "performance": "None",
+                "ecosystem": "Spreadsheets at 3 a.m.",
+                "bestFor": "Never intentionally"
+              }
+            ]
+          },
+          "references": [
+            {
+              "title": "W3C Trace Context",
+              "url": "https://www.w3.org/TR/trace-context/",
+              "kind": "docs"
+            },
+            {
+              "title": "Prometheus exemplars",
+              "url": "https://prometheus.io/docs/concepts/exemplars/",
+              "kind": "docs"
+            },
+            {
+              "title": "W3C Trace Context",
+              "url": "https://www.w3.org/TR/trace-context/",
+              "kind": "docs"
+            }
+          ],
+          "terminal": {
+            "welcome": "Correlation practice.",
+            "cwd": {
+              "linux": "~/shop",
+              "windows": "C:\\shop"
+            },
+            "commands": [
+              {
+                "name": "curl -s localhost:9090/metrics | grep exemplar",
+                "description": "curl -s localhost:9090/metrics | grep exemplar",
+                "linux": "curl.exe -s localhost:9090/metrics | Select-String exemplar",
+                "windows": "# {trace_id=\"4f2a\"} 0.42 on bucket le=0.5",
+                "output": "Exemplar rides beside the bucket."
+              },
+              {
+                "name": "echo 'alert -> trace 4f2a -> 3 log streams'",
+                "description": "echo 'alert -> trace 4f2a -> 3 log streams'",
+                "linux": "echo 'alert -> trace 4f2a -> 3 log streams'",
+                "windows": "MTTR 4 min vs 40 min",
+                "output": "Correlation buys time."
+              },
+              {
+                "name": "echo done",
+                "description": "echo done",
+                "linux": "echo done",
+                "windows": "done",
+                "output": "Simulator only."
+              }
+            ]
+          }
+        },
+        {
+          "id": "d2-cardinality-cost-retention",
+          "title": "Cardinality, cost, and retention: the bill drivers",
+          "category": "operations",
+          "plainSummary": "Cardinality (how many distinct label values) drives metric cost. Log volume drives store cost. Retention multiplies both. Manage all three or the bill manages you.",
+          "analogy": "Think of coat hooks. Few hooks, cheap wall. A hook per visitor blows the budget. The limit: visitors still need help, just not a hook each.",
+          "estimatedMinutes": 15,
+          "tags": [
+            "cardinality",
+            "cost",
+            "retention"
+          ],
+          "explanation": [
+            {
+              "type": "p",
+              "text": "Cardinality = distinct label combinations. user_id label: 1M users = 1M series per route. Storage, memory, and query time explode. Keep labels to route, status, service, region."
+            },
+            {
+              "type": "h",
+              "text": "Log cost drivers"
+            },
+            {
+              "type": "list",
+              "ordered": false,
+              "items": [
+                "GB/day ingested x retention days x replicas.",
+                "Debug logs in production (biggest waste).",
+                "Full-body payload logging.",
+                "Indexing free text you never query."
+              ]
+            },
+            {
+              "type": "h",
+              "text": "Retention tiers"
+            },
+            {
+              "type": "p",
+              "text": "Hot 7-15 days (fast search), warm 30-90 (slower), cold archive to object lock for audit years. Metrics downsample: 15s for 2 weeks, 5m for months."
+            },
+            {
+              "type": "callout",
+              "variant": "tip",
+              "text": "Budget rule: logs 7d hot, traces tail-sampled 30d, metrics 15s/5m dual retention. Review monthly against GB/day (a5)."
+            },
+            {
+              "type": "code",
+              "lang": "text",
+              "caption": "Monthly cost sketch",
+              "code": "logs: 40 GB/day x 30d hot x $0.05/GB stored ~ $60 + query\nmetrics series: 50k labels OK, 5M labels = outage",
+              "note": "“Cardinality is a production incident class.”"
+            }
+          ],
+          "diagram": {
+            "engine": "animated-svg",
+            "title": "Hooks multiply, bill follows",
+            "caption": "Labels explode, storage grows, retention tiering caps the damage.",
+            "steps": [
+              {
+                "label": "1. New label added",
+                "detail": "user_id on http_requests."
+              },
+              {
+                "label": "2. Series explode",
+                "detail": "1M combinations in days."
+              },
+              {
+                "label": "3. Query slows",
+                "detail": "Prometheus OOM (out of memory)."
+              },
+              {
+                "label": "4. Fix",
+                "detail": "Drop label, record per-user metrics elsewhere."
+              }
+            ],
+            "staticFrame": "label -> series explosion -> tiered retention"
+          },
+          "examples": [
+            {
+              "title": "Cardinality check query",
+              "lang": "text",
+              "code": "sum by (__name__) (prometheus_tsdb_series_created) topk(10)",
+              "explain": "Find the noisiest metric names.",
+              "output": "http_requests user_id dominates"
+            },
+            {
+              "title": "Recording rule aggregate",
+              "lang": "text",
+              "code": "sum by (service,status) (rate(http_requests_total[5m]))",
+              "explain": "Pre-aggregate queries dashboards repeat.",
+              "output": "Query time 8s -> 0.2s"
+            }
+          ],
+          "useCases": {
+            "good": [
+              "Series grow past team norms (top != target).",
+              "Log bill jumps week over week."
+            ],
+            "avoid": [
+              {
+                "when": "You label by request id",
+                "instead": "Metrics by route/status only; ids in logs/traces",
+                "why": "Ids are unique per call = max cardinality."
+              },
+              {
+                "when": "You keep everything hot forever",
+                "instead": "Tier retention with downsampling",
+                "why": "Audit cold copy satisfies law cheaper."
+              }
+            ]
+          },
+          "alternatives": {
+            "baseline": "Unlimited labels, unlimited retention",
+            "rows": [
+              {
+                "approach": "_label discipline + recording rules_",
+                "pros": [
+                  "Predictable cost"
+                ],
+                "cons": [
+                  "Review needed per new label"
+                ],
+                "performance": "Low",
+                "ecosystem": "Prometheus/Thanos rules",
+                "bestFor": "Standard practice"
+              },
+              {
+                "approach": "Per-user analytics in log store",
+                "pros": [
+                  "Ids stay out of metrics"
+                ],
+                "cons": [
+                  "Logs cost more per query"
+                ],
+                "performance": "Medium",
+                "ecosystem": "OpenSearch/Loki body fields",
+                "bestFor": "Business questions"
+              },
+              {
+                "approach": "Sample everything",
+                "pros": [
+                  "Cheapest\nbut blind spots"
+                ],
+                "cons": [
+                  "Sampling policy per type"
+                ],
+                "performance": "Low",
+                "ecosystem": "OTel tail sampling",
+                "bestFor": "Traces/debug logs only"
+              }
+            ]
+          },
+          "references": [
+            {
+              "title": "Prometheus cardinality best practices (community)",
+              "url": "https://prometheus.io/docs/practices/instrumentation/",
+              "kind": "docs"
+            },
+            {
+              "title": "Grafana Loki cost (docs)",
+              "url": "https://grafana.com/docs/loki/latest/",
+              "kind": "docs"
+            },
+            {
+              "title": "Prometheus documentation",
+              "url": "https://prometheus.io/docs/introduction/overview/",
+              "kind": "docs"
+            }
+          ],
+          "terminal": {
+            "welcome": "Cost practice.",
+            "cwd": {
+              "linux": "~/shop",
+              "windows": "C:\\shop"
+            },
+            "commands": [
+              {
+                "name": "curl -s localhost:9090/api/v1/status/tsdb | jq .data.headStats",
+                "description": "curl -s localhost:9090/api/v1/status/tsdb | jq .data.headStats",
+                "linux": "curl.exe -s localhost:9090/api/v1/status/tsdb",
+                "windows": "series: 51240, label pairs: 118k",
+                "output": "Watch head series weekly."
+              },
+              {
+                "name": "du -sh loki-chunks",
+                "description": "du -sh loki-chunks",
+                "linux": "Get-ChildItem loki-chunks | Measure-Object Length -Sum",
+                "windows": "31 GB hot (7d)",
+                "output": "Hot tier size drives bill."
+              },
+              {
+                "name": "echo done",
+                "description": "echo done",
+                "linux": "echo done",
+                "windows": "done",
+                "output": "Simulator only."
+              }
+            ]
+          }
+        },
+        {
+          "id": "d3-sampling-and-collector-internals",
+          "title": "Sampling and collector internals: head, tail, batching, backpressure",
+          "category": "tracing",
+          "plainSummary": "Sampling chooses which traces and debug logs survive. The collector batches, enriches, and sheds load. Get this wrong and you lose exactly the traces you need.",
+          "analogy": "Think of a fishery. Head quota throws fish before inspection. Tail inspection keeps the big catch. The limit: late inspection needs a bigger boat (buffer).",
+          "estimatedMinutes": 16,
+          "tags": [
+            "sampling",
+            "tail sampling",
+            "collector"
+          ],
+          "explanation": [
+            {
+              "type": "p",
+              "text": "Head sampling: decide at trace start ( Celery? no—) by rate or parent. Simple, cheap, blind: the slow/error trace can be the dropped 99%."
+            },
+            {
+              "type": "h",
+              "text": "Tail sampling"
+            },
+            {
+              "type": "p",
+              "text": "Collector buffers whole traces, then keeps: errors 100%, latency over threshold 100%, string attribute matches, plus a baseline %. Costs memory. Needs collector sizing."
+            },
+            {
+              "type": "h",
+              "text": "Batching and backpressure"
+            },
+            {
+              "type": "p",
+              "text": "Batch processor groups spans/logs for a few hundred ms or N items, cutting network cost. Backpressure: when exporter is slow, queue fills; policy choose drop-low (debug) vs block-app. Never block user requests on telemetry."
+            },
+            {
+              "type": "callout",
+              "variant": "warning",
+              "text": "Telemetry must never take down the app. Timeout and shed. A lost debug trace beats a lost checkout."
+            },
+            {
+              "type": "code",
+              "lang": "yaml",
+              "caption": "Tail sampling policy (sketch)",
+              "code": "processors:\n  tail_sampling:\n    policies:\n      - {name: errors, type: status_code, status_codes: [ERROR]}\n      - {name: slow, type: latency, threshold_ms: 500}\n      - {name: baseline, type: probabilistic, sampling_percentage: 5}",
+              "note": "Errors and slow kept, 5% baseline for shape."
+            }
+          ],
+          "diagram": {
+            "engine": "animated-svg",
+            "title": "Decide late, keep rare gold",
+            "caption": "Buffer traces, apply policies, ship winners, shed debug first.",
+            "steps": [
+              {
+                "label": "1. Buffer",
+                "detail": "Collector holds spans per trace."
+              },
+              {
+                "label": "2. Policy runs",
+                "detail": "Error and slow traces flagged keep."
+              },
+              {
+                "label": "3. Batch ships",
+                "detail": "Winners flush to Tempo."
+              },
+              {
+                "label": "4. Shed under load",
+                "detail": "Debug logs drop, errors pass."
+              }
+            ],
+            "staticFrame": "buffer -> policy -> batch -> export (shed debug first)"
+          },
+          "examples": [
+            {
+              "title": "Load-shed order",
+              "lang": "text",
+              "code": "priority: audit > errors > slow traces > info logs > debug",
+              "explain": "Precedence protects value.",
+              "output": "Debug drops first under pressure"
+            },
+            {
+              "title": "Batch tuning",
+              "lang": "yaml",
+              "code": "send_batch_size: 512\ntimeout: 5s",
+              "explain": "Bigger batches, fewer calls, more latency.",
+              "output": "Collector CPU halves"
+            }
+          ],
+          "useCases": {
+            "good": [
+              "Span rate exceeds budget at 100% keep.",
+              "Errors are rare but priceless."
+            ],
+            "avoid": [
+              {
+                "when": "You block requests when Tempo is down",
+                "instead": "Collector queues with timeouts and drops",
+                "why": "Telemetry outage becomes app outage."
+              },
+              {
+                "when": "You head-sample 1% and wonder where errors went",
+                "instead": "Tail-sample rules for errors",
+                "why": "Rare events need late decisions."
+              }
+            ]
+          },
+          "alternatives": {
+            "baseline": "Keep everything, hope budget",
+            "rows": [
+              {
+                "approach": "Head sampling",
+                "pros": [
+                  "Zero buffer, cheap"
+                ],
+                "cons": [
+                  "Loses rare errors"
+                ],
+                "performance": "Low",
+                "ecosystem": "OTel parent-based sampler",
+                "bestFor": "Low-stakes traces"
+              },
+              {
+                "approach": "Tail sampling in collector",
+                "pros": [
+                  "Keeps errors/slow"
+                ],
+                "cons": [
+                  "Memory for buffering"
+                ],
+                "performance": "Medium",
+                "ecosystem": "OTel tail_sampling processor",
+                "bestFor": "Production default"
+              },
+              {
+                "approach": "Adaptive/vendor sampling",
+                "pros": [
+                  "Managed tuning"
+                ],
+                "cons": [
+                  "Opaque, bill questions"
+                ],
+                "performance": "Variable",
+                "ecosystem": "Honeycomb/Datadog",
+                "bestFor": "Teams buying outcomes"
+              }
+            ]
+          },
+          "references": [
+            {
+              "title": "OTel tail sampling processor",
+              "url": "https://github.com/open-telemetry/opentelemetry-collector-contrib/tree/main/processor/tailsamplingprocessor",
+              "kind": "docs"
+            },
+            {
+              "title": "OTel collector architecture",
+              "url": "https://opentelemetry.io/docs/collector/",
+              "kind": "docs"
+            },
+            {
+              "title": "OTel collector architecture",
+              "url": "https://opentelemetry.io/docs/collector/",
+              "kind": "docs"
+            }
+          ],
+          "terminal": {
+            "welcome": "Sampling practice.",
+            "cwd": {
+              "linux": "~/shop",
+              "windows": "C:\\shop"
+            },
+            "commands": [
+              {
+                "name": "curl -s localhost:8888/metrics | grep tail_sampling",
+                "description": "curl -s localhost:8888/metrics | grep tail_sampling",
+                "linux": "curl.exe -s localhost:8888/metrics | Select-String tail_sampling",
+                "windows": "decisions: kept_error=812 kept_slow=301 baseline=420 dropped=91k",
+                "output": "Policy counters prove value."
+              },
+              {
+                "name": "echo 'debug sheds first, errors pass'",
+                "description": "echo 'debug sheds first, errors pass'",
+                "linux": "echo 'debug sheds first, errors pass'",
+                "windows": "load shed order enforced",
+                "output": "Protect checkouts, not chatter."
+              },
+              {
+                "name": "echo done",
+                "description": "echo done",
+                "linux": "echo done",
+                "windows": "done",
+                "output": "Simulator only."
+              }
+            ]
+          }
+        },
+        {
+          "id": "d4-security-privacy-in-telemetry",
+          "title": "Security and privacy in telemetry: PII, secrets, access control",
+          "category": "operations",
+          "plainSummary": "Logs leak. Redact personal data (PII) and secrets at the source, control who can read telemetry, and keep audit tamper-evident.",
+          "analogy": "Think of a glass pipe. Everything inside is visible downstream. The limit: you cannot un-show what entered the pipe.",
+          "estimatedMinutes": 14,
+          "tags": [
+            "security",
+            "privacy",
+            "pii",
+            "redaction"
+          ],
+          "explanation": [
+            {
+              "type": "p",
+              "text": "PII (personally identifiable information): names, emails, card numbers, health notes. Secrets: tokens, passwords, keys. Both appear in errors, headers, SQL params, and stack traces."
+            },
+            {
+              "type": "h",
+              "text": "Redact at source"
+            },
+            {
+              "type": "p",
+              "text": "Logger filters mask fields before emit. Collector processors scrub as second net. Never log Authorization headers, full bodies, or conn strings with passwords."
+            },
+            {
+              "type": "h",
+              "text": "Access and retention"
+            },
+            {
+              "type": "list",
+              "ordered": false,
+              "items": [
+                "Roles: on-call reads prod logs; analysts read aggregates, not raw secrets.",
+                "Encrypt in transit (TLS) and at rest.",
+                "Retention per class: audit years (locked), debug days.",
+                "GDPR-style deletion: per-user data in logs needs a purge path or crypto-shredding keys."
+              ]
+            },
+            {
+              "type": "callout",
+              "variant": "warning",
+              "text": "A stack trace with a SQL statement can carry user email. Scrub query params. Test logs with canary secrets in CI."
+            },
+            {
+              "type": "code",
+              "lang": "text",
+              "caption": "Canary test",
+              "code": "grep -R \"CANARY_SECRET\" logs/ && echo FAIL || echo PASS",
+              "note": "CI fails if a planted secret reaches any log file."
+            }
+          ],
+          "diagram": {
+            "engine": "animated-svg",
+            "title": "Scrub early, lock storage",
+            "caption": "Mask at emit, scrub at collector, encrypt, role-gate reads.",
+            "steps": [
+              {
+                "label": "1. Event with email",
+                "detail": "Error includes customer email."
+              },
+              {
+                "label": "2. Source mask",
+                "detail": "email -> u***@example.com shape."
+              },
+              {
+                "label": "3. Collector scrub",
+                "detail": "Second regex net catches tokens."
+              },
+              {
+                "label": "4. Access gate",
+                "detail": "Only on-call role reads raw lines."
+              }
+            ],
+            "staticFrame": "emit(mask) -> collect(scrub) -> encrypted store -> roles"
+          },
+          "examples": [
+            {
+              "title": "Collector redaction processor",
+              "lang": "yaml",
+              "code": "processors: [redaction]\npatterns: [password, token, authorization]",
+              "explain": "Blocklist fields before export.",
+              "output": "token field becomes **REDACTED**"
+            },
+            {
+              "title": "CI canary scan",
+              "lang": "bash",
+              "code": "grep -r CANARY_SECRET ./logs && exit 1 || exit 0",
+              "explain": "Planted secret must never print.",
+              "output": "Build fails if it does"
+            }
+          ],
+          "useCases": {
+            "good": [
+              "Any regulated user data (health, finance, children).",
+              "Multi-tenant SaaS reading neighbours logs."
+            ],
+            "avoid": [
+              {
+                "when": "You scrub only in the UI",
+                "instead": "Scrub at source and collector",
+                "why": "Exports and APIs leak raw."
+              },
+              {
+                "when": "You give everyone admin log access",
+                "instead": "Role by need (on-call vs analyst)",
+                "why": "Curiosity is an incident class."
+              }
+            ]
+          },
+          "alternatives": {
+            "baseline": "Log everything, restrict nothing",
+            "rows": [
+              {
+                "approach": "Source masking + collector scrub",
+                "pros": [
+                  "Defense in depth"
+                ],
+                "cons": [
+                  "Rule upkeep"
+                ],
+                "performance": "Low",
+                "ecosystem": "OTel processors, logger filters",
+                "bestFor": "Default"
+              },
+              {
+                "approach": "Tokenization/vault references",
+                "pros": [
+                  "Secrets never enter logs"
+                ],
+                "cons": [
+                  "App integration work"
+                ],
+                "performance": "Medium",
+                "ecosystem": "Vault dynamic creds",
+                "bestFor": "High-risk services"
+              },
+              {
+                "approach": "Manual review only",
+                "pros": [
+                  "No tooling"
+                ],
+                "cons": [
+                  "Misses at scale"
+                ],
+                "performance": "Low",
+                "ecosystem": "Checklists",
+                "bestFor": "Never alone in prod"
+              }
+            ]
+          },
+          "references": [
+            {
+              "title": "OWASP Logging Cheat Sheet",
+              "url": "https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html",
+              "kind": "docs"
+            },
+            {
+              "title": "OpenTelemetry security guidance",
+              "url": "https://opentelemetry.io/docs/security/",
+              "kind": "docs"
+            },
+            {
+              "title": "OWASP Logging Cheat Sheet",
+              "url": "https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html",
+              "kind": "docs"
+            }
+          ],
+          "terminal": {
+            "welcome": "Redaction practice.",
+            "cwd": {
+              "linux": "~/shop",
+              "windows": "C:\\shop"
+            },
+            "commands": [
+              {
+                "name": "grep -RInE 'password|Bearer ' logs/ | head",
+                "description": "grep -RInE 'password|Bearer ' logs/ | head",
+                "linux": "Select-String -Path logs\\* -Pattern 'password|Bearer ' | Select-Object -First 10",
+                "windows": "no matches after mask deploy",
+                "output": "Scan proves filters work."
+              },
+              {
+                "name": "echo canary=ok",
+                "description": "echo canary=ok",
+                "linux": "echo canary=ok",
+                "windows": "CANARY_SECRET absent from indexes",
+                "output": "CI gate green"
+              },
+              {
+                "name": "echo done",
+                "description": "echo done",
+                "linux": "echo done",
+                "windows": "done",
+                "output": "Simulator only."
+              }
+            ]
+          }
+        },
+        {
+          "id": "d5-incident-drills-with-signals",
+          "title": "Incident drills: use signals to run the first 15 minutes",
+          "category": "operations",
+          "plainSummary": "An incident drill rehearses the first 15 minutes: confirm user impact with metrics, explain with logs, locate with traces, then fix and verify the same way.",
+          "analogy": "Think of a fire drill. Roles, exits, and meeting point are rehearsed before smoke. The limit: drills that never surprise you teach comfort, not skill.",
+          "estimatedMinutes": 15,
+          "tags": [
+            "incidents",
+            "runbook",
+            "drills"
+          ],
+          "explanation": [
+            {
+              "type": "p",
+              "text": "First 15 minutes script: (1) Is it real? error ratio + saturation burn. (2) Scope: which service, version, region, tenant. (3) Cause: logs by trace, recent deploys. (4) Mitigation: rollback, shed load, feature flag. (5) Verify: same queries go green."
+            },
+            {
+              "type": "h",
+              "text": "Drill design"
+            },
+            {
+              "type": "list",
+              "ordered": false,
+              "items": [
+                "Inject: slow dependency (toxiproxy), bad deploy, disk fill.",
+                "Measure: time to detect, time to locate hop, time to mitigate.",
+                "Write findings into the runbook same day."
+              ]
+            },
+            {
+              "type": "callout",
+              "variant": "tip",
+              "text": "Every alert links: dashboard (metrics), log query (trace_id from exemplar), runbook, recent changes. One click per step beats five tabs."
+            },
+            {
+              "type": "code",
+              "lang": "text",
+              "caption": "Runbook first page (sketch)",
+              "code": "1. burn alert -> dashboard link\n2. scope: service/version/region fields\n3. logs: outcome=payment_failed last 1h\n4. mitigate: rollback fn / shed retries\n5. verify: rate back <0.5% for 10m",
+              "note": "Five steps, links filled, no improvisation."
+            }
+          ],
+          "diagram": {
+            "engine": "animated-svg",
+            "title": "Drill the first 15 minutes",
+            "caption": "Detect, scope, locate, mitigate, verify — on the same signals.",
+            "steps": [
+              {
+                "label": "1. Detect",
+                "detail": "Burn alert pages with trace exemplar."
+              },
+              {
+                "label": "2. Scope",
+                "detail": "Version field shows bad deploy v1.42."
+              },
+              {
+                "label": "3. Locate",
+                "detail": "Waterfall: bank span timeouts."
+              },
+              {
+                "label": "4. Mitigate",
+                "detail": "Rollback v1.42, retries shed."
+              },
+              {
+                "label": "5. Verify",
+                "detail": "Error ratio green 10 min."
+              }
+            ],
+            "staticFrame": "alert -> scope -> trace -> mitigate -> verify"
+          },
+          "examples": [
+            {
+              "title": "Toxiproxy slow dependency",
+              "lang": "bash",
+              "code": "toxiproxy-cli toxic add bank -t latency -a latency=800",
+              "explain": "Injects 800ms into bank calls.",
+              "output": "Checkout p95 jumps in drill"
+            },
+            {
+              "title": "Verify query",
+              "lang": "text",
+              "code": "rate(http_errors_total[5m]) < 0.5% for 10m",
+              "explain": "Green means users recovered.",
+              "output": "Drill ends on evidence"
+            }
+          ],
+          "useCases": {
+            "good": [
+              "Before go-live for new alert paths.",
+              "After each real incident (turn pain into drills)."
+            ],
+            "avoid": [
+              {
+                "when": "You drill only the happy deploy",
+                "instead": "Inject failures on purpose",
+                "why": "Untested paths fail live."
+              },
+              {
+                "when": "You skip verify step",
+                "instead": "Close on same green query",
+                "why": "False all-clear returns."
+              }
+            ]
+          },
+          "alternatives": {
+            "baseline": "Improvise during real incidents",
+            "rows": [
+              {
+                "approach": "Scripted 15-min playbook",
+                "pros": [
+                  "Fast, repeatable"
+                ],
+                "cons": [
+                  "Needs upkeep per service"
+                ],
+                "performance": "Low",
+                "ecosystem": "Runbooks in repo",
+                "bestFor": "Default"
+              },
+              {
+                "approach": "Game days with chaos injection",
+                "pros": [
+                  "Real weakness exposure"
+                ],
+                "cons": [
+                  "Planning cost"
+                ],
+                "performance": "Medium",
+                "ecosystem": "Toxiproxy, chaos tools",
+                "bestFor": "Mature teams"
+              },
+              {
+                "approach": "Auto-remediation (rollback on burn)",
+                "pros": [
+                  "Minutes saved"
+                ],
+                "cons": [
+                  "False triggers risk"
+                ],
+                "performance": "Medium",
+                "ecosystem": "Argo Rollouts, flags",
+                "bestFor": "Well-tested services"
+              }
+            ]
+          },
+          "references": [
+            {
+              "title": "Google SRE Book - Incident response (chapter)",
+              "url": "https://sre.google/sre-book/incident-response/",
+              "kind": "docs"
+            },
+            {
+              "title": "OpenTelemetry - getting started",
+              "url": "https://opentelemetry.io/docs/getting-started/",
+              "kind": "docs"
+            },
+            {
+              "title": "Google SRE Book - Incident response",
+              "url": "https://sre.google/sre-book/incident-response/",
+              "kind": "docs"
+            }
+          ],
+          "terminal": {
+            "welcome": "Drill practice.",
+            "cwd": {
+              "linux": "~/shop",
+              "windows": "C:\\shop"
+            },
+            "commands": [
+              {
+                "name": "toxiproxy-cli list",
+                "description": "toxiproxy-cli list",
+                "linux": "toxiproxy-cli list",
+                "windows": "bank proxy: latency toxic armed",
+                "output": "Show the injection before the drill."
+              },
+              {
+                "name": "curl -s 'localhost:9090/api/v1/query?query=rate(http_errors_total[5m])'",
+                "description": "curl -s 'localhost:9090/api/v1/query?query=rate(http_errors_total[5m])'",
+                "linux": "curl.exe -s 'localhost:9090/api/v1/query?query=rate(http_errors_total[5m])'",
+                "windows": "0.003 (green <0.005)",
+                "output": "Verify on the same query that paged."
+              },
+              {
+                "name": "echo done",
+                "description": "echo done",
+                "linux": "echo done",
+                "windows": "done",
+                "output": "Simulator only."
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

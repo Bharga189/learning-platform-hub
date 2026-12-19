@@ -1,0 +1,3585 @@
+{
+  "meta": {
+    "topic": "ETL",
+    "slug": "etl",
+    "documentedVersion": "December 2026 snapshot: DuckDB 2.0 LTS, Airflow 3.4, dbt 2.0, Kafka 4.4, Debezium 3.7, Iceberg 1.12",
+    "generatedAt": "2026-12-18",
+    "authorNote": "Covers batch ETL and ELT from first pipeline to columnar storage, transactions, and streaming internals. The lab engine is DuckDB because it runs on any laptop with one pip install. Warehouse vendors are compared but not taught one by one."
+  },
+  "tiers": [
+    {
+      "id": "basic",
+      "title": "Basic — Foundations",
+      "level": 1,
+      "summary": "After this tier you can read, write, and run a small ETL pipeline on your own machine.",
+      "assumes": "Basic comfort with files and a terminal. No SQL or data-engineering background needed.",
+      "modules": [
+        {
+          "id": "b1-what-is-etl",
+          "title": "What ETL Is and Why Pipelines Exist",
+          "plainSummary": "A data pipeline copies data from one system, cleans it, and writes it to a place that reports can read quickly.",
+          "analogy": "Think of a restaurant kitchen: suppliers deliver raw ingredients (extract), cooks wash and cut them (transform), and finished plates go to the pass (load). The analogy stops at change: deliveries stay the same shape, but source data changes shape all the time.",
+          "estimatedMinutes": 14,
+          "tags": [
+            "core",
+            "concepts",
+            "batch"
+          ],
+          "explanation": [
+            {
+              "type": "p",
+              "text": "ETL stands for Extract, Transform, and Load. It names the three jobs of a data pipeline (a set of steps that move data on a schedule). Extract reads data from a source. Transform cleans and reshapes it. Load writes the result to a target, usually a warehouse (a database built for large reads and reports)."
+            },
+            {
+              "type": "p",
+              "text": "Many teams now use ELT instead: they load raw data first, then transform it inside the warehouse with SQL. The pipeline is the same idea. Only the order of the last two steps changes."
+            },
+            {
+              "type": "h",
+              "text": "Why not query the source directly"
+            },
+            {
+              "type": "p",
+              "text": "Reporting queries are heavy. Running them against the order database can slow checkout for customers. A pipeline copies the data once and lets analysts query the copy as often as they like."
+            },
+            {
+              "type": "callout",
+              "variant": "warning",
+              "text": "A pipeline must never write to a production source system. Extract is a read-only step. If a transform fails, the source stays untouched."
+            },
+            {
+              "type": "h",
+              "text": "The shape of a batch pipeline"
+            },
+            {
+              "type": "list",
+              "ordered": true,
+              "items": [
+                "Extract every new row from each source.",
+                "Land the raw rows unchanged in a staging area.",
+                "Transform them into clean tables with the right types and names.",
+                "Load the clean tables into the warehouse.",
+                "Run tests and publish the result only when they pass."
+              ]
+            },
+            {
+              "type": "p",
+              "text": "A good pipeline is idempotent. Running it twice for the same day gives the same result as running it once. That property makes retries safe after a network error or a bad deploy."
+            },
+            {
+              "type": "p",
+              "text": "Keep the raw data. When a transform rule turns out wrong, you can rebuild every clean table from the raw copy without asking the source again."
+            },
+            {
+              "type": "p",
+              "text": "Check your tools with `python3 --version` (or `py --version` on Windows). Install the SQL engine with `python3 -m pip install duckdb`, then run a query from the shell with `duckdb -c \"SELECT 1\"`."
+            }
+          ],
+          "diagram": {
+            "engine": "animated-svg",
+            "title": "One day of data moving through a batch pipeline",
+            "caption": "Each stage changes the data in one clear way: read, land, clean, merge, verify. Row counts show where records were dropped.",
+            "steps": [
+              {
+                "label": "Extract",
+                "detail": "Read 1,200 order rows that changed since the last watermark (the saved high point of processed changes)."
+              },
+              {
+                "label": "Land raw",
+                "detail": "Write all 1,200 rows unchanged to data/raw/orders/2026-12-17.parquet."
+              },
+              {
+                "label": "Transform",
+                "detail": "Cast types, drop 37 duplicate or broken rows, and join customers. 1,163 clean rows remain."
+              },
+              {
+                "label": "Load",
+                "detail": "Merge into fact_orders: 41 existing orders are updated, 1,122 new orders are inserted."
+              },
+              {
+                "label": "Verify",
+                "detail": "Six tests pass. Dashboards now read the fresh 2026-12-17 partition."
+              }
+            ],
+            "staticFrame": "Five stages with counts: 1,200 read, 1,200 landed, 1,163 clean, 41 updated plus 1,122 inserted, then tests passed."
+          },
+          "examples": [
+            {
+              "title": "A tiny pipeline in one SQL engine",
+              "lang": "python",
+              "code": "import duckdb\n\ncon = duckdb.connect(\"warehouse.duckdb\")\n# Read the raw CSV, clean the types, and write a table in one transaction\ncon.sql(\"\"\"\nBEGIN;\nCREATE OR REPLACE TABLE stg_orders AS\nSELECT order_id,\n       customer_id,\n       TRY_CAST(order_date AS DATE) AS order_date,\n       TRY_CAST(amount AS DOUBLE) AS amount\nFROM read_csv_auto('data/raw/orders.csv')\nWHERE order_id IS NOT NULL AND amount IS NOT NULL;\nCOMMIT;\n\"\"\")\nprint(con.sql(\"SELECT count(*) FROM stg_orders\").fetchall()[0])",
+              "explain": "One script reads a CSV, fixes types, drops broken rows, and writes a clean table. Swap the CSV for Parquet or a database table and the pattern stays the same.",
+              "output": "(1163,)"
+            }
+          ],
+          "terminal": {
+            "welcome": "These commands run in a safe simulator, not on your machine. Try `python3 --version` first.",
+            "cwd": {
+              "linux": "~/etl-lab",
+              "windows": "C:\\Users\\learner\\etl-lab"
+            },
+            "commands": [
+              {
+                "name": "python3 --version",
+                "description": "Print the installed Python version. Windows uses the py launcher.",
+                "linux": "python3 --version",
+                "windows": "py --version",
+                "output": "Python 3.12.7"
+              },
+              {
+                "name": "pip install duckdb",
+                "description": "Install DuckDB, an embedded SQL engine that reads CSV, JSON, and Parquet files.",
+                "linux": "python3 -m pip install duckdb",
+                "windows": "py -m pip install duckdb",
+                "output": "Successfully installed duckdb-2.0.1"
+              },
+              {
+                "name": "python3 -c",
+                "description": "Import DuckDB and print its version to confirm the install.",
+                "linux": "python3 -c \"import duckdb; print(duckdb.__version__)\"",
+                "windows": "py -c \"import duckdb; print(duckdb.__version__)\"",
+                "output": "2.0.1"
+              },
+              {
+                "name": "duckdb -c",
+                "description": "Run one SQL query against the warehouse file and exit.",
+                "linux": "duckdb warehouse.duckdb -c \"SELECT count(*) AS rows_loaded FROM stg_orders\"",
+                "windows": "duckdb warehouse.duckdb -c \"SELECT count(*) AS rows_loaded FROM stg_orders\"",
+                "output": "┌─────────────┐\n│ rows_loaded │\n├─────────────┤\n│ 1163        │\n└─────────────┘"
+              }
+            ]
+          },
+          "useCases": {
+            "good": [
+              "A nightly copy of order data into a reporting warehouse",
+              "Combining several sources into one table that a dashboard reads",
+              "Landing raw partner files before any cleaning happens"
+            ],
+            "avoid": [
+              {
+                "when": "You need one number, once, for an analysis",
+                "instead": "a read-only SQL query or a notebook",
+                "why": "A pipeline adds code and maintenance for a question asked once."
+              },
+              {
+                "when": "The answer must update within milliseconds of a click",
+                "instead": "a direct service call or a streaming pipeline",
+                "why": "A batch pipeline runs on a schedule, so it is always minutes or hours behind."
+              },
+              {
+                "when": "The data is a small static list that changes twice a year",
+                "instead": "a spreadsheet or a seeded lookup table",
+                "why": "The moving parts cost more than keeping a short list by hand."
+              }
+            ]
+          },
+          "alternatives": {
+            "baseline": "Batch ETL (extract, transform, load)",
+            "rows": [
+              {
+                "approach": "ELT inside the warehouse (SQL plus dbt)",
+                "pros": [
+                  "Transforms use the warehouse engine",
+                  "Rules live in version control and get tested"
+                ],
+                "cons": [
+                  "Warehouse compute is a recurring cost",
+                  "Depends on one SQL dialect"
+                ],
+                "performance": "Warehouse engines parallelize large transforms",
+                "ecosystem": "dbt 2.0, warehouse-native tools",
+                "bestFor": "Analytics teams that want tested SQL"
+              },
+              {
+                "approach": "Streaming pipeline (Kafka and a stream processor)",
+                "pros": [
+                  "Fresh data within seconds",
+                  "Handles events as they happen"
+                ],
+                "cons": [
+                  "Harder to test and backfill",
+                  "More services to operate"
+                ],
+                "performance": "Low latency, higher fixed cost",
+                "ecosystem": "Kafka 4.4, Debezium 3.7, Flink, Spark Streaming",
+                "bestFor": "Fraud checks and live operational dashboards"
+              },
+              {
+                "approach": "Hand-written scripts run by hand",
+                "pros": [
+                  "No setup",
+                  "Fast to start"
+                ],
+                "cons": [
+                  "No schedule or history",
+                  "One forgotten run breaks the report"
+                ],
+                "performance": "Same work, no coordination overhead",
+                "ecosystem": "Any scripting language",
+                "bestFor": "One-off migrations"
+              }
+            ]
+          },
+          "references": [
+            {
+              "title": "Extract, transform, load (overview and history)",
+              "url": "https://en.wikipedia.org/wiki/Extract,_transform,_load",
+              "kind": "article"
+            },
+            {
+              "title": "The Data Warehouse Toolkit: the definitive guide to dimensional modeling",
+              "url": "https://www.oreilly.com/library/view/the-data-warehouse/9781118530801/",
+              "kind": "article"
+            },
+            {
+              "title": "DuckDB documentation: overview",
+              "url": "https://duckdb.org/docs/",
+              "kind": "official"
+            },
+            {
+              "title": "dbt documentation: introduction",
+              "url": "https://docs.getdbt.com/docs/introduction",
+              "kind": "official"
+            }
+          ]
+        },
+        {
+          "id": "b1-sources-and-extraction",
+          "title": "Data Sources and Extraction",
+          "plainSummary": "Extraction reads data out of a source system without changing it, so later steps can rebuild everything from the raw copy.",
+          "analogy": "Copying a recipe from a friend's notebook with a photocopier keeps the original untouched. The analogy stops when the notebook changes during the copy, which is the exact problem incremental extraction has to solve.",
+          "estimatedMinutes": 16,
+          "tags": [
+            "extract",
+            "sources",
+            "incremental"
+          ],
+          "explanation": [
+            {
+              "type": "p",
+              "text": "Every pipeline starts from a source. The three common kinds are files (CSV, JSON, Parquet), databases (tables reachable with SQL), and APIs (web addresses that return JSON)."
+            },
+            {
+              "type": "p",
+              "text": "Extraction should copy the source as it is, with as little change as possible. Add two bookkeeping columns: `_source` (where the row came from) and `_ingested_at` (when you read it). Those columns trace any clean row back to its origin."
+            },
+            {
+              "type": "h",
+              "text": "Full extract or incremental extract"
+            },
+            {
+              "type": "p",
+              "text": "A full extract reads the whole source on every run. It is easy and safe for small tables. It becomes slow and costly when a table grows to millions of rows."
+            },
+            {
+              "type": "p",
+              "text": "An incremental extract reads only rows changed since the last run. It stores a watermark (the highest change marker already processed). The next run asks for rows where `updated_at` is greater than that watermark."
+            },
+            {
+              "type": "code",
+              "lang": "sql",
+              "caption": "Incremental extract with a watermark",
+              "code": "-- :watermark is the highest updated_at saved by the previous run\nSELECT order_id, customer_id, status, updated_at\nFROM orders\nWHERE updated_at > :watermark\nORDER BY updated_at;"
+            },
+            {
+              "type": "callout",
+              "variant": "warning",
+              "text": "A timestamp watermark can miss rows. A row written late with an older timestamp never passes `updated_at > :watermark`. Overlap the window by a few minutes or use a source sequence number."
+            },
+            {
+              "type": "h",
+              "text": "Downloading a file on both operating systems"
+            },
+            {
+              "type": "code",
+              "lang": "bash",
+              "caption": "Fetch an API export on Linux and Windows",
+              "linux": "curl -sSL -o orders.json \"$SHOPSTREAM_API/orders?since=2026-12-16\"",
+              "windows": "Invoke-WebRequest -Uri \"$env:SHOPSTREAM_API/orders?since=2026-12-16\" -OutFile orders.json"
+            },
+            {
+              "type": "p",
+              "text": "Recent Windows builds include `curl`. `Invoke-WebRequest` is the native PowerShell option and needs no extra flags for paths. On Linux you set a variable with `export NAME=value`. In PowerShell you use `$env:NAME = \"value\"`."
+            },
+            {
+              "type": "p",
+              "text": "Try the basics on your own file. `wc -l data/raw/orders.csv` counts lines on Linux, while `(Get-Content data/raw/orders.csv | Measure-Object -Line).Lines` does the same in PowerShell. `head -n 3` or `Get-Content -TotalCount 3` shows the first rows. Then `python3 extract.py --since 2026-12-16T02:00:00Z` runs a small incremental extract, and `duckdb -c \"SELECT count(*) FROM raw_orders\"` checks the result."
+            }
+          ],
+          "diagram": {
+            "engine": "animated-svg",
+            "title": "Watermark-based extract compared with a full reload",
+            "caption": "Only rows newer than the saved watermark cross into the pipeline. The watermark moves forward only after the write succeeds.",
+            "steps": [
+              {
+                "label": "Read watermark",
+                "detail": "Load the saved value from the last run: 2026-12-16 02:00:00."
+              },
+              {
+                "label": "Query source",
+                "detail": "Ask orders for rows where updated_at is greater than that timestamp."
+              },
+              {
+                "label": "Extract rows",
+                "detail": "The source returns 312 changed rows. A row committed late with an older timestamp is not returned."
+              },
+              {
+                "label": "Land raw",
+                "detail": "Write 312 rows to data/raw with _source and _ingested_at columns."
+              },
+              {
+                "label": "Advance watermark",
+                "detail": "Save the highest updated_at in this batch: 2026-12-17 01:58:10."
+              }
+            ],
+            "staticFrame": "Five steps: read watermark, query source, extract 312 rows, land raw, advance watermark to 2026-12-17 01:58:10."
+          },
+          "examples": [
+            {
+              "title": "Read CSV and JSON with DuckDB",
+              "lang": "python",
+              "code": "import duckdb\n\ncon = duckdb.connect()\n# Missing columns become NULL; types are inferred from the first rows\norders = con.sql(\"SELECT * FROM read_csv_auto('data/raw/orders.csv')\")\ncustomers = con.sql(\"SELECT * FROM read_json_auto('data/raw/customers.json')\")\nprint(orders.columns)\nprint(con.sql(\"SELECT count(*) FROM read_json_auto('data/raw/customers.json')\").fetchall()[0])",
+              "explain": "DuckDB infers column names and types from the file. Check the inferred types before you trust them. A phone number read as an integer loses its leading zero.",
+              "output": "['order_id', 'customer_id', 'order_date', 'amount', 'updated_at']\n(420,)"
+            },
+            {
+              "title": "Count records in a file on both operating systems",
+              "lang": "bash",
+              "linux": "wc -l data/raw/orders.csv",
+              "windows": "(Get-Content data/raw/orders.csv | Measure-Object -Line).Lines",
+              "explain": "The line count includes the header row, so subtract one for the record count. Measure-Object gives the same number in PowerShell.",
+              "output": "1221 data/raw/orders.csv"
+            }
+          ],
+          "terminal": {
+            "welcome": "Try the extract commands from this module. The output is authored, not produced by a real shell.",
+            "cwd": {
+              "linux": "~/etl-lab",
+              "windows": "C:\\Users\\learner\\etl-lab"
+            },
+            "commands": [
+              {
+                "name": "wc -l",
+                "description": "Count lines in the orders file. Subtract one for the header.",
+                "linux": "wc -l data/raw/orders.csv",
+                "windows": "(Get-Content data/raw/orders.csv | Measure-Object -Line).Lines",
+                "output": "1221"
+              },
+              {
+                "name": "head -n 3",
+                "description": "Show the first three lines of the raw file.",
+                "linux": "head -n 3 data/raw/orders.csv",
+                "windows": "Get-Content data/raw/orders.csv -TotalCount 3",
+                "output": "order_id,customer_id,order_date,amount,updated_at\n1001,42,2026-12-16,59.90,2026-12-16T09:14:22Z\n1002,17,2026-12-16,12.50,2026-12-16T09:15:03Z"
+              },
+              {
+                "name": "python3 extract.py --since",
+                "description": "Run the incremental extract from a given watermark.",
+                "linux": "python3 extract.py --since 2026-12-16T02:00:00Z",
+                "windows": "py extract.py --since 2026-12-16T02:00:00Z",
+                "output": "Extracted 312 rows since 2026-12-16T02:00:00Z\nNew watermark: 2026-12-17T01:58:10Z"
+              },
+              {
+                "name": "duckdb -c",
+                "description": "Check how many raw rows landed in the warehouse file.",
+                "linux": "duckdb warehouse.duckdb -c \"SELECT count(*) FROM raw_orders\"",
+                "windows": "duckdb warehouse.duckdb -c \"SELECT count(*) FROM raw_orders\"",
+                "output": "┌──────────────┐\n│ count_star() │\n├──────────────┤\n│ 312          │\n└──────────────┘"
+              }
+            ]
+          },
+          "useCases": {
+            "good": [
+              "Copying nightly order exports from a storefront into a reporting database",
+              "Reading changed rows from a CRM API every hour with a watermark",
+              "Landing partner files in object storage before any cleaning"
+            ],
+            "avoid": [
+              {
+                "when": "The source is a live order table under heavy load",
+                "instead": "a read replica or change data capture",
+                "why": "Repeated full scans slow down customer traffic."
+              },
+              {
+                "when": "You need one column once for an analysis",
+                "instead": "a direct read-only query",
+                "why": "A pipeline adds maintenance cost for a single question."
+              },
+              {
+                "when": "The API has a strict rate limit and no change filter",
+                "instead": "a vendor export file or a webhook feed",
+                "why": "Polling the whole dataset will hit the limit and still miss changes."
+              }
+            ]
+          },
+          "alternatives": {
+            "baseline": "File and database extraction into a raw landing zone",
+            "rows": [
+              {
+                "approach": "Full extract every run",
+                "pros": [
+                  "Simple to write",
+                  "Nothing is missed"
+                ],
+                "cons": [
+                  "Slow on large tables",
+                  "Heavy load on the source"
+                ],
+                "performance": "Cost grows with table size",
+                "ecosystem": "Works with every tool",
+                "bestFor": "Small reference tables"
+              },
+              {
+                "approach": "Incremental extract with a watermark",
+                "pros": [
+                  "Reads only changed rows",
+                  "Cheap on large tables"
+                ],
+                "cons": [
+                  "Late rows with old timestamps are missed",
+                  "Deletes are invisible"
+                ],
+                "performance": "Cost grows with change volume",
+                "ecosystem": "Needs updated_at or a sequence column",
+                "bestFor": "Append-heavy event tables"
+              },
+              {
+                "approach": "Change data capture (CDC)",
+                "pros": [
+                  "Sees inserts, updates, and deletes",
+                  "Near real time"
+                ],
+                "cons": [
+                  "Needs access to the database log",
+                  "More services to run"
+                ],
+                "performance": "Very low load on the source",
+                "ecosystem": "Debezium 3.7, Kafka 4.4, cloud CDC services",
+                "bestFor": "Busy operational databases"
+              }
+            ]
+          },
+          "references": [
+            {
+              "title": "RFC 4180: common format for CSV files",
+              "url": "https://www.rfc-editor.org/rfc/rfc4180",
+              "kind": "spec"
+            },
+            {
+              "title": "JSON specification",
+              "url": "https://www.json.org/json-en.html",
+              "kind": "spec"
+            },
+            {
+              "title": "DuckDB: reading CSV files",
+              "url": "https://duckdb.org/docs/stable/data/csv/overview",
+              "kind": "official"
+            },
+            {
+              "title": "PostgreSQL: COPY command",
+              "url": "https://www.postgresql.org/docs/current/sql-copy.html",
+              "kind": "official"
+            },
+            {
+              "title": "Change data capture (overview)",
+              "url": "https://en.wikipedia.org/wiki/Change_data_capture",
+              "kind": "article"
+            }
+          ]
+        },
+        {
+          "id": "b1-transformations",
+          "title": "Cleaning and Shaping Data",
+          "plainSummary": "Transformation turns messy records into clean rows with the right types, clear names, and one row per real-world thing.",
+          "analogy": "Sorting a bag of shop receipts: remove copies, fix dates, and total the amounts. The analogy stops at judgement: a pipeline applies the same rule to every row and never notices the odd one by itself.",
+          "estimatedMinutes": 18,
+          "tags": [
+            "transform",
+            "sql",
+            "cleaning"
+          ],
+          "explanation": [
+            {
+              "type": "p",
+              "text": "Transformations are the middle step. They read raw rows and produce rows that a report can trust. Most steps belong to a few groups: select columns, rename them, cast types, filter broken rows, remove duplicates, join tables, and aggregate."
+            },
+            {
+              "type": "p",
+              "text": "Write transforms in SQL when you can. SQL is declarative (you state the result you want, not the loop), so the engine can optimize it and a reviewer can check it."
+            },
+            {
+              "type": "h",
+              "text": "Casting and cleaning"
+            },
+            {
+              "type": "code",
+              "lang": "sql",
+              "caption": "Clean and deduplicate raw orders in one query",
+              "code": "WITH typed AS (\n  SELECT\n    order_id,\n    customer_id,\n    TRY_CAST(order_date AS DATE) AS order_date,      -- bad dates become NULL\n    TRY_CAST(amount AS DECIMAL(10, 2)) AS amount,\n    updated_at\n  FROM raw_orders\n),\nranked AS (\n  SELECT *,\n         ROW_NUMBER() OVER (PARTITION BY order_id ORDER BY updated_at DESC) AS rn\n  FROM typed\n  WHERE customer_id IS NOT NULL                      -- drop rows with no customer\n)\nSELECT order_id, customer_id, order_date,\n       COALESCE(amount, 0) AS amount, updated_at\nFROM ranked\nWHERE rn = 1 AND order_date IS NOT NULL;"
+            },
+            {
+              "type": "p",
+              "text": "`TRY_CAST` returns NULL instead of failing on a bad value. `ROW_NUMBER() OVER (PARTITION BY order_id ...)` numbers the copies of each order. Keeping `rn = 1` keeps the newest version."
+            },
+            {
+              "type": "callout",
+              "variant": "warning",
+              "text": "Do not drop rows without counting them. A quiet `WHERE` clause that removes 40% of the input looks like a clean file. Log rows in, rows out, and rows rejected for every step."
+            },
+            {
+              "type": "h",
+              "text": "Nulls and defaults"
+            },
+            {
+              "type": "p",
+              "text": "A NULL means unknown. It is not zero and not an empty text value. Decide once per column what a missing value should become. Then apply `COALESCE(column, fallback)` in one place instead of in every report."
+            },
+            {
+              "type": "p",
+              "text": "Transform from the raw data on every run. A fixed rule then rebuilds the whole clean table, and no hand edits hide inside the warehouse."
+            },
+            {
+              "type": "p",
+              "text": "Run `python3 transform.py` to apply the SQL file, then inspect the result with `duckdb -c \"SELECT count(*) FROM stg_orders\"`. Add `--show-rejected` to list the rows the query dropped."
+            }
+          ],
+          "diagram": {
+            "engine": "animated-svg",
+            "title": "How one transform pass changes a batch of rows",
+            "caption": "Every step is visible in the row counts. Thirty-seven rows leave the pipeline, and the rejected table keeps them for review.",
+            "steps": [
+              {
+                "label": "Raw input",
+                "detail": "1,200 rows arrive with text dates, 31 duplicate order_id values, and 15 null amounts."
+              },
+              {
+                "label": "Cast and filter",
+                "detail": "TRY_CAST fixes dates and amounts. 8 rows have no customer_id and are dropped. Row count: 1,192."
+              },
+              {
+                "label": "Deduplicate",
+                "detail": "ROW_NUMBER keeps the newest row per order_id. 29 older copies are removed. Row count: 1,163."
+              },
+              {
+                "label": "Default nulls",
+                "detail": "COALESCE turns 15 unknown amounts into 0.00 and sets amount_was_missing to true."
+              },
+              {
+                "label": "Clean output",
+                "detail": "1,163 typed rows leave the step. The 37 dropped rows sit in rejected_rows with the reason for each."
+              }
+            ],
+            "staticFrame": "Counts at each stage: 1,200 raw, 1,192 after cast and filter, 1,163 after deduplication, 1,163 after defaulting nulls."
+          },
+          "examples": [
+            {
+              "title": "Group events into a daily total per customer",
+              "lang": "sql",
+              "code": "SELECT\n  customer_id,\n  order_date,\n  count(*) AS order_count,\n  sum(amount) AS total_amount\nFROM stg_orders\nGROUP BY customer_id, order_date\nORDER BY order_date, total_amount DESC;",
+              "explain": "Aggregation changes the grain (the level of detail). One row per order becomes one row per customer per day. Say the grain out loud before you write the query.",
+              "output": "customer_id=42, order_date=2026-12-16, order_count=3, total_amount=174.40"
+            },
+            {
+              "title": "The same cleanup from Python",
+              "lang": "python",
+              "code": "import duckdb\n\ncon = duckdb.connect(\"warehouse.duckdb\")\nsql = open(\"transform.sql\").read()\ncon.sql(sql)\nrows = con.sql(\"SELECT count(*) FROM stg_orders\").fetchall()[0][0]\nprint(f\"clean rows: {rows}\")",
+              "explain": "Keeping the SQL in its own .sql file lets an analyst review it and lets any runner apply it. Python only opens the connection and reports the count.",
+              "output": "clean rows: 1163"
+            }
+          ],
+          "terminal": {
+            "welcome": "Run a transform and inspect its output in the safe simulator.",
+            "cwd": {
+              "linux": "~/etl-lab",
+              "windows": "C:\\Users\\learner\\etl-lab"
+            },
+            "commands": [
+              {
+                "name": "python3 transform.py",
+                "description": "Apply transform.sql and print rows in and rows out.",
+                "linux": "python3 transform.py",
+                "windows": "py transform.py",
+                "output": "rows_in=1200 rows_out=1163 rejected=37\nwrote stg_orders"
+              },
+              {
+                "name": "python3 transform.py --show-rejected",
+                "description": "List why rows were dropped.",
+                "linux": "python3 transform.py --show-rejected",
+                "windows": "py transform.py --show-rejected",
+                "output": "reason=missing_customer_id count=8\nreason=older_duplicate count=29\nreason=bad_order_date count=0 (already covered by duplicate rule)"
+              },
+              {
+                "name": "duckdb -c",
+                "description": "Check that no duplicate order_id remains.",
+                "linux": "duckdb warehouse.duckdb -c \"SELECT count(*) AS dupes FROM (SELECT order_id FROM stg_orders GROUP BY order_id HAVING count(*) > 1)\"",
+                "windows": "duckdb warehouse.duckdb -c \"SELECT count(*) AS dupes FROM (SELECT order_id FROM stg_orders GROUP BY order_id HAVING count(*) > 1)\"",
+                "output": "┌───────┐\n│ dupes │\n├───────┤\n│ 0     │\n└───────┘"
+              },
+              {
+                "name": "duckdb -c \"SELECT order_id",
+                "description": "Look at the first clean rows.",
+                "linux": "duckdb warehouse.duckdb -c \"SELECT order_id, order_date, amount FROM stg_orders ORDER BY order_id LIMIT 3\"",
+                "windows": "duckdb warehouse.duckdb -c \"SELECT order_id, order_date, amount FROM stg_orders ORDER BY order_id LIMIT 3\"",
+                "output": "┌──────────┬────────────┬────────┐\n│ order_id │ order_date │ amount │\n├──────────┼────────────┼────────┤\n│ 1001     │ 2026-12-16 │ 59.90  │\n│ 1002     │ 2026-12-16 │ 12.50  │\n│ 1003     │ 2026-12-16 │ 0.00   │\n└──────────┴────────────┴────────┘"
+              }
+            ]
+          },
+          "useCases": {
+            "good": [
+              "Removing duplicate rows from files a partner sends twice",
+              "Converting partner CSV columns into your warehouse types",
+              "Building daily totals and customer snapshots for dashboards"
+            ],
+            "avoid": [
+              {
+                "when": "The rule needs human judgement per row",
+                "instead": "a review queue with a person deciding",
+                "why": "A pipeline cannot tell a wrong receipt from an unusual one."
+              },
+              {
+                "when": "The source already returns clean, typed data",
+                "instead": "a thin view with almost no changes",
+                "why": "Extra transforms add risk and hide the original values."
+              },
+              {
+                "when": "The data is tiny and the question is asked once",
+                "instead": "a one-off SQL query in a notebook",
+                "why": "You pay the maintenance cost of a pipeline for a single answer."
+              }
+            ]
+          },
+          "alternatives": {
+            "baseline": "SQL transformations inside the warehouse (ELT)",
+            "rows": [
+              {
+                "approach": "Transform in application code (Python, Java)",
+                "pros": [
+                  "Any logic is possible",
+                  "Familiar to software teams"
+                ],
+                "cons": [
+                  "Harder to review in SQL tools",
+                  "Row-by-row loops are slow"
+                ],
+                "performance": "Vectorized libraries are close to SQL; plain loops are much slower",
+                "ecosystem": "pandas, Polars, custom scripts",
+                "bestFor": "Logic that SQL cannot express, such as calling a service"
+              },
+              {
+                "approach": "Transform before load (classic ETL)",
+                "pros": [
+                  "The warehouse only sees clean data",
+                  "Private fields can be masked early"
+                ],
+                "cons": [
+                  "Runs on a separate server with weaker SQL tools",
+                  "Raw data may not be kept"
+                ],
+                "performance": "One extra network copy",
+                "ecosystem": "Informatica, SSIS, Talend",
+                "bestFor": "Loads that must mask data before it lands"
+              },
+              {
+                "approach": "SQL inside the warehouse with dbt",
+                "pros": [
+                  "Uses warehouse compute",
+                  "Every rule is versioned and tested"
+                ],
+                "cons": [
+                  "Tied to one SQL dialect",
+                  "Warehouse cost grows with query volume"
+                ],
+                "performance": "The warehouse engine optimizes and parallelizes",
+                "ecosystem": "dbt 2.0 plus warehouse SQL",
+                "bestFor": "Analytics teams that want reviewed rules"
+              }
+            ]
+          },
+          "references": [
+            {
+              "title": "DuckDB SQL: introduction",
+              "url": "https://duckdb.org/docs/stable/sql/introduction",
+              "kind": "official"
+            },
+            {
+              "title": "PostgreSQL string functions and operators",
+              "url": "https://www.postgresql.org/docs/current/functions-string.html",
+              "kind": "official"
+            },
+            {
+              "title": "DuckDB SQL: window functions",
+              "url": "https://duckdb.org/docs/stable/sql/window_functions",
+              "kind": "official"
+            },
+            {
+              "title": "dbt documentation: models",
+              "url": "https://docs.getdbt.com/docs/build/models",
+              "kind": "official"
+            }
+          ]
+        },
+        {
+          "id": "b1-loading-and-warehouses",
+          "title": "Loading Data and the Warehouse Model",
+          "plainSummary": "Loading writes clean rows into the warehouse; a star model keeps measurable events in fact tables and descriptions in dimension tables.",
+          "analogy": "A warehouse with labelled shelves: dimensions are the shelf labels and facts are the boxes on them. The analogy stops at history: a real shelf label can change, and the warehouse must keep the old label for old boxes.",
+          "estimatedMinutes": 17,
+          "tags": [
+            "load",
+            "warehouse",
+            "modeling"
+          ],
+          "explanation": [
+            {
+              "type": "p",
+              "text": "Loading is the last step. It writes transformed rows into a target table. The target is often a warehouse (a database built for large reads) or a set of Parquet files in object storage."
+            },
+            {
+              "type": "h",
+              "text": "Three load patterns"
+            },
+            {
+              "type": "list",
+              "items": [
+                "Append: add every new row. Best when rows are never corrected.",
+                "Truncate and reload: clear the table and write it again. Simple, but readers can see an empty table unless the work runs in a transaction.",
+                "Upsert (update plus insert): match on a key and update changed rows. Best for tables that receive corrections."
+              ]
+            },
+            {
+              "type": "p",
+              "text": "Truncate and reload inside a transaction is safe for readers. Most warehouses show the old table until the new one commits. That makes the load atomic (all or nothing)."
+            },
+            {
+              "type": "code",
+              "lang": "sql",
+              "caption": "Upsert with MERGE INTO in DuckDB 2.0",
+              "code": "MERGE INTO dim_customers AS t\nUSING stg_customers AS s\n  ON t.customer_id = s.customer_id\nWHEN MATCHED THEN UPDATE SET name = s.name, plan = s.plan\nWHEN NOT MATCHED THEN INSERT (customer_id, name, plan)\n  VALUES (s.customer_id, s.name, s.plan);"
+            },
+            {
+              "type": "p",
+              "text": "DuckDB added `MERGE INTO` in version 1.4. Postgres, SQL Server, and Snowflake each have their own form of the same statement. Deduplicate the source first. A target row that matches two source rows makes DuckDB stop with an error."
+            },
+            {
+              "type": "callout",
+              "variant": "warning",
+              "text": "A MERGE from an undeduplicated staging table fails, or silently picks a row in engines that allow it. Always reduce the staging table to one row per key before the merge."
+            },
+            {
+              "type": "h",
+              "text": "Facts and dimensions"
+            },
+            {
+              "type": "p",
+              "text": "A star schema (a small group of tables shaped like a star) puts measurable events in fact tables and descriptions in dimension tables. `fact_orders` holds one row per order with keys and amounts. `dim_customers` holds one row per customer with name and plan."
+            },
+            {
+              "type": "p",
+              "text": "Facts grow forever and are usually split by date. Dimensions are smaller and change slowly. The links between them are keys, such as `customer_id`."
+            },
+            {
+              "type": "p",
+              "text": "Run `python3 load.py` to stage the clean rows and merge them. Check counts with `duckdb -c \"SELECT count(*) FROM fact_orders\"`. Run `duckdb -c \"SELECT * FROM dim_customers LIMIT 5\"` to confirm the dimension looks right."
+            }
+          ],
+          "diagram": {
+            "engine": "animated-svg",
+            "title": "Upserting one day of orders with MERGE",
+            "caption": "The merge matches on order_id and splits the batch into updates and inserts. Nothing becomes visible to readers before the commit.",
+            "steps": [
+              {
+                "label": "Stage",
+                "detail": "107 changed orders wait in stg_orders, one row per order_id."
+              },
+              {
+                "label": "Match",
+                "detail": "MERGE looks up each order_id in fact_orders. 41 keys already exist. 66 keys are new."
+              },
+              {
+                "label": "Update",
+                "detail": "The 41 matched rows receive the newer amount and status."
+              },
+              {
+                "label": "Insert",
+                "detail": "The 66 unmatched rows are inserted as new orders."
+              },
+              {
+                "label": "Commit",
+                "detail": "The transaction commits. Readers see the new totals; a crash before this point leaves the old table intact."
+              }
+            ],
+            "staticFrame": "Five steps: stage 107 rows, match 41 existing keys, update 41, insert 66, commit."
+          },
+          "examples": [
+            {
+              "title": "Create the fact and dimension tables",
+              "lang": "sql",
+              "code": "CREATE TABLE IF NOT EXISTS dim_customers (\n  customer_id INTEGER PRIMARY KEY,\n  name VARCHAR NOT NULL,\n  plan VARCHAR NOT NULL\n);\n\nCREATE TABLE IF NOT EXISTS fact_orders (\n  order_id BIGINT PRIMARY KEY,\n  customer_id INTEGER NOT NULL,\n  order_date DATE NOT NULL,\n  amount DECIMAL(10, 2) NOT NULL\n);",
+              "explain": "The keys state what must be true of every row. Constraints catch mistakes early, but some warehouse tables skip them for speed and rely on tests instead.",
+              "output": "Table dim_customers created\nTable fact_orders created"
+            },
+            {
+              "title": "Upsert with ON CONFLICT instead of MERGE",
+              "lang": "sql",
+              "code": "INSERT INTO dim_customers (customer_id, name, plan)\nVALUES (42, 'Ada Lovelace', 'pro')\nON CONFLICT (customer_id) DO UPDATE\n  SET name = excluded.name, plan = excluded.plan;",
+              "explain": "ON CONFLICT needs a primary key or unique index on the matching column. MERGE needs neither, which is why it suits warehouse tables without constraints.",
+              "output": "INSERT 0 1"
+            }
+          ],
+          "terminal": {
+            "welcome": "Try the load commands. The simulator shows authored output only.",
+            "cwd": {
+              "linux": "~/etl-lab",
+              "windows": "C:\\Users\\learner\\etl-lab"
+            },
+            "commands": [
+              {
+                "name": "python3 load.py",
+                "description": "Stage the clean rows and merge them into the star schema.",
+                "linux": "python3 load.py",
+                "windows": "py load.py",
+                "output": "dim_customers: 12 updated, 3 inserted\nfact_orders: 41 updated, 66 inserted\ncommitted"
+              },
+              {
+                "name": "duckdb -c \"SELECT count(*)",
+                "description": "Count rows in the loaded fact table.",
+                "linux": "duckdb warehouse.duckdb -c \"SELECT count(*) FROM fact_orders\"",
+                "windows": "duckdb warehouse.duckdb -c \"SELECT count(*) FROM fact_orders\"",
+                "output": "┌──────────────┐\n│ count_star() │\n├──────────────┤\n│ 1229         │\n└──────────────┘"
+              },
+              {
+                "name": "duckdb -c \"SELECT * FROM dim_customers",
+                "description": "Inspect a few dimension rows.",
+                "linux": "duckdb warehouse.duckdb -c \"SELECT * FROM dim_customers LIMIT 3\"",
+                "windows": "duckdb warehouse.duckdb -c \"SELECT * FROM dim_customers LIMIT 3\"",
+                "output": "┌─────────────┬───────────────┬──────┐\n│ customer_id │ name          │ plan │\n├─────────────┼───────────────┼──────┤\n│ 17          │ Grace Hopper  │ pro  │\n│ 42          │ Ada Lovelace  │ pro  │\n│ 58          │ Alan Turing   │ free │\n└─────────────┴───────────────┴──────┘"
+              }
+            ]
+          },
+          "useCases": {
+            "good": [
+              "A nightly order table that receives corrections the next day",
+              "One customer dimension shared by many reports",
+              "Replacing a daily partition after a late file arrives"
+            ],
+            "avoid": [
+              {
+                "when": "You must keep every past value of a changing attribute",
+                "instead": "a type 2 slowly changing dimension or dbt snapshots",
+                "why": "A plain upsert overwrites the old value and loses history."
+              },
+              {
+                "when": "The target is a queue or an event log",
+                "instead": "append-only writes to a stream",
+                "why": "Upserts on an append-only log are expensive and awkward to read."
+              }
+            ]
+          },
+          "alternatives": {
+            "baseline": "MERGE upsert into warehouse tables",
+            "rows": [
+              {
+                "approach": "Append-only insert",
+                "pros": [
+                  "Simplest write",
+                  "Never conflicts with concurrent writers"
+                ],
+                "cons": [
+                  "Duplicates appear after retries",
+                  "Reports must deduplicate"
+                ],
+                "performance": "Fastest write",
+                "ecosystem": "Every database",
+                "bestFor": "Immutable events with unique ids"
+              },
+              {
+                "approach": "Truncate and reload in a transaction",
+                "pros": [
+                  "No key matching logic",
+                  "Rebuilds the table from a rule"
+                ],
+                "cons": [
+                  "Rewrites all rows",
+                  "Needs a transaction or a table swap to stay safe"
+                ],
+                "performance": "Cost grows with table size",
+                "ecosystem": "Every database and table format",
+                "bestFor": "Small tables rebuilt from raw data"
+              },
+              {
+                "approach": "MERGE upsert",
+                "pros": [
+                  "Changes only affected rows",
+                  "Handles corrections and deletes"
+                ],
+                "cons": [
+                  "Source must be deduplicated",
+                  "Syntax varies by engine"
+                ],
+                "performance": "Cost grows with changed rows",
+                "ecosystem": "DuckDB 1.4+, Postgres 15+, SQL Server, Snowflake",
+                "bestFor": "Tables that receive updates from a source"
+              }
+            ]
+          },
+          "references": [
+            {
+              "title": "DuckDB: MERGE INTO statement",
+              "url": "https://duckdb.org/docs/stable/sql/statements/merge_into",
+              "kind": "official"
+            },
+            {
+              "title": "PostgreSQL: MERGE statement",
+              "url": "https://www.postgresql.org/docs/current/sql-merge.html",
+              "kind": "official"
+            },
+            {
+              "title": "Star schema (overview)",
+              "url": "https://en.wikipedia.org/wiki/Star_schema",
+              "kind": "article"
+            },
+            {
+              "title": "The Data Warehouse Toolkit: dimensional modeling techniques",
+              "url": "https://www.oreilly.com/library/view/the-data-warehouse/9781118530801/",
+              "kind": "article"
+            }
+          ]
+        },
+        {
+          "id": "b1-first-pipeline",
+          "title": "Your First Pipeline End to End",
+          "plainSummary": "A pipeline is a set of steps that you can run again and again and still get the same clean result.",
+          "analogy": "A factory line started by one switch. The analogy stops at failure: a real line must never leave half-built goods on the shelf when a machine stops.",
+          "estimatedMinutes": 16,
+          "tags": [
+            "pipeline",
+            "setup",
+            "idempotency"
+          ],
+          "explanation": [
+            {
+              "type": "p",
+              "text": "The goal of this module is one command that runs extract, transform, and load in order. You should run that command twice and see the same result. That property is called idempotency."
+            },
+            {
+              "type": "h",
+              "text": "A small project layout"
+            },
+            {
+              "type": "code",
+              "lang": "text",
+              "caption": "Four files are enough for a first pipeline",
+              "code": "shopstream/\n├── extract.py      # reads sources into data/raw\n├── transform.sql   # SQL rules that build clean tables\n├── load.py         # applies transform.sql and records results\n├── run.py          # runs every step in order\n├── requirements.txt\n└── .env.example"
+            },
+            {
+              "type": "h",
+              "text": "Set up the environment"
+            },
+            {
+              "type": "p",
+              "text": "A virtual environment (a private folder of packages for this project) keeps your versions separate from other projects. Create it once with `python3 -m venv .venv`. Activate it in every new terminal: `source .venv/bin/activate` on Linux, or `.\\.venv\\Scripts\\Activate.ps1` in PowerShell. Then install the engine with `pip install duckdb`."
+            },
+            {
+              "type": "h",
+              "text": "One command to run it all"
+            },
+            {
+              "type": "code",
+              "lang": "python",
+              "caption": "run.py: run the steps in order and stop on the first failure",
+              "code": "import subprocess\nimport sys\n\nSTEPS = [[\"extract.py\"], [\"load.py\"]]\n\nfor step in STEPS:\n    print(f\"==> {step[0]}\")\n    result = subprocess.run([sys.executable, *step])\n    if result.returncode != 0:\n        # Stop here: later steps must not run on incomplete data\n        sys.exit(f\"Step failed: {step[0]}\")\nprint(\"Pipeline finished\")"
+            },
+            {
+              "type": "p",
+              "text": "Calling `sys.exit` on a failed step matters. Later steps must not run on incomplete data. The exit code also tells an orchestrator or a CI job that the run failed."
+            },
+            {
+              "type": "callout",
+              "variant": "info",
+              "text": "Put configuration in environment variables, not in code. Read them once at startup and stop with a clear message when one is missing."
+            },
+            {
+              "type": "p",
+              "text": "Run everything with `python3 run.py`. The second run should report zero new rows and zero changes. That result is the proof that your pipeline is safe to retry."
+            }
+          ],
+          "diagram": {
+            "engine": "animated-svg",
+            "title": "Running the pipeline twice, then recovering from a crash",
+            "caption": "The same command is safe to repeat. The transaction is the only thing that decides whether a run is visible.",
+            "steps": [
+              {
+                "label": "First run",
+                "detail": "extract reads 1,200 rows. load merges 1,163 clean orders into fact_orders."
+              },
+              {
+                "label": "First commit",
+                "detail": "The run finishes. fact_orders holds 1,163 rows and the watermark is saved."
+              },
+              {
+                "label": "Second run, same day",
+                "detail": "extract reads 0 new rows. MERGE sees 0 changes. No duplicates appear."
+              },
+              {
+                "label": "Crash during a run",
+                "detail": "A load fails after writing staging rows and before COMMIT. The transaction rolls back."
+              },
+              {
+                "label": "Retry completes",
+                "detail": "The next run repeats the work and commits once. Readers only ever see complete data."
+              }
+            ],
+            "staticFrame": "Five moments: first run loads 1,163 rows, commit, second run changes nothing, a crash rolls back, a retry commits once."
+          },
+          "examples": [
+            {
+              "title": "Read configuration and fail fast",
+              "lang": "python",
+              "code": "import os\n\nDB_PATH = os.environ.get(\"SHOPSTREAM_DB\", \"warehouse.duckdb\")\nRAW_DIR = os.environ.get(\"SHOPSTREAM_RAW\", \"data/raw\")\n\nif not os.path.isdir(RAW_DIR):\n    raise SystemExit(f\"RAW_DIR does not exist: {RAW_DIR}\")\nprint(f\"using {DB_PATH} and {RAW_DIR}\")",
+              "explain": "One place reads the environment and checks it. Every other module imports these values, so a missing setting fails at startup instead of in the middle of a load.",
+              "output": "using warehouse.duckdb and data/raw"
+            },
+            {
+              "title": "Create the environment on both operating systems",
+              "lang": "bash",
+              "linux": "python3 -m venv .venv && source .venv/bin/activate && python3 -m pip install duckdb",
+              "windows": "py -m venv .venv; .\\.venv\\Scripts\\Activate.ps1; py -m pip install duckdb",
+              "explain": "PowerShell 5.1 does not support && between statements, so the Windows form uses semicolons. Activation only changes the current terminal session.",
+              "output": "Successfully installed duckdb-2.0.1"
+            }
+          ],
+          "terminal": {
+            "welcome": "Follow the setup from an empty folder to a second, idempotent run.",
+            "cwd": {
+              "linux": "~/shopstream",
+              "windows": "C:\\Users\\learner\\shopstream"
+            },
+            "commands": [
+              {
+                "name": "python3 -m venv .venv",
+                "description": "Create a private package folder for this project.",
+                "linux": "python3 -m venv .venv",
+                "windows": "py -m venv .venv",
+                "output": "Virtual environment created in .venv"
+              },
+              {
+                "name": "activate",
+                "description": "Activate the environment in the current terminal.",
+                "linux": "source .venv/bin/activate",
+                "windows": ".\\.venv\\Scripts\\Activate.ps1",
+                "output": "(.venv) ready",
+                "note": "The prompt shows (.venv) after activation."
+              },
+              {
+                "name": "pip install duckdb",
+                "description": "Install the SQL engine inside the environment.",
+                "linux": "python3 -m pip install duckdb",
+                "windows": "py -m pip install duckdb",
+                "output": "Successfully installed duckdb-2.0.1"
+              },
+              {
+                "name": "python3 run.py",
+                "description": "Run extract and load in order.",
+                "linux": "python3 run.py",
+                "windows": "py run.py",
+                "output": "==> extract.py\nExtracted 1200 rows\n==> load.py\nfact_orders: 41 updated, 1122 inserted\nPipeline finished"
+              },
+              {
+                "name": "python3 run.py (again)",
+                "description": "Run the same command a second time to check idempotency.",
+                "linux": "python3 run.py",
+                "windows": "py run.py",
+                "output": "==> extract.py\nExtracted 0 rows\n==> load.py\nfact_orders: 0 updated, 0 inserted\nPipeline finished"
+              }
+            ]
+          },
+          "useCases": {
+            "good": [
+              "A first pipeline for a small team with one database and a few CSV files",
+              "Learning the ETL loop before adopting an orchestrator",
+              "A prototype that proves a source can be loaded cleanly"
+            ],
+            "avoid": [
+              {
+                "when": "Several pipelines must run in dependency order with retries and alerts",
+                "instead": "an orchestrator such as Airflow",
+                "why": "A hand-written runner has no retry policy, run history, or dashboard."
+              },
+              {
+                "when": "Data must arrive within seconds of an event",
+                "instead": "a streaming pipeline",
+                "why": "A runner started on a schedule is late by design."
+              }
+            ]
+          },
+          "alternatives": {
+            "baseline": "A small Python runner with DuckDB",
+            "rows": [
+              {
+                "approach": "cron plus shell scripts",
+                "pros": [
+                  "No code to deploy",
+                  "Already on every server"
+                ],
+                "cons": [
+                  "No retries or history",
+                  "Failures leave no trace"
+                ],
+                "performance": "No extra overhead",
+                "ecosystem": "Every Unix-like system and Windows Task Scheduler",
+                "bestFor": "One simple job with no dependencies"
+              },
+              {
+                "approach": "Workflow orchestrator (Airflow 3.4)",
+                "pros": [
+                  "Retries, history, and a web UI",
+                  "Runs tasks in dependency order"
+                ],
+                "cons": [
+                  "Needs a scheduler and metadata database",
+                  "More concepts to learn"
+                ],
+                "performance": "Small scheduling delay per task",
+                "ecosystem": "Large provider ecosystem",
+                "bestFor": "Several pipelines owned by a team"
+              },
+              {
+                "approach": "Managed ETL service (Fivetran, Airbyte Cloud)",
+                "pros": [
+                  "Connectors are maintained for you",
+                  "Little code to write"
+                ],
+                "cons": [
+                  "Recurring cost",
+                  "Custom logic fights the tool"
+                ],
+                "performance": "Tuned by the vendor",
+                "ecosystem": "Many prebuilt connectors",
+                "bestFor": "Standard SaaS sources with a budget"
+              }
+            ]
+          },
+          "references": [
+            {
+              "title": "The Twelve-Factor App: config in the environment",
+              "url": "https://12factor.net/config",
+              "kind": "article"
+            },
+            {
+              "title": "Python documentation: venv",
+              "url": "https://docs.python.org/3/library/venv.html",
+              "kind": "official"
+            },
+            {
+              "title": "DuckDB Python client overview",
+              "url": "https://duckdb.org/docs/stable/clients/python/overview",
+              "kind": "official"
+            },
+            {
+              "title": "Python documentation: subprocess",
+              "url": "https://docs.python.org/3/library/subprocess.html",
+              "kind": "official"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "advanced",
+      "title": "Advanced — Production and Architecture",
+      "level": 2,
+      "summary": "After this tier you can schedule, test, tune, and operate a pipeline that other people depend on.",
+      "assumes": "The Basic tier, including SQL and one working local pipeline.",
+      "modules": [
+        {
+          "id": "a1-orchestration-and-scheduling",
+          "title": "Orchestration, Scheduling, and DAGs",
+          "plainSummary": "An orchestrator starts each pipeline step in the right order, retries the ones that fail, and keeps a history of every run.",
+          "analogy": "A shift manager on a factory floor assigns jobs and waits for the previous station to finish. The analogy stops at judgement: the manager follows the dependency graph you wrote, not common sense.",
+          "estimatedMinutes": 18,
+          "tags": [
+            "orchestration",
+            "airflow",
+            "scheduling"
+          ],
+          "explanation": [
+            {
+              "type": "p",
+              "text": "Once you have more than one pipeline, something must decide what runs when. An orchestrator (a scheduler with a user interface and a run history) starts steps in order, retries failures, and records every run."
+            },
+            {
+              "type": "h",
+              "text": "DAGs: order without loops"
+            },
+            {
+              "type": "p",
+              "text": "Orchestrators model work as a DAG (directed acyclic graph: steps with arrows between them and no cycles). The arrows are dependencies. `load_orders` can start only after `transform_orders` succeeds. A loop would never finish, so the scheduler rejects one."
+            },
+            {
+              "type": "p",
+              "text": "Airflow is the most common open-source orchestrator. Version 3.4 is the current release line. DAG authors import from `airflow.sdk`, and standard operators live under `airflow.providers.standard`."
+            },
+            {
+              "type": "code",
+              "lang": "python",
+              "caption": "An Airflow 3 DAG for the daily orders pipeline",
+              "code": "from datetime import datetime, timedelta\n\nfrom airflow.sdk import dag, task\nfrom airflow.providers.standard.operators.bash import BashOperator\n\n@dag(\n    dag_id=\"shopstream_daily\",\n    start_date=datetime(2026, 12, 1),\n    schedule=\"0 2 * * *\",        # 02:00 UTC every day\n    catchup=False,\n    default_args={\"retries\": 2, \"retry_delay\": timedelta(minutes=5)},\n)\ndef shopstream_daily():\n    extract = BashOperator(task_id=\"extract\", bash_command=\"python extract.py\")\n    transform = BashOperator(task_id=\"transform\", bash_command=\"python load.py\")\n\n    @task\n    def run_tests():\n        import tests              # raises an error when a rule fails\n\n    extract >> transform >> run_tests()\n\nshopstream_daily()"
+            },
+            {
+              "type": "p",
+              "text": "The `schedule` value is a cron expression. `0 2 * * *` means minute 0 of hour 2, every day. `catchup=False` stops Airflow from backfilling every day since the start date when you first deploy."
+            },
+            {
+              "type": "callout",
+              "variant": "warning",
+              "text": "A retry only helps when the task is idempotent. If a task appends rows on every attempt, two retries create duplicate rows. Give every task the same date or partition key on each attempt."
+            },
+            {
+              "type": "h",
+              "text": "Data dependencies beat clock dependencies"
+            },
+            {
+              "type": "p",
+              "text": "A time-based schedule assumes the source is ready at 02:00. Sometimes it is not. Airflow assets (formerly datasets) let a task wait for the data producer to finish instead of waiting for a clock. Airflow 3.4 also added an event-driven scheduler component for similar waits."
+            },
+            {
+              "type": "h",
+              "text": "Windows note"
+            },
+            {
+              "type": "p",
+              "text": "Airflow officially supports Linux. On Windows, run it in Docker Desktop or a Linux virtual machine. The official Docker Compose files work on both Intel and ARM machines."
+            },
+            {
+              "type": "p",
+              "text": "Check the install with `airflow version`. List every DAG with `airflow dags list`. Run one DAG once for a date with `airflow dags test shopstream_daily 2026-12-17`. Use `airflow tasks list shopstream_daily` to see the tasks in a DAG."
+            }
+          ],
+          "diagram": {
+            "engine": "animated-svg",
+            "title": "One scheduled DAG run with a retry and a parallel branch",
+            "caption": "The scheduler follows the dependency arrows. The streams that do not depend on each other run at the same time.",
+            "steps": [
+              {
+                "label": "Trigger",
+                "detail": "The scheduler starts the run for 2026-12-17 at 02:00 UTC."
+              },
+              {
+                "label": "Extract succeeds",
+                "detail": "extract finishes in 14 seconds and marks success."
+              },
+              {
+                "label": "Transform fails",
+                "detail": "load.py hits a locked file and fails. Airflow schedules a retry after 5 minutes."
+              },
+              {
+                "label": "Retry succeeds",
+                "detail": "The retry completes. load_facts and load_dims now start together because neither depends on the other."
+              },
+              {
+                "label": "Tests pass",
+                "detail": "After both loads succeed, run_tests passes and the run is marked success."
+              }
+            ],
+            "staticFrame": "Five steps: trigger at 02:00, extract success, transform fails then retries, two loads run in parallel, tests pass."
+          },
+          "examples": [
+            {
+              "title": "Run one DAG for a specific logical date",
+              "lang": "bash",
+              "linux": "airflow dags test shopstream_daily 2026-12-17",
+              "windows": "docker compose exec airflow-worker airflow dags test shopstream_daily 2026-12-17",
+              "explain": "dags test runs the DAG once for a date inside the scheduler process. Use it to check a code change before deploying. Windows users run the same command inside the Airflow container.",
+              "output": "Task extract ... state=success\nTask transform ... state=success\nTask run_tests ... state=success"
+            },
+            {
+              "title": "Wait for upstream data with an asset",
+              "lang": "python",
+              "code": "from airflow.sdk import asset, dag, task\n\norders_raw = asset(\"s3://shopstream/raw/orders\")\n\n@dag(schedule=[orders_raw], catchup=False)\ndef orders_after_raw():\n    @task\n    def load_orders():\n        print(\"raw orders arrived; start the transform\")\n\n    load_orders()\n\norders_after_raw()",
+              "explain": "A schedule that names an asset runs only after the producer task declares it updated. This removes the guesswork of a fixed clock time.",
+              "output": "DAG orders_after_raw parsed: 1 task, schedule=[asset('s3://shopstream/raw/orders')]"
+            }
+          ],
+          "terminal": {
+            "welcome": "These Airflow commands run in the simulator. On Windows, prefix them with docker compose exec.",
+            "cwd": {
+              "linux": "~/shopstream",
+              "windows": "C:\\Users\\learner\\shopstream"
+            },
+            "commands": [
+              {
+                "name": "airflow version",
+                "description": "Print the installed Airflow version.",
+                "linux": "airflow version",
+                "windows": "docker compose exec airflow-worker airflow version",
+                "output": "3.4.1"
+              },
+              {
+                "name": "airflow dags list",
+                "description": "List the DAGs the scheduler found.",
+                "linux": "airflow dags list",
+                "windows": "docker compose exec airflow-worker airflow dags list",
+                "output": "dag_id            | filepath                      | is_paused\n==================+===============================+==========\nshopstream_daily  | shopstream/dags/daily.py      | False"
+              },
+              {
+                "name": "airflow dags test shopstream_daily",
+                "description": "Run the DAG once for a date.",
+                "linux": "airflow dags test shopstream_daily 2026-12-17",
+                "windows": "docker compose exec airflow-worker airflow dags test shopstream_daily 2026-12-17",
+                "output": "Task extract ... state=success\nTask transform ... state=success\nTask run_tests ... state=success"
+              },
+              {
+                "name": "airflow tasks list shopstream_daily",
+                "description": "Show the tasks and their order in the DAG.",
+                "linux": "airflow tasks list shopstream_daily",
+                "windows": "docker compose exec airflow-worker airflow tasks list shopstream_daily",
+                "output": "extract\ntransform\nrun_tests"
+              }
+            ]
+          },
+          "useCases": {
+            "good": [
+              "Several pipelines that share dependencies",
+              "Runs that need retries, alerts, and a visible history",
+              "Backfilling a date range after a bug fix"
+            ],
+            "avoid": [
+              {
+                "when": "A single script that runs once a day",
+                "instead": "cron or the operating system task scheduler",
+                "why": "An orchestrator adds a database, a scheduler, and a web server to maintain."
+              },
+              {
+                "when": "One task finishes in two seconds",
+                "instead": "a cron entry",
+                "why": "The overhead of a DAG run costs more than the work itself."
+              }
+            ]
+          },
+          "alternatives": {
+            "baseline": "Apache Airflow 3.4",
+            "rows": [
+              {
+                "approach": "cron plus shell scripts",
+                "pros": [
+                  "Already installed",
+                  "No extra services"
+                ],
+                "cons": [
+                  "No retries or history",
+                  "Dependencies exist only in your head"
+                ],
+                "performance": "No overhead",
+                "ecosystem": "Every Unix-like system",
+                "bestFor": "One or two simple jobs"
+              },
+              {
+                "approach": "Airflow 3.4",
+                "pros": [
+                  "Large operator library",
+                  "Run history, retries, backfills"
+                ],
+                "cons": [
+                  "Heavy local setup",
+                  "DAGs are code that needs maintenance"
+                ],
+                "performance": "Small scheduling delay per task",
+                "ecosystem": "Large community and provider packages",
+                "bestFor": "Teams with many dependent pipelines"
+              },
+              {
+                "approach": "Dagster or Prefect",
+                "pros": [
+                  "Asset-first model tracks data products",
+                  "Smoother local developer experience"
+                ],
+                "cons": [
+                  "Smaller operator ecosystem than Airflow",
+                  "New concepts to learn"
+                ],
+                "performance": "Comparable throughput",
+                "ecosystem": "Active, smaller than Airflow",
+                "bestFor": "Teams that model data assets first"
+              }
+            ]
+          },
+          "references": [
+            {
+              "title": "Airflow 3.4: authoring DAGs",
+              "url": "https://airflow.apache.org/docs/apache-airflow/3.4.0/core-concepts/dags.html",
+              "kind": "official"
+            },
+            {
+              "title": "Airflow 3.4: TaskFlow API tutorial",
+              "url": "https://airflow.apache.org/docs/apache-airflow/stable/tutorial/taskflow.html",
+              "kind": "official"
+            },
+            {
+              "title": "Airflow 3.4: public interface for DAG authors",
+              "url": "https://airflow.apache.org/docs/apache-airflow/3.4.1/public-airflow-interface.html",
+              "kind": "official"
+            },
+            {
+              "title": "Crontab.guru: cron expression helper",
+              "url": "https://crontab.guru/",
+              "kind": "article"
+            }
+          ]
+        },
+        {
+          "id": "a2-incremental-loads-and-cdc",
+          "title": "Incremental Loads and Change Data Capture",
+          "plainSummary": "Incremental loading copies only rows that changed since the last run; change data capture reads the database's own log of changes.",
+          "analogy": "Reading only the new pages of a diary instead of the whole book. The analogy stops at edits: when old pages get rewritten, you need the change record, not just the new pages.",
+          "estimatedMinutes": 19,
+          "tags": [
+            "incremental",
+            "cdc",
+            "kafka",
+            "debezium"
+          ],
+          "explanation": [
+            {
+              "type": "p",
+              "text": "Full reloads work until a table gets large. Incremental loading reads only the rows that changed since the last successful run, then applies them to the warehouse. The goal is lower cost and less load on the source."
+            },
+            {
+              "type": "h",
+              "text": "Watermarks and their blind spots"
+            },
+            {
+              "type": "p",
+              "text": "A watermark is the highest change marker you have processed. For an `updated_at` column it is a timestamp. For a database log it is a position (such as a log sequence number or a binlog offset)."
+            },
+            {
+              "type": "p",
+              "text": "Timestamp watermarks miss rows written late with an old timestamp. A transaction that commits after the watermark passed can carry an earlier `updated_at`. Overlap each window by a few minutes to reduce the risk."
+            },
+            {
+              "type": "callout",
+              "variant": "warning",
+              "text": "A watermark cannot see deletes. A row removed from the source stays in the warehouse forever. If deletes matter, use CDC or a `deleted_at` flag written by the source application."
+            },
+            {
+              "type": "h",
+              "text": "Change data capture"
+            },
+            {
+              "type": "p",
+              "text": "CDC (change data capture) means reading every insert, update, and delete from the database's write-ahead log. In PostgreSQL that log is the WAL and outside readers attach through logical replication. In MySQL it is the binlog."
+            },
+            {
+              "type": "p",
+              "text": "Debezium is the common open-source CDC platform. Its connector streams changes into Kafka topics. Each event carries the row before and after the change, plus a marker for deletes. Version 3.7 is the current stable line."
+            },
+            {
+              "type": "code",
+              "lang": "json",
+              "caption": "A Debezium change event for one update",
+              "code": "{\n  \"op\": \"u\",\n  \"before\": { \"order_id\": 1001, \"status\": \"pending\" },\n  \"after\":  { \"order_id\": 1001, \"status\": \"paid\" },\n  \"source\": { \"table\": \"orders\", \"lsn\": 24599128, \"ts_ms\": 1797498900123 }\n}"
+            },
+            {
+              "type": "p",
+              "text": "Apply these events with an upsert keyed on `order_id`. Delete events (`op` equal to `d`) remove or tombstone the row. Save the last processed log position only after the write commits. Otherwise a crash replays events into the wrong place."
+            },
+            {
+              "type": "h",
+              "text": "Out-of-order and duplicate events"
+            },
+            {
+              "type": "p",
+              "text": "Kafka delivers each partition in order but does not promise order across partitions. Key events by the row id so all changes for one order land in one partition. Delivery is at least once, so the sink must be idempotent."
+            },
+            {
+              "type": "p",
+              "text": "Run `python3 extract_incremental.py --since 2026-12-16T02:00:00Z` to pull changes, then `python3 apply_changes.py` to merge them. The script `python3 simulate_late_row.py` adds a commit with an old timestamp so you can watch the overlap catch it. Check results with `duckdb -c \"SELECT status, count(*) FROM fact_orders GROUP BY status\"`."
+            }
+          ],
+          "diagram": {
+            "engine": "animated-svg",
+            "title": "From one database change to one warehouse row",
+            "caption": "The offset stored by the sink is the streaming watermark. Replays are safe because every apply is an upsert keyed on the row id.",
+            "steps": [
+              {
+                "label": "Application writes",
+                "detail": "A checkout service sets orders row 1001 to status paid and commits."
+              },
+              {
+                "label": "Log append",
+                "detail": "PostgreSQL writes the change to its WAL at log position 24599128."
+              },
+              {
+                "label": "Connector reads",
+                "detail": "Debezium reads the WAL and publishes a change event to the orders topic."
+              },
+              {
+                "label": "Sink applies",
+                "detail": "The sink upserts row 1001 with status paid and saves offset 24599128."
+              },
+              {
+                "label": "Restart resumes",
+                "detail": "After a crash the sink resumes from 24599128. A replayed event changes nothing."
+              }
+            ],
+            "staticFrame": "Five steps: app commit, WAL append at position 24599128, Debezium event, idempotent upsert, resume from the saved position."
+          },
+          "examples": [
+            {
+              "title": "Apply a batch of change events with MERGE",
+              "lang": "sql",
+              "code": "MERGE INTO fact_orders AS t\nUSING stg_order_changes AS s\n  ON t.order_id = s.order_id\nWHEN MATCHED AND s.op = 'd' THEN DELETE\nWHEN MATCHED THEN UPDATE SET status = s.after_status, amount = s.after_amount\nWHEN NOT MATCHED AND s.op <> 'd' THEN INSERT (order_id, status, amount)\n  VALUES (s.order_id, s.after_status, s.after_amount);",
+              "explain": "Reduce the change set to one row per order first, keeping the highest log position. DuckDB rejects a merge where one target row matches several source rows.",
+              "output": "Updated 84 rows, inserted 31 rows, deleted 2 rows"
+            },
+            {
+              "title": "Overlap the watermark window to catch late commits",
+              "lang": "sql",
+              "code": "-- Re-read five extra minutes so a transaction that committed late is not missed\nSELECT order_id, status, amount, updated_at\nFROM orders\nWHERE updated_at > :watermark - INTERVAL '5 minutes'\nORDER BY updated_at;",
+              "explain": "The overlap returns some rows twice across runs. The merge makes the repeat harmless and costs almost nothing, because only a few minutes of rows are read again.",
+              "output": "312 rows returned, 9 already present and updated again with the same values"
+            }
+          ],
+          "terminal": {
+            "welcome": "Run the incremental extract, apply the changes, and see how a late row is caught.",
+            "cwd": {
+              "linux": "~/shopstream",
+              "windows": "C:\\Users\\learner\\shopstream"
+            },
+            "commands": [
+              {
+                "name": "python3 extract_incremental.py --since",
+                "description": "Extract rows changed since a watermark.",
+                "linux": "python3 extract_incremental.py --since 2026-12-16T02:00:00Z",
+                "windows": "py extract_incremental.py --since 2026-12-16T02:00:00Z",
+                "output": "Extracted 312 rows (window overlapped by 5 minutes)\nHighest updated_at: 2026-12-17T01:58:10Z"
+              },
+              {
+                "name": "python3 apply_changes.py",
+                "description": "Merge the extracted changes into fact_orders.",
+                "linux": "python3 apply_changes.py",
+                "windows": "py apply_changes.py",
+                "output": "Updated 84 rows, inserted 31 rows\nWatermark saved: 2026-12-17T01:58:10Z"
+              },
+              {
+                "name": "python3 simulate_late_row.py",
+                "description": "Insert a change with an old timestamp and rerun the extract.",
+                "linux": "python3 simulate_late_row.py",
+                "windows": "py simulate_late_row.py",
+                "output": "Late row order_id=1099 updated_at=2026-12-16T01:59:40Z inserted in source\nRe-extracting with the 5-minute overlap...\nExtracted 1 late row; applied as update"
+              },
+              {
+                "name": "duckdb -c \"SELECT status",
+                "description": "Count orders by status after the changes.",
+                "linux": "duckdb warehouse.duckdb -c \"SELECT status, count(*) FROM fact_orders GROUP BY status ORDER BY 1\"",
+                "windows": "duckdb warehouse.duckdb -c \"SELECT status, count(*) FROM fact_orders GROUP BY status ORDER BY 1\"",
+                "output": "┌───────────┬────────────┐\n│ status    │ count_star │\n├───────────┼────────────┤\n│ cancelled │ 14         │\n│ paid      │ 863        │\n│ pending   │ 290        │\n│ refunded  │ 62         │\n└───────────┴────────────┘"
+              }
+            ]
+          },
+          "useCases": {
+            "good": [
+              "A growing orders table scanned every hour",
+              "Propagating deletes from a source database into a warehouse",
+              "Near-real-time reporting from a busy operational database"
+            ],
+            "avoid": [
+              {
+                "when": "The source has no change timestamp, log access, or delete tracking",
+                "instead": "a full reload into a staging table",
+                "why": "Without a reliable change marker you cannot tell what changed."
+              },
+              {
+                "when": "The table is small and almost every row changes at once",
+                "instead": "a full extract",
+                "why": "Incremental logic costs more than it saves when most rows change anyway."
+              }
+            ]
+          },
+          "alternatives": {
+            "baseline": "Log-based CDC with Debezium and Kafka",
+            "rows": [
+              {
+                "approach": "Full extract",
+                "pros": [
+                  "No change tracking needed",
+                  "Catches deletes by comparing sets"
+                ],
+                "cons": [
+                  "Costly on large tables",
+                  "Heavy load on the source"
+                ],
+                "performance": "Reads every row every run",
+                "ecosystem": "Every tool",
+                "bestFor": "Small tables"
+              },
+              {
+                "approach": "Timestamp watermark",
+                "pros": [
+                  "Easy to build with SQL alone",
+                  "No extra services"
+                ],
+                "cons": [
+                  "Misses late commits with old timestamps",
+                  "Blind to deletes"
+                ],
+                "performance": "Reads changed rows only",
+                "ecosystem": "Any SQL source with updated_at",
+                "bestFor": "Append-heavy tables without deletes"
+              },
+              {
+                "approach": "Log-based CDC (Debezium 3.7 into Kafka 4.4)",
+                "pros": [
+                  "Sees inserts, updates, and deletes",
+                  "Very low load on the source",
+                  "Near real time"
+                ],
+                "cons": [
+                  "Needs log access and replication permissions",
+                  "More services to run and monitor"
+                ],
+                "performance": "Reads only the log stream",
+                "ecosystem": "Debezium connectors for many databases",
+                "bestFor": "Busy operational databases with downstream reporting"
+              }
+            ]
+          },
+          "references": [
+            {
+              "title": "Debezium documentation",
+              "url": "https://debezium.io/documentation/",
+              "kind": "official"
+            },
+            {
+              "title": "PostgreSQL: logical decoding",
+              "url": "https://www.postgresql.org/docs/current/logicaldecoding.html",
+              "kind": "official"
+            },
+            {
+              "title": "Change data capture (overview)",
+              "url": "https://en.wikipedia.org/wiki/Change_data_capture",
+              "kind": "article"
+            },
+            {
+              "title": "Transactional outbox pattern",
+              "url": "https://microservices.io/patterns/data/transactional-outbox.html",
+              "kind": "article"
+            }
+          ]
+        },
+        {
+          "id": "a3-data-quality-and-testing",
+          "title": "Data Quality, Contracts, and Tests",
+          "plainSummary": "Tests check data against written rules and stop bad rows before any report uses them.",
+          "analogy": "A quality inspector at the end of a line who rejects a batch when the scales are wrong. The analogy stops at blame: a good inspector names the rule that failed and the rows that broke it.",
+          "estimatedMinutes": 17,
+          "tags": [
+            "testing",
+            "quality",
+            "dbt",
+            "contracts"
+          ],
+          "explanation": [
+            {
+              "type": "p",
+              "text": "A pipeline that finishes is not the same as a pipeline that is right. Tests are assertions about the data: rules that must be true before a result is published. When a test fails, the run stops and the last known good data stays visible."
+            },
+            {
+              "type": "h",
+              "text": "Common rule types"
+            },
+            {
+              "type": "list",
+              "items": [
+                "Not null: a key column has no missing values.",
+                "Unique: order_id appears once in the table.",
+                "Accepted values: status is one of pending, paid, refunded, or cancelled.",
+                "Range: amount is zero or more.",
+                "Referential integrity: every customer_id in fact_orders exists in dim_customers.",
+                "Freshness: the newest row is less than two hours old."
+              ]
+            },
+            {
+              "type": "h",
+              "text": "Severity: warn or stop"
+            },
+            {
+              "type": "p",
+              "text": "Not every rule should stop a run. A missing optional column is a warning. A failed uniqueness test on a primary key is an error. Give each test a severity. Warnings still publish and notify, while errors block the publish step."
+            },
+            {
+              "type": "p",
+              "text": "Quarantine bad rows instead of deleting them. Write failing rows to a `quarantine_orders` table with the rule name and the run id. A person can then fix the source or the rule."
+            },
+            {
+              "type": "h",
+              "text": "Data contracts"
+            },
+            {
+              "type": "p",
+              "text": "A data contract is an agreement between the team that produces data and the team that consumes it. It names the columns, types, meanings, and allowed values. The producer changes the contract before changing the data, and consumers test against it."
+            },
+            {
+              "type": "code",
+              "lang": "yaml",
+              "caption": "dbt data tests in dbt v2 (schema.yml)",
+              "code": "models:\n  - name: stg_orders\n    columns:\n      - name: order_id\n        data_tests:\n          - unique\n          - not_null\n      - name: status\n        data_tests:\n          - accepted_values:\n              values: ['pending', 'paid', 'refunded', 'cancelled']\n      - name: customer_id\n        data_tests:\n          - relationships:\n              to: ref('dim_customers')\n              field: customer_id"
+            },
+            {
+              "type": "p",
+              "text": "In dbt v2 the YAML key is `data_tests`. The older `tests` key still works as an alias. dbt also has unit tests, which run model logic on small fixed inputs before the full table is built."
+            },
+            {
+              "type": "p",
+              "text": "Every pipeline should log rows in, rows out, and rows rejected for each step. A step that suddenly halves its output is a signal even when no rule failed."
+            },
+            {
+              "type": "p",
+              "text": "Run `dbt build --select stg_orders+` to build the model and its tests together. `dbt test --select stg_orders` runs only the data tests for that model. `dbt test --select test_type:unit` runs only the unit tests. Check the installed version with `dbt --version`."
+            }
+          ],
+          "diagram": {
+            "engine": "animated-svg",
+            "title": "A test gate between transform and publish",
+            "caption": "Errors block the publish step. Warnings publish and notify. Either way the failing rows are kept for review.",
+            "steps": [
+              {
+                "label": "Transform output",
+                "detail": "stg_orders is built with 1,163 rows inside a staging schema."
+              },
+              {
+                "label": "Run tests",
+                "detail": "Six data tests run: unique, not_null, accepted_values, relationships, amount range, and freshness."
+              },
+              {
+                "label": "Failure detected",
+                "detail": "Freshness finds the newest row is 9 hours old. The test fails with severity error."
+              },
+              {
+                "label": "Block and alert",
+                "detail": "The publish step is skipped. The failing rule, row count, and run id go to the alert channel."
+              },
+              {
+                "label": "Fix and rerun",
+                "detail": "After the late file arrives, the rerun passes every test and publishes 1,163 rows."
+              }
+            ],
+            "staticFrame": "Five steps: build staging, run six tests, freshness fails, publish is blocked and an alert fires, rerun passes and publishes."
+          },
+          "examples": [
+            {
+              "title": "A failing-row SQL test that explains itself",
+              "lang": "sql",
+              "code": "-- The test returns rows that break the rule. Zero rows means pass.\nSELECT order_id, customer_id, amount\nFROM stg_orders\nWHERE amount < 0 OR amount IS NULL;",
+              "explain": "A test query returns the bad rows instead of a true or false value. That gives a person the exact rows to inspect when it fails.",
+              "output": "0 rows — test passed (rule: amount must be zero or more)"
+            },
+            {
+              "title": "Run the same check from Python",
+              "lang": "python",
+              "code": "import duckdb\n\ncon = duckdb.connect(\"warehouse.duckdb\", read_only=True)\nbad = con.sql(\"SELECT count(*) FROM stg_orders WHERE amount < 0\").fetchall()[0][0]\nif bad:\n    # Stop before publishing today's numbers\n    raise SystemExit(f\"amount_range failed on {bad} rows\")\nprint(\"amount_range passed\")",
+              "explain": "The non-zero exit code stops a runner or an orchestrator. Keeping the rule in SQL lets a data analyst change it without touching Python.",
+              "output": "amount_range passed"
+            }
+          ],
+          "terminal": {
+            "welcome": "Run the dbt build and tests for the orders model in the simulator.",
+            "cwd": {
+              "linux": "~/shopstream/dbt",
+              "windows": "C:\\Users\\learner\\shopstream\\dbt"
+            },
+            "commands": [
+              {
+                "name": "dbt --version",
+                "description": "Show the installed dbt and adapter versions.",
+                "linux": "dbt --version",
+                "windows": "dbt --version",
+                "output": "Core:\n  - installed: 2.0.20\nPlugins:\n  - duckdb: 2.0.0"
+              },
+              {
+                "name": "dbt build --select stg_orders+",
+                "description": "Build stg_orders and every downstream model, with their tests.",
+                "linux": "dbt build --select stg_orders+",
+                "windows": "dbt build --select stg_orders+",
+                "output": "Found 8 models, 6 data tests\n5 of 8 OK created sql table model stg_orders\n1 of 8 OK created sql table model dim_customers\n1 of 8 OK created sql table model fact_orders\nPASS=14 WARN=0 ERROR=0\nCompleted successfully"
+              },
+              {
+                "name": "dbt test --select stg_orders",
+                "description": "Run only the data tests for stg_orders.",
+                "linux": "dbt test --select stg_orders",
+                "windows": "dbt test --select stg_orders",
+                "output": "PASS unique_stg_orders_order_id\nPASS not_null_stg_orders_order_id\nPASS accepted_values_stg_orders_status\nPASS relationships_stg_orders_customer_id\nDone. PASS=4 WARN=0 ERROR=0"
+              },
+              {
+                "name": "dbt test --select test_type:unit",
+                "description": "Run only the unit tests on fixed input rows.",
+                "linux": "dbt test --select test_type:unit",
+                "windows": "dbt test --select test_type:unit",
+                "output": "PASS unit_test stg_orders_keeps_newest_duplicate\nDone. PASS=1 WARN=0 ERROR=0"
+              }
+            ]
+          },
+          "useCases": {
+            "good": [
+              "A warehouse table read by finance dashboards",
+              "A partner file that changes its format without notice",
+              "Protecting a primary key from duplicates after an incremental load"
+            ],
+            "avoid": [
+              {
+                "when": "Exploratory data in a personal sandbox",
+                "instead": "quick queries and a visual check",
+                "why": "Formal tests slow down exploration for little gain."
+              },
+              {
+                "when": "A rule needs a business decision on each case",
+                "instead": "a manual review or approval step",
+                "why": "A test would turn one person's opinion into a hard gate."
+              }
+            ]
+          },
+          "alternatives": {
+            "baseline": "dbt data tests and unit tests",
+            "rows": [
+              {
+                "approach": "Hand-written SQL checks",
+                "pros": [
+                  "No framework to learn",
+                  "Runs anywhere SQL runs"
+                ],
+                "cons": [
+                  "No shared report or history",
+                  "Easy to forget a check"
+                ],
+                "performance": "One query per rule",
+                "ecosystem": "Any SQL client",
+                "bestFor": "One or two critical rules"
+              },
+              {
+                "approach": "dbt data tests and unit tests",
+                "pros": [
+                  "Tests live beside models",
+                  "Clear pass and fail summary per run"
+                ],
+                "cons": [
+                  "Tied to a dbt project",
+                  "DuckDB adapter needs setup"
+                ],
+                "performance": "Tests push down as SQL queries",
+                "ecosystem": "dbt 2.0 with many adapters",
+                "bestFor": "SQL-based warehouses with version control"
+              },
+              {
+                "approach": "A data quality framework (Great Expectations, Soda)",
+                "pros": [
+                  "Rich expectation library",
+                  "HTML reports for stakeholders"
+                ],
+                "cons": [
+                  "Extra service or config to manage",
+                  "Slower to adopt for a small team"
+                ],
+                "performance": "Depends on the execution engine",
+                "ecosystem": "Mature community projects",
+                "bestFor": "Large programs with formal quality reporting"
+              }
+            ]
+          },
+          "references": [
+            {
+              "title": "dbt documentation: data tests",
+              "url": "https://docs.getdbt.com/docs/build/data-tests",
+              "kind": "official"
+            },
+            {
+              "title": "dbt documentation: unit tests",
+              "url": "https://docs.getdbt.com/docs/build/unit-tests",
+              "kind": "official"
+            },
+            {
+              "title": "dbt documentation: introduction",
+              "url": "https://docs.getdbt.com/docs/introduction",
+              "kind": "official"
+            },
+            {
+              "title": "Great Expectations documentation",
+              "url": "https://docs.greatexpectations.io/docs/",
+              "kind": "official"
+            }
+          ]
+        },
+        {
+          "id": "a4-performance-and-scaling",
+          "title": "Performance: Batch, Partitioning, and Parallelism",
+          "plainSummary": "A slow pipeline usually reads too much data, writes too many small files, or runs work one piece at a time.",
+          "analogy": "Moving house with many labelled boxes instead of one giant crate. The analogy stops at the bottleneck: the slow part is often the network or the warehouse, not the machine doing the work.",
+          "estimatedMinutes": 18,
+          "tags": [
+            "performance",
+            "partitioning",
+            "parallelism"
+          ],
+          "explanation": [
+            {
+              "type": "p",
+              "text": "Most ETL cost lives in reading and writing bytes. CPU is rarely the first limit. Measure where the time goes with the engine's explain output before you change any code."
+            },
+            {
+              "type": "h",
+              "text": "Three levers that usually help"
+            },
+            {
+              "type": "p",
+              "text": "Read less. Select only the columns you need and filter early. A columnar engine then touches only those columns and skips row groups outside the filter."
+            },
+            {
+              "type": "p",
+              "text": "Write fewer, larger files. Millions of tiny files make every query slow to plan. Aim for files of roughly 128 to 512 MB before compression, or let the table format compact them for you."
+            },
+            {
+              "type": "p",
+              "text": "Split by partition and run partitions in parallel. A partition is a slice of the table, usually one date. Parallel workers load separate dates without touching each other."
+            },
+            {
+              "type": "code",
+              "lang": "sql",
+              "caption": "Write partitioned Parquet, then query one day",
+              "code": "-- One folder per order_date\nCOPY (SELECT order_id, order_date, amount FROM stg_orders)\nTO 'data/fact_orders' (FORMAT PARQUET, PARTITION_BY (order_date));\n\n-- Filter pushdown skips every folder except the matching date\nSELECT count(*) FROM read_parquet('data/fact_orders/*/*.parquet')\nWHERE order_date = DATE '2026-12-17';"
+            },
+            {
+              "type": "callout",
+              "variant": "warning",
+              "text": "Too fine a partition is worse than none. Thousands of partitions create tiny files and slow planning. Partition by day or month, not by hour, unless the data volume truly needs it."
+            },
+            {
+              "type": "h",
+              "text": "Measure first"
+            },
+            {
+              "type": "code",
+              "lang": "sql",
+              "caption": "EXPLAIN ANALYZE shows the real work",
+              "code": "EXPLAIN ANALYZE\nSELECT count(*), sum(amount)\nFROM read_parquet('data/fact_orders/*/*.parquet')\nWHERE order_date = DATE '2026-12-17';"
+            },
+            {
+              "type": "p",
+              "text": "Read three numbers in the output: rows scanned, rows left after filters, and the time for each operator. If a filter runs late, the scan read far more rows than the answer needed."
+            },
+            {
+              "type": "h",
+              "text": "Skew and parallelism"
+            },
+            {
+              "type": "p",
+              "text": "Parallel workers help only when the work splits evenly. If one customer holds 80% of the rows, one worker does most of the join while the others wait. This is skew. Re-key the data, split the hot key, or pre-aggregate it."
+            },
+            {
+              "type": "p",
+              "text": "Run the `EXPLAIN ANALYZE` query before and after each change. Write a partition with the `COPY` statement, then run `python3 compact.py` to merge its small files. List file sizes with `ls -lh` on Linux or `Get-ChildItem` in PowerShell."
+            }
+          ],
+          "diagram": {
+            "engine": "animated-svg",
+            "title": "Writing, compacting, and querying one day of partitioned data",
+            "caption": "Partitioning cuts the scan to one date. Compaction cuts file overhead. Both are visible in rows read and files touched.",
+            "steps": [
+              {
+                "label": "Split by day",
+                "detail": "The transform output covers 7 dates. DuckDB splits the rows into 7 groups."
+              },
+              {
+                "label": "Parallel write",
+                "detail": "4 threads write one folder per date at the same time."
+              },
+              {
+                "label": "Small files pile up",
+                "detail": "After several incremental runs the 7 folders hold 60 small files."
+              },
+              {
+                "label": "Compact",
+                "detail": "A maintenance job merges the files in each partition into one file of about 220 MB."
+              },
+              {
+                "label": "Query prunes",
+                "detail": "A query for one date reads 1 of 7 partitions and 2 of 12 columns, using statistics in the file footer."
+              }
+            ],
+            "staticFrame": "Five stages: split into 7 dates, write with 4 threads, 60 small files appear, compaction leaves 7 files, a one-day query reads 1 partition."
+          },
+          "examples": [
+            {
+              "title": "Compact many small files into one partition file",
+              "lang": "sql",
+              "code": "-- Read every file in one partition as a single table\nCOPY (\n  SELECT * FROM read_parquet('data/fact_orders/order_date=2026-12-17/*.parquet')\n)\nTO 'data/fact_orders/order_date=2026-12-17/part-000.parquet' (FORMAT PARQUET);",
+              "explain": "Delete the old files only after the new file is written and its row count is checked. A crash during compaction then leaves the old partition intact.",
+              "output": "1 file written, 9 files replaced; row count unchanged at 16,384"
+            },
+            {
+              "title": "Spark: repartition before writing",
+              "lang": "python",
+              "code": "df = spark.read.parquet(\"s3://shopstream/fact_orders\")\n(\n    df.where(\"order_date = DATE '2026-12-17'\")\n      .repartition(8, \"customer_id\")   # spread tasks by a key with even sizes\n      .write.mode(\"overwrite\")\n      .partitionBy(\"order_date\")\n      .parquet(\"s3://shopstream/fact_orders_out\")\n)",
+              "explain": "Repartition decides how work splits across tasks. A low-cardinality, evenly spread key avoids one task holding almost every row.",
+              "output": "8 parquet files written under order_date=2026-12-17/"
+            }
+          ],
+          "terminal": {
+            "welcome": "Measure a query, partition the data, and compact the files.",
+            "cwd": {
+              "linux": "~/shopstream",
+              "windows": "C:\\Users\\learner\\shopstream"
+            },
+            "commands": [
+              {
+                "name": "duckdb -c \"EXPLAIN ANALYZE",
+                "description": "Measure rows scanned and time for a one-day query.",
+                "linux": "duckdb warehouse.duckdb -c \"EXPLAIN ANALYZE SELECT count(*), sum(amount) FROM read_parquet('data/fact_orders/*/*.parquet') WHERE order_date = DATE '2026-12-17'\"",
+                "windows": "duckdb warehouse.duckdb -c \"EXPLAIN ANALYZE SELECT count(*), sum(amount) FROM read_parquet('data/fact_orders/*/*.parquet') WHERE order_date = DATE '2026-12-17'\"",
+                "output": "Rows scanned: 65,536\nRows after filter: 16,384\nTotal time: 0.031s"
+              },
+              {
+                "name": "duckdb -c \"COPY",
+                "description": "Write the orders table as Parquet partitioned by date.",
+                "linux": "duckdb warehouse.duckdb -c \"COPY (SELECT order_id, order_date, amount FROM stg_orders) TO 'data/fact_orders' (FORMAT PARQUET, PARTITION_BY (order_date))\"",
+                "windows": "duckdb warehouse.duckdb -c \"COPY (SELECT order_id, order_date, amount FROM stg_orders) TO 'data/fact_orders' (FORMAT PARQUET, PARTITION_BY (order_date))\"",
+                "output": "Wrote 7 partitions, 60 files"
+              },
+              {
+                "name": "python3 compact.py",
+                "description": "Merge small files inside each partition.",
+                "linux": "python3 compact.py",
+                "windows": "py compact.py",
+                "output": "order_date=2026-12-11: 9 files -> 1\norder_date=2026-12-12: 9 files -> 1\norder_date=2026-12-13: 8 files -> 1\norder_date=2026-12-14: 9 files -> 1\norder_date=2026-12-15: 9 files -> 1\norder_date=2026-12-16: 8 files -> 1\norder_date=2026-12-17: 8 files -> 1"
+              },
+              {
+                "name": "ls -lh",
+                "description": "List the compacted files with their sizes.",
+                "linux": "ls -lh data/fact_orders/order_date=2026-12-17",
+                "windows": "Get-ChildItem data/fact_orders/order_date=2026-12-17 | Select-Object Name, Length",
+                "output": "part-000.parquet   228M"
+              }
+            ]
+          },
+          "useCases": {
+            "good": [
+              "A daily load that grew from 1 GB to 200 GB",
+              "A dashboard query that scans every date to return one day",
+              "Parallel backfills over 30 dates at once"
+            ],
+            "avoid": [
+              {
+                "when": "The data fits in memory and queries finish in under a second",
+                "instead": "a simple unpartitioned table",
+                "why": "Partition tuning adds complexity with no measurable gain."
+              },
+              {
+                "when": "The bottleneck is a slow source API",
+                "instead": "caching, pagination, and parallel API calls within the provider limit",
+                "why": "No file layout makes a rate-limited API faster."
+              }
+            ]
+          },
+          "alternatives": {
+            "baseline": "Single-machine DuckDB with partitioned Parquet",
+            "rows": [
+              {
+                "approach": "Single machine with DuckDB",
+                "pros": [
+                  "One install, no cluster",
+                  "Fast on data that fits on one disk"
+                ],
+                "cons": [
+                  "Limited by one machine's cores and disk",
+                  "No built-in high availability"
+                ],
+                "performance": "Very fast up to hundreds of GB",
+                "ecosystem": "Reads CSV, JSON, Parquet, Iceberg",
+                "bestFor": "Laptop labs and medium analytics workloads"
+              },
+              {
+                "approach": "Distributed cluster with Spark 4.3",
+                "pros": [
+                  "Scales across many machines",
+                  "Rich DataFrame and SQL APIs"
+                ],
+                "cons": [
+                  "Cluster setup and tuning effort",
+                  "Shuffles move data across the network"
+                ],
+                "performance": "Scales with cluster size; skew hurts",
+                "ecosystem": "Mature, large ecosystem",
+                "bestFor": "Terabytes to petabytes with an existing cluster"
+              },
+              {
+                "approach": "Warehouse-native compute (Snowflake, BigQuery)",
+                "pros": [
+                  "No servers to run",
+                  "Separates storage from compute cost"
+                ],
+                "cons": [
+                  "Cost per query or slot",
+                  "Limited control of the physical layout"
+                ],
+                "performance": "Elastic, automatic scaling",
+                "ecosystem": "Managed SQL tools and dbt adapters",
+                "bestFor": "Teams that prefer a managed service with a budget"
+              }
+            ]
+          },
+          "references": [
+            {
+              "title": "Apache Parquet documentation",
+              "url": "https://parquet.apache.org/docs/",
+              "kind": "official"
+            },
+            {
+              "title": "DuckDB: reading and writing Parquet files",
+              "url": "https://duckdb.org/docs/stable/data/parquet/overview",
+              "kind": "official"
+            },
+            {
+              "title": "Apache Spark: SQL performance tuning",
+              "url": "https://spark.apache.org/docs/latest/sql-performance-tuning.html",
+              "kind": "official"
+            },
+            {
+              "title": "Spark SQL programming guide",
+              "url": "https://spark.apache.org/docs/latest/sql-programming-guide.html",
+              "kind": "official"
+            }
+          ]
+        },
+        {
+          "id": "a5-observability-and-security",
+          "title": "Observability, Failures, and Security",
+          "plainSummary": "Observability shows what a pipeline did and why it failed; security keeps private data safe while it moves between systems.",
+          "analogy": "A ship's logbook and its locked strongroom. The analogy stops at copies: a pipeline leaves copies of data at several stops, and every stop needs the same care as the first.",
+          "estimatedMinutes": 18,
+          "tags": [
+            "observability",
+            "security",
+            "pii",
+            "monitoring"
+          ],
+          "explanation": [
+            {
+              "type": "p",
+              "text": "A pipeline fails quietly in more ways than it fails loudly. A file is empty, a source stalls, or a column arrives in a new format. Observability makes those problems visible before a person asks why a dashboard looks wrong."
+            },
+            {
+              "type": "h",
+              "text": "Logs, metrics, and lineage"
+            },
+            {
+              "type": "list",
+              "items": [
+                "Structured logs: JSON lines with run_id, step, rows_in, rows_out, duration_ms, and error.",
+                "Metrics: run duration, rows processed, failure count, and data lag (how old the newest row is).",
+                "Lineage: which tables and files each output was built from, so you can find every report a broken source affects.",
+                "Alerts: a rule with a threshold, an owner, and a link to the run. Alert on symptoms such as stale data, not on every log line."
+              ]
+            },
+            {
+              "type": "p",
+              "text": "Send every message with a run id. One id follows a run across the scheduler, the worker logs, and the warehouse query history."
+            },
+            {
+              "type": "h",
+              "text": "Security while data moves"
+            },
+            {
+              "type": "p",
+              "text": "Classify private data before you write the pipeline. Personal data (PII: names, emails, addresses, phone numbers) needs three answers: who may see each column, how long you keep it, and where copies live."
+            },
+            {
+              "type": "list",
+              "items": [
+                "Read secrets from environment variables or a secret manager. Never commit them or print them in logs.",
+                "Minimize early. Drop or mask columns you do not need before loading wide tables.",
+                "Mask or tokenize values with a keyed hash when a report must group by person without naming them.",
+                "Encrypt files and network traffic, and grant table access by role instead of by person where you can."
+              ]
+            },
+            {
+              "type": "code",
+              "lang": "sql",
+              "caption": "A reporting view that hides email and phone",
+              "code": "CREATE OR REPLACE VIEW vw_customers_safe AS\nSELECT\n  customer_id,\n  plan,\n  LEFT(md5(email), 8) AS email_key,       -- token for grouping, not reversible\n  CASE WHEN phone IS NULL THEN NULL ELSE '***' END AS phone_visible\nFROM dim_customers;"
+            },
+            {
+              "type": "callout",
+              "variant": "warning",
+              "text": "A plain hash of an email is not anonymous. Anyone can hash a guessed address and compare. Use a keyed hash (HMAC with a secret key) or drop the column when the report does not need it."
+            },
+            {
+              "type": "p",
+              "text": "Keep one run id per pipeline run and log it on every line. Use `python3 report_metrics.py` to print rows and lag for the last run. Run `python3 alert_check.py` to see which freshness rule would fire. Inspect the masked view with `duckdb -c \"SELECT * FROM vw_customers_safe LIMIT 3\"`."
+            }
+          ],
+          "diagram": {
+            "engine": "animated-svg",
+            "title": "From a quiet failure to a closed incident",
+            "caption": "Metrics detect the symptom, lineage points to the cause, and a backfill repairs history with the same code.",
+            "steps": [
+              {
+                "label": "Data goes stale",
+                "detail": "The partner file does not arrive. The newest order is 9 hours old."
+              },
+              {
+                "label": "Freshness rule fires",
+                "detail": "The lag metric passes the 2-hour threshold. An alert carries the run id and a link to the run."
+              },
+              {
+                "label": "Triage by lineage",
+                "detail": "The on-call engineer reads the JSON logs for that run: extract returned 0 rows from partner_orders."
+              },
+              {
+                "label": "Fix and backfill",
+                "detail": "The partner sends the late file. A backfill runs for the missed date with the same code."
+              },
+              {
+                "label": "Recovery",
+                "detail": "Lag falls under the threshold. The incident closes with a link to the backfill run."
+              }
+            ],
+            "staticFrame": "Five steps: data stale at 9 hours, alert fires, logs and lineage point to the empty extract, backfill runs, lag recovers."
+          },
+          "examples": [
+            {
+              "title": "One structured log line per step",
+              "lang": "python",
+              "code": "import json, logging, time, uuid\n\nrun_id = str(uuid.uuid4())\nlog = logging.getLogger(\"etl\")\n\ndef log_step(step, rows_in, rows_out, started):\n    log.info(json.dumps({\n        \"run_id\": run_id, \"step\": step,\n        \"rows_in\": rows_in, \"rows_out\": rows_out,\n        \"duration_ms\": int((time.time() - started) * 1000),\n    }))",
+              "explain": "JSON logs are easy to filter in any log system and never mix fields into free text. Do not log row contents, because they may hold private data.",
+              "output": "{\"run_id\": \"8f14e45f\", \"step\": \"transform\", \"rows_in\": 1200, \"rows_out\": 1163, \"duration_ms\": 412}"
+            },
+            {
+              "title": "Read a secret from the environment",
+              "lang": "python",
+              "code": "import os\n\ndb_url = os.environ[\"SHOPSTREAM_DB\"]   # set by the platform, or a local .env file not in git\nif not db_url.startswith(\"duckdb:\") and not db_url.endswith(\".duckdb\"):\n    raise SystemExit(\"SHOPSTREAM_DB is not a DuckDB connection string\")\nprint(\"configuration loaded\")",
+              "explain": "Fail fast when configuration is missing or wrong. A clear error at startup beats a confusing failure halfway through a load. Never print the value itself, because it may be a password.",
+              "output": "configuration loaded"
+            }
+          ],
+          "terminal": {
+            "welcome": "Inspect run metrics, check an alert rule, and look at the masked view.",
+            "cwd": {
+              "linux": "~/shopstream",
+              "windows": "C:\\Users\\learner\\shopstream"
+            },
+            "commands": [
+              {
+                "name": "python3 run.py --run-id",
+                "description": "Run the pipeline with a known run id so its logs can be followed.",
+                "linux": "python3 run.py --run-id 2026-12-17T02",
+                "windows": "py run.py --run-id 2026-12-17T02",
+                "output": "{\"run_id\": \"2026-12-17T02\", \"step\": \"extract\", \"rows_in\": 0, \"rows_out\": 0, \"duration_ms\": 212}\n{\"run_id\": \"2026-12-17T02\", \"step\": \"load\", \"rows_in\": 0, \"rows_out\": 0, \"duration_ms\": 95}\nrun completed with warnings (no new data)"
+              },
+              {
+                "name": "python3 report_metrics.py",
+                "description": "Print rows processed and data lag for the latest run.",
+                "linux": "python3 report_metrics.py",
+                "windows": "py report_metrics.py",
+                "output": "last_run=2026-12-17T02\nrows_out=0\ndata_lag_hours=9.0\nthreshold_hours=2.0"
+              },
+              {
+                "name": "python3 alert_check.py",
+                "description": "Check whether any alert rule would fire now.",
+                "linux": "python3 alert_check.py",
+                "windows": "py alert_check.py",
+                "output": "ALERT freshness: data_lag_hours 9.0 > 2.0\nrun_id=2026-12-17T02 owner=data-oncall"
+              },
+              {
+                "name": "duckdb -c \"SELECT * FROM vw_customers_safe",
+                "description": "Confirm the safe view hides email and phone.",
+                "linux": "duckdb warehouse.duckdb -c \"SELECT * FROM vw_customers_safe LIMIT 3\"",
+                "windows": "duckdb warehouse.duckdb -c \"SELECT * FROM vw_customers_safe LIMIT 3\"",
+                "output": "┌─────────────┬──────┬───────────┬───────────────┐\n│ customer_id │ plan │ email_key │ phone_visible │\n├─────────────┼──────┼───────────┼───────────────┤\n│ 17          │ pro  │ 3c7a9f21  │ ***           │\n│ 42          │ pro  │ b81d0e44  │ ***           │\n│ 58          │ free │ 9f2c1a07  │ NULL          │\n└─────────────┴──────┴───────────┴───────────────┘"
+              }
+            ]
+          },
+          "useCases": {
+            "good": [
+              "A pipeline with a target for how fresh its data must be",
+              "A warehouse that holds customer personal data",
+              "Handing a pipeline to another team to operate"
+            ],
+            "avoid": [
+              {
+                "when": "A local script that never leaves your laptop",
+                "instead": "print statements in the terminal",
+                "why": "Dashboards and alerts add setup when there is nobody else to notify."
+              },
+              {
+                "when": "The data holds no personal or secret fields and has no consumers",
+                "instead": "light logging only",
+                "why": "Heavy access control slows the work without protecting anything sensitive."
+              }
+            ]
+          },
+          "alternatives": {
+            "baseline": "Structured logs plus a scripted threshold check",
+            "rows": [
+              {
+                "approach": "Logs and a scripted threshold check",
+                "pros": [
+                  "No extra platform",
+                  "Easy to understand and change"
+                ],
+                "cons": [
+                  "No history or trend charts",
+                  "Alerts live in code"
+                ],
+                "performance": "Negligible overhead",
+                "ecosystem": "Any logging system",
+                "bestFor": "Small teams and single pipelines"
+              },
+              {
+                "approach": "Scheduler alerts (Airflow callbacks and SLAs)",
+                "pros": [
+                  "Alerts on task failure and lateness",
+                  "Built into the orchestrator"
+                ],
+                "cons": [
+                  "Only sees task outcomes",
+                  "Cannot detect bad values inside a healthy run"
+                ],
+                "performance": "No extra services",
+                "ecosystem": "Airflow 3.4 callbacks and assets",
+                "bestFor": "Catching failed and late tasks"
+              },
+              {
+                "approach": "Data observability platform (OpenLineage with Marquez, Monte Carlo, Soda)",
+                "pros": [
+                  "Lineage and freshness across many tables",
+                  "Dashboards for stakeholders"
+                ],
+                "cons": [
+                  "Another service to run or pay for",
+                  "Initial integration work"
+                ],
+                "performance": "Adds event emission per job",
+                "ecosystem": "OpenLineage standard, commercial vendors",
+                "bestFor": "Large data estates with many producers"
+              }
+            ]
+          },
+          "references": [
+            {
+              "title": "OpenLineage documentation",
+              "url": "https://openlineage.io/docs/",
+              "kind": "official"
+            },
+            {
+              "title": "The Twelve-Factor App: config in the environment",
+              "url": "https://12factor.net/config",
+              "kind": "article"
+            },
+            {
+              "title": "General Data Protection Regulation (EUR-Lex, Regulation 2016/679)",
+              "url": "https://eur-lex.europa.eu/eli/reg/2016/679/oj",
+              "kind": "spec"
+            },
+            {
+              "title": "NIST: guide to protecting personally identifiable information (SP 800-122)",
+              "url": "https://csrc.nist.gov/pubs/sp/800/122/final",
+              "kind": "official"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "deep",
+      "title": "Deep — Internals and Mastery",
+      "level": 3,
+      "summary": "After this tier you can explain and debug how storage, commits, streams, and engines work under the hood.",
+      "assumes": "The Advanced tier and comfort reading SQL plans and Python code.",
+      "modules": [
+        {
+          "id": "d1-storage-and-execution-internals",
+          "title": "Columnar Storage and Query Execution Internals",
+          "plainSummary": "Columnar files keep each column together and store small statistics, so an engine can read only the bytes a query needs.",
+          "analogy": "A spreadsheet stored one column at a time, like separate index cards for each field. The analogy stops at metadata: real files also store encodings, min-max values, and indexes that skip whole blocks.",
+          "estimatedMinutes": 20,
+          "tags": [
+            "parquet",
+            "internals",
+            "columnar",
+            "execution"
+          ],
+          "explanation": [
+            {
+              "type": "p",
+              "text": "Most analytical data sits in columnar formats such as Parquet, or in table formats built on them such as Apache Iceberg. The layout explains most performance results you will measure."
+            },
+            {
+              "type": "h",
+              "text": "Row groups, pages, and the footer"
+            },
+            {
+              "type": "p",
+              "text": "A Parquet file is split into row groups (horizontal slices of rows, usually thousands). Inside each row group, every column sits in its own column chunk, split into pages. A footer at the end of the file lists each chunk, its encoding, and min-max statistics."
+            },
+            {
+              "type": "p",
+              "text": "The reader reads the footer first. It then uses projection pushdown (skip columns not in the query) and predicate pushdown (skip row groups whose min-max range cannot match the filter). Only matching pages are decoded."
+            },
+            {
+              "type": "h",
+              "text": "Encodings and compression"
+            },
+            {
+              "type": "p",
+              "text": "Values in one column look alike, so they compress well. Dictionary encoding replaces repeated strings with small integers. Run-length encoding stores a value and a repeat count. Delta encoding stores the gap between sorted numbers. Compression such as Zstandard or Snappy runs on top."
+            },
+            {
+              "type": "callout",
+              "variant": "info",
+              "text": "Sorting rows by the column you filter most makes the min-max ranges narrow. A well-sorted file can skip almost every row group for a single customer or date."
+            },
+            {
+              "type": "h",
+              "text": "Vectorized execution"
+            },
+            {
+              "type": "p",
+              "text": "Engines such as DuckDB and Spark 4 process data in batches called vectors, often 2,048 values at a time, instead of one row at a time. Tight loops over arrays compile to fast code and remove per-row overhead. This is why SQL engines beat hand-written row loops on analytics."
+            },
+            {
+              "type": "code",
+              "lang": "sql",
+              "caption": "Inspect row groups and statistics in a Parquet file",
+              "code": "SELECT column_path, row_group_id, num_values, stats_min, stats_max\nFROM parquet_metadata('data/fact_orders/order_date=2026-12-17/part-000.parquet')\nWHERE column_path = 'amount';"
+            },
+            {
+              "type": "p",
+              "text": "DuckDB exposes `parquet_metadata` and `parquet_schema` as table functions. Run `duckdb -c` with the query above and compare row groups. A sorted column shows narrow ranges. An unsorted one shows ranges as wide as the whole file."
+            },
+            {
+              "type": "p",
+              "text": "Use `python3 inspect_parquet.py` to print columns read and bytes read for a test query. Write a sorted copy with the `COPY` statement and compare the second run. Then run `EXPLAIN ANALYZE` to confirm the physical plan skipped columns and row groups."
+            }
+          ],
+          "diagram": {
+            "engine": "animated-svg",
+            "title": "How a filter reads only part of a Parquet file",
+            "caption": "The footer drives both pushdowns. The engine decodes one page out of many and never touches the rest.",
+            "steps": [
+              {
+                "label": "Read footer",
+                "detail": "The footer lists 4 row groups and 12 columns for fact_orders."
+              },
+              {
+                "label": "Projection pushdown",
+                "detail": "The query needs order_date and amount only, so 10 column chunks are skipped."
+              },
+              {
+                "label": "Predicate pushdown",
+                "detail": "The filter order_date = 2026-12-17 matches the min-max range of row group 3 only."
+              },
+              {
+                "label": "Decode one page",
+                "detail": "The reader decodes one page of amount values in row group 3: 16,384 values out of 1,048,576."
+              },
+              {
+                "label": "Aggregate the vector",
+                "detail": "The sum runs over that one vector. 98.4% of the file was never read from storage."
+              }
+            ],
+            "staticFrame": "Five steps: footer lists 4 row groups, projection skips 10 columns, predicate picks row group 3, one page is decoded, the rest of the file is never read."
+          },
+          "examples": [
+            {
+              "title": "See what the planner prunes",
+              "lang": "sql",
+              "code": "EXPLAIN ANALYZE\nSELECT sum(amount)\nFROM read_parquet('data/fact_orders/*/*.parquet')\nWHERE order_date = DATE '2026-12-17';",
+              "explain": "Compare rows scanned before and after filters. Steps such as FILTER_PUSHDOWN and the projection list show which columns were read and which were skipped.",
+              "output": "Rows scanned: 65,536; rows after filter: 16,384; columns read: 2 of 12"
+            },
+            {
+              "title": "Sort once to help every query",
+              "lang": "sql",
+              "code": "COPY (\n  SELECT * FROM stg_orders ORDER BY order_date, order_id\n)\nTO 'data/fact_orders_sorted.parquet'\n(FORMAT PARQUET, ROW_GROUP_SIZE 100000);",
+              "explain": "Sorting before the write makes row-group statistics narrow. Queries filtered on order_date can then skip most groups.",
+              "output": "Wrote 1 file with 12 row groups"
+            }
+          ],
+          "terminal": {
+            "welcome": "Inspect Parquet metadata, check pushdown, and compare plans.",
+            "cwd": {
+              "linux": "~/shopstream",
+              "windows": "C:\\Users\\learner\\shopstream"
+            },
+            "commands": [
+              {
+                "name": "duckdb -c \"SELECT column_path",
+                "description": "Read min and max statistics per row group from the Parquet footer.",
+                "linux": "duckdb warehouse.duckdb -c \"SELECT column_path, row_group_id, num_values, stats_min, stats_max FROM parquet_metadata('data/fact_orders/order_date=2026-12-17/part-000.parquet') WHERE column_path = 'amount'\"",
+                "windows": "duckdb warehouse.duckdb -c \"SELECT column_path, row_group_id, num_values, stats_min, stats_max FROM parquet_metadata('data/fact_orders/order_date=2026-12-17/part-000.parquet') WHERE column_path = 'amount'\"",
+                "output": "amount | 0 | 100000 | 0.50 | 912.40\namount | 1 | 100000 | 0.50 | 910.10\namount | 2 | 100000 | 0.50 | 1288.75\namount | 3 | 100000 | 0.50 | 920.00"
+              },
+              {
+                "name": "python3 inspect_parquet.py",
+                "description": "Show columns read and bytes read for one filtered query.",
+                "linux": "python3 inspect_parquet.py --filter order_date=2026-12-17",
+                "windows": "py inspect_parquet.py --filter order_date=2026-12-17",
+                "output": "row_groups_total=4 row_groups_read=1\ncolumns_total=12 columns_read=2\nbytes_total=231.4 MB bytes_read=2.1 MB"
+              },
+              {
+                "name": "duckdb -c \"COPY",
+                "description": "Write a sorted copy so statistics become narrow per group.",
+                "linux": "duckdb warehouse.duckdb -c \"COPY (SELECT * FROM stg_orders ORDER BY order_date, order_id) TO 'data/fact_orders_sorted.parquet' (FORMAT PARQUET, ROW_GROUP_SIZE 100000)\"",
+                "windows": "duckdb warehouse.duckdb -c \"COPY (SELECT * FROM stg_orders ORDER BY order_date, order_id) TO 'data/fact_orders_sorted.parquet' (FORMAT PARQUET, ROW_GROUP_SIZE 100000)\"",
+                "output": "Wrote 1 file with 12 row groups"
+              },
+              {
+                "name": "duckdb -c \"EXPLAIN ANALYZE",
+                "description": "Check the physical plan and the scan count for the same query.",
+                "linux": "duckdb warehouse.duckdb -c \"EXPLAIN ANALYZE SELECT sum(amount) FROM read_parquet('data/fact_orders/*/*.parquet') WHERE order_date = DATE '2026-12-17'\"",
+                "windows": "duckdb warehouse.duckdb -c \"EXPLAIN ANALYZE SELECT sum(amount) FROM read_parquet('data/fact_orders/*/*.parquet') WHERE order_date = DATE '2026-12-17'\"",
+                "output": "Rows scanned: 65,536\nRows after filter: 16,384\nTotal time: 0.018s"
+              }
+            ]
+          },
+          "useCases": {
+            "good": [
+              "Analytics tables read through a few columns at a time",
+              "Long-term storage of event data where compression matters",
+              "Engines that push filters down to object storage"
+            ],
+            "avoid": [
+              {
+                "when": "Single-row lookups and point updates by key",
+                "instead": "a row-oriented database such as PostgreSQL",
+                "why": "Columnar files rewrite whole chunks and are poor at single-row updates."
+              },
+              {
+                "when": "Many tiny files are created every minute",
+                "instead": "batched writes or a table format that compacts them",
+                "why": "Footer reads dominate and query planning slows as file count grows."
+              }
+            ]
+          },
+          "alternatives": {
+            "baseline": "Parquet files in object storage",
+            "rows": [
+              {
+                "approach": "Parquet files on object storage",
+                "pros": [
+                  "Open format read by many engines",
+                  "Strong compression and column pruning"
+                ],
+                "cons": [
+                  "No built-in transactions or schema tracking",
+                  "You manage the file layout yourself"
+                ],
+                "performance": "Low bytes read for analytical scans",
+                "ecosystem": "DuckDB, Spark, warehouses, Python",
+                "bestFor": "Portable analytical datasets"
+              },
+              {
+                "approach": "Row-oriented database (PostgreSQL)",
+                "pros": [
+                  "Fast point lookups and updates",
+                  "Strong transactions"
+                ],
+                "cons": [
+                  "Reads whole rows even for one column",
+                  "Analytical queries scan more pages"
+                ],
+                "performance": "Best for small-row transactional work",
+                "ecosystem": "Mature, many tools",
+                "bestFor": "Operational applications"
+              },
+              {
+                "approach": "Table formats (Iceberg 1.12, Delta Lake, Hudi)",
+                "pros": [
+                  "Adds transactions, snapshots, and schema evolution to Parquet",
+                  "Many engines read the same table"
+                ],
+                "cons": [
+                  "Extra metadata layer and catalog to run",
+                  "Commits need a catalog or file lock"
+                ],
+                "performance": "Comparable scans, plus metadata reads",
+                "ecosystem": "Active open-source projects",
+                "bestFor": "Shared warehouses on data lakes"
+              }
+            ]
+          },
+          "references": [
+            {
+              "title": "Apache Parquet: file format specification",
+              "url": "https://parquet.apache.org/docs/file-format/",
+              "kind": "spec"
+            },
+            {
+              "title": "Apache Parquet documentation",
+              "url": "https://parquet.apache.org/docs/",
+              "kind": "official"
+            },
+            {
+              "title": "Dremel: interactive analysis of web-scale datasets (Google Research)",
+              "url": "https://research.google/pubs/pub36632/",
+              "kind": "article"
+            },
+            {
+              "title": "DuckDB: reading and writing Parquet",
+              "url": "https://duckdb.org/docs/stable/data/parquet/overview",
+              "kind": "official"
+            }
+          ]
+        },
+        {
+          "id": "d2-transactional-loads-and-idempotency",
+          "title": "Transactions, Atomic Loads, and Exactly-Once",
+          "plainSummary": "An atomic load writes everything or nothing, and an idempotent load can be retried without changing the result.",
+          "analogy": "A bank transfer that either moves the money or leaves both accounts alone. The analogy stops at the network: a writer can finish its work before learning that the reader never got the receipt, which is the exactly-once problem.",
+          "estimatedMinutes": 19,
+          "tags": [
+            "transactions",
+            "idempotency",
+            "internals",
+            "iceberg"
+          ],
+          "explanation": [
+            {
+              "type": "p",
+              "text": "Retries are normal: networks time out, workers restart, schedulers repeat tasks. Loads must stay correct through all of them. Two properties carry this: atomicity and idempotency."
+            },
+            {
+              "type": "h",
+              "text": "Atomic writes"
+            },
+            {
+              "type": "p",
+              "text": "An atomic write makes the new state visible all at once or not at all. In a database this is a transaction: changes stay invisible until COMMIT, and ROLLBACK removes them. In file-based tables the commit is a pointer swap in a metadata file, such as a new Iceberg snapshot."
+            },
+            {
+              "type": "code",
+              "lang": "sql",
+              "caption": "Replace one partition inside a single transaction",
+              "code": "BEGIN TRANSACTION;\n\nCREATE OR REPLACE TABLE stg_orders AS\nSELECT * FROM read_parquet('data/clean/orders_2026-12-17.parquet');\n\n-- Readers still see the old fact_orders until the COMMIT below\nDELETE FROM fact_orders WHERE order_date = DATE '2026-12-17';\nINSERT INTO fact_orders SELECT * FROM stg_orders;\n\nCOMMIT;"
+            },
+            {
+              "type": "p",
+              "text": "Replacing a full partition with delete-then-insert is simple and idempotent. A rerun replaces the same date again and gives the same table. This works well for date-partitioned tables even when few rows changed."
+            },
+            {
+              "type": "h",
+              "text": "Delivery semantics"
+            },
+            {
+              "type": "list",
+              "items": [
+                "At most once: the task is marked done before the write. A crash loses data.",
+                "At least once: the write happens, then the task is marked done. A crash repeats the write.",
+                "Effectively once: the write uses a key and an upsert, so a repeated write changes nothing. Most systems that say exactly once mean this in practice."
+              ]
+            },
+            {
+              "type": "p",
+              "text": "True exactly-once between two systems needs a shared commit protocol or idempotent keys. Kafka transactions commit output records and input offsets together inside Kafka. Across a database and a warehouse you still need an idempotent design."
+            },
+            {
+              "type": "callout",
+              "variant": "warning",
+              "text": "The common failure is a retry after a successful write whose acknowledgment was lost. The task runs again. Design every load so the second run does not double anything."
+            },
+            {
+              "type": "h",
+              "text": "Concurrency: two writers, one table"
+            },
+            {
+              "type": "p",
+              "text": "Two runs for the same partition can collide. Table formats solve this with optimistic concurrency. Each writer builds a new snapshot from the last one it saw. The metadata store rejects a commit built on an old snapshot, and the loser retries on the new base."
+            },
+            {
+              "type": "p",
+              "text": "Try the crash path with `python3 load.py --simulate-crash`, which fails after the files are written and before the commit. Then run `python3 load.py --partition 2026-12-17` twice and check with `duckdb -c \"SELECT count(*) FROM fact_orders WHERE order_date = DATE '2026-12-17'\"`. The count stays the same."
+            }
+          ],
+          "diagram": {
+            "engine": "animated-svg",
+            "title": "Commit protocol and its crash windows",
+            "caption": "A crash before the metadata swap leaves the old snapshot in place. A crash after the swap before acknowledgment is absorbed by idempotency.",
+            "steps": [
+              {
+                "label": "Write data files",
+                "detail": "A writer writes new Parquet files for the 2026-12-17 partition to storage."
+              },
+              {
+                "label": "Build snapshot",
+                "detail": "It writes a snapshot manifest listing the new files plus every previous file."
+              },
+              {
+                "label": "Crash before swap",
+                "detail": "The process dies before the catalog pointer moves. Readers still see the old snapshot. Orphan files are removed later by cleanup."
+              },
+              {
+                "label": "Commit",
+                "detail": "On retry, the catalog atomically moves the table pointer to the new snapshot."
+              },
+              {
+                "label": "Acknowledge",
+                "detail": "Only now is the task marked success. A crash before this point repeats the load, and keyed upserts make the repeat harmless."
+              }
+            ],
+            "staticFrame": "Five steps: write files, build manifest, crash before the pointer swap leaves old data visible, commit swaps the pointer, acknowledgment marks success."
+          },
+          "examples": [
+            {
+              "title": "Idempotent partition load with error handling",
+              "lang": "python",
+              "code": "import duckdb\n\ncon = duckdb.connect(\"warehouse.duckdb\")\ntry:\n    con.sql(\"BEGIN TRANSACTION\")\n    con.sql(\"DELETE FROM fact_orders WHERE order_date = DATE '2026-12-17'\")\n    con.sql(\"INSERT INTO fact_orders SELECT * FROM stg_orders\")\n    con.sql(\"COMMIT\")\nexcept Exception:\n    con.sql(\"ROLLBACK\")   # load nothing from this attempt\n    raise",
+              "explain": "The whole partition is replaced inside one transaction. A failed run leaves the old data untouched, and a repeated run produces the same rows.",
+              "output": "fact_orders rows for 2026-12-17: 1163"
+            },
+            {
+              "title": "Deduplicate the source before a MERGE",
+              "lang": "sql",
+              "code": "WITH latest AS (\n  SELECT *,\n         ROW_NUMBER() OVER (\n           PARTITION BY order_id\n           ORDER BY log_position DESC\n         ) AS rn\n  FROM stg_order_changes\n)\nSELECT * EXCLUDE (rn) FROM latest WHERE rn = 1;",
+              "explain": "DuckDB refuses a MERGE that would touch the same target row twice. Deduplicating on the key first makes the merge result deterministic.",
+              "output": "312 change rows reduced to 298 unique keys"
+            }
+          ],
+          "terminal": {
+            "welcome": "Exercise the crash window and the repeated load in the simulator.",
+            "cwd": {
+              "linux": "~/shopstream",
+              "windows": "C:\\Users\\learner\\shopstream"
+            },
+            "commands": [
+              {
+                "name": "python3 load.py --simulate-crash",
+                "description": "Write staging files, then fail before the commit.",
+                "linux": "python3 load.py --partition 2026-12-17 --simulate-crash",
+                "windows": "py load.py --partition 2026-12-17 --simulate-crash",
+                "output": "staging files written\nsimulated crash before commit\nROLLBACK complete; fact_orders unchanged"
+              },
+              {
+                "name": "python3 load.py --partition",
+                "description": "Load the partition for real.",
+                "linux": "python3 load.py --partition 2026-12-17",
+                "windows": "py load.py --partition 2026-12-17",
+                "output": "deleted 1163 rows for 2026-12-17\ninserted 1163 rows for 2026-12-17\nCOMMIT"
+              },
+              {
+                "name": "python3 load.py --partition (again)",
+                "description": "Repeat the same load to check idempotency.",
+                "linux": "python3 load.py --partition 2026-12-17",
+                "windows": "py load.py --partition 2026-12-17",
+                "output": "deleted 1163 rows for 2026-12-17\ninserted 1163 rows for 2026-12-17\nCOMMIT (row count unchanged)"
+              },
+              {
+                "name": "duckdb -c",
+                "description": "Confirm the partition row count after the crash and the repeats.",
+                "linux": "duckdb warehouse.duckdb -c \"SELECT count(*) FROM fact_orders WHERE order_date = DATE '2026-12-17'\"",
+                "windows": "duckdb warehouse.duckdb -c \"SELECT count(*) FROM fact_orders WHERE order_date = DATE '2026-12-17'\"",
+                "output": "┌──────────────┐\n│ count_star() │\n├──────────────┤\n│ 1163         │\n└──────────────┘"
+              }
+            ]
+          },
+          "useCases": {
+            "good": [
+              "Nightly loads that may retry after network errors",
+              "Reprocessing one date after a transform bug",
+              "Parallel backfills of different dates into one table"
+            ],
+            "avoid": [
+              {
+                "when": "Events carry unique ids and are never updated",
+                "instead": "plain inserts with a uniqueness check on event id",
+                "why": "Deletes and merges cost more than an append when nothing is ever updated."
+              },
+              {
+                "when": "The target has neither transactions nor keyed upserts",
+                "instead": "writing immutable files and swapping a view pointer",
+                "why": "Without atomicity or keys, a retry can duplicate rows."
+              }
+            ]
+          },
+          "alternatives": {
+            "baseline": "Partition replace in a transaction",
+            "rows": [
+              {
+                "approach": "Delete and insert one partition",
+                "pros": [
+                  "Same result on every rerun",
+                  "Needs no row comparison"
+                ],
+                "cons": [
+                  "Rewrites the whole partition",
+                  "Unsafe without a transaction"
+                ],
+                "performance": "Cost grows with partition size",
+                "ecosystem": "DuckDB, PostgreSQL, warehouses",
+                "bestFor": "Date-partitioned tables under a few million rows per day"
+              },
+              {
+                "approach": "MERGE upsert on keys",
+                "pros": [
+                  "Touches only changed rows",
+                  "Handles updates and deletes"
+                ],
+                "cons": [
+                  "Needs a unique key and deduplicated source",
+                  "Slower than append on large batches"
+                ],
+                "performance": "Cost grows with changed rows",
+                "ecosystem": "DuckDB 1.4+, PostgreSQL 15+, SQL Server, Snowflake",
+                "bestFor": "Tables receiving corrections from part of a day"
+              },
+              {
+                "approach": "Copy-on-write snapshot swap (Iceberg 1.12)",
+                "pros": [
+                  "Atomic commits with no table lock",
+                  "Time travel and concurrent writers"
+                ],
+                "cons": [
+                  "Needs a catalog and manifest cleanup",
+                  "Small files accumulate without compaction"
+                ],
+                "performance": "Fast metadata commit, extra file reads per query",
+                "ecosystem": "Iceberg, Delta Lake, Hudi",
+                "bestFor": "Shared data lakes with many concurrent jobs"
+              }
+            ]
+          },
+          "references": [
+            {
+              "title": "PostgreSQL: transactions tutorial",
+              "url": "https://www.postgresql.org/docs/current/tutorial-transactions.html",
+              "kind": "official"
+            },
+            {
+              "title": "Apache Kafka documentation: delivery semantics",
+              "url": "https://kafka.apache.org/documentation/#semantics",
+              "kind": "official"
+            },
+            {
+              "title": "Apache Iceberg table specification",
+              "url": "https://iceberg.apache.org/spec/",
+              "kind": "spec"
+            },
+            {
+              "title": "DuckDB: MERGE INTO statement",
+              "url": "https://duckdb.org/docs/stable/sql/statements/merge_into",
+              "kind": "official"
+            }
+          ]
+        },
+        {
+          "id": "d3-streaming-etl-and-cdc-internals",
+          "title": "Streaming ETL: Logs, Windows, and Watermarks",
+          "plainSummary": "Streaming ETL handles events as they arrive and uses event time and watermarks to decide when a time window is complete.",
+          "analogy": "Sorting mail as it drops through the slot into time buckets. The analogy stops at late mail: a letter stamped yesterday can arrive after its bucket has closed.",
+          "estimatedMinutes": 20,
+          "tags": [
+            "streaming",
+            "kafka",
+            "windows",
+            "watermarks"
+          ],
+          "explanation": [
+            {
+              "type": "p",
+              "text": "Batch pipelines process a slice of time after it ends. Streaming pipelines process events close to when they happen, usually within seconds. The cost is complexity: order, timing, and failure handling become part of the data logic."
+            },
+            {
+              "type": "h",
+              "text": "The log is the source of truth"
+            },
+            {
+              "type": "p",
+              "text": "A streaming platform stores events in an append-only log. Kafka is the common one. A topic is split into partitions, and each partition is an ordered sequence with offsets. Order exists inside a partition, never across partitions."
+            },
+            {
+              "type": "p",
+              "text": "Producers choose a key, such as order_id, to pick the partition. Consumers in a group divide the partitions among themselves and save their offset of the last processed record. Saving the offset is the streaming version of a watermark."
+            },
+            {
+              "type": "h",
+              "text": "Event time and watermarks"
+            },
+            {
+              "type": "p",
+              "text": "Event time is when the event happened, taken from the record itself. Processing time is when the system saw it. Reports need event time, because delays in processing distort totals. A watermark is a declared bound on how late data for time t can still arrive."
+            },
+            {
+              "type": "code",
+              "lang": "python",
+              "caption": "Count orders per 5-minute event-time window in Spark Structured Streaming",
+              "code": "from pyspark.sql import SparkSession\nfrom pyspark.sql.functions import window\n\nspark = SparkSession.builder.appName(\"orders-stream\").getOrCreate()\nraw = (\n    spark.readStream.format(\"kafka\")\n    .option(\"kafka.bootstrap.servers\", \"localhost:9092\")\n    .option(\"subscribe\", \"orders\")\n    .option(\"startingOffsets\", \"earliest\")\n    .load()\n)\norders = raw.selectExpr(\n    \"from_json(CAST(value AS STRING), 'order_id STRING, amount DOUBLE, event_time TIMESTAMP').*\"\n)\ncounts = (\n    orders.withWatermark(\"event_time\", \"10 minutes\")   # accept up to 10 minutes of lateness\n    .groupBy(window(\"event_time\", \"5 minutes\"))\n    .count()\n)\n(\n    counts.writeStream.format(\"kafka\")\n    .option(\"kafka.bootstrap.servers\", \"localhost:9092\")\n    .option(\"topic\", \"orders-window-counts\")\n    .option(\"checkpointLocation\", \"checkpoints/orders\")\n    .outputMode(\"update\")\n    .start()\n    .awaitTermination()\n)"
+            },
+            {
+              "type": "p",
+              "text": "A watermark of 10 minutes tells the engine to wait until its view of event time is 10 minutes behind the newest event before closing a window. Data later than the allowed bound is dropped or written to a side output. Choose the bound from measured lateness, not a guess."
+            },
+            {
+              "type": "callout",
+              "variant": "warning",
+              "text": "A watermark only helps when event times are sensible. A producer clock that jumps backwards can hold windows open or close them early. Validate event timestamps at the edge of the stream."
+            },
+            {
+              "type": "h",
+              "text": "Delivery, state, and recovery"
+            },
+            {
+              "type": "list",
+              "items": [
+                "At least once is the default: the offset is saved after processing, so a crash replays events.",
+                "Idempotent sinks use the event key and an upsert, or deduplicate on an event id, to absorb replays.",
+                "Kafka transactions commit output records and input offsets together for read-process-write jobs inside Kafka.",
+                "Stateful windows keep state in a state store backed by a changelog topic, so a restart restores it."
+              ]
+            },
+            {
+              "type": "p",
+              "text": "Start the local broker with `docker compose up -d`. Send test events with `python3 produce_events.py`. Read them back with `python3 consume_events.py --group etl-sink`. Run `python3 late_event_demo.py` to see an event arrive after its window has closed."
+            }
+          ],
+          "diagram": {
+            "engine": "animated-svg",
+            "title": "An event-time window closing while a late event arrives",
+            "caption": "The watermark is the newest event time minus the allowed lateness. Once it passes a window end plus allowed lateness, the window is final.",
+            "steps": [
+              {
+                "label": "Out-of-order events",
+                "detail": "Events stamped 12:00 to 12:04 arrive in mixed order. Window 12:00 to 12:05 stays open."
+              },
+              {
+                "label": "Watermark advances",
+                "detail": "An event stamped 12:15 arrives. With a 10-minute bound the watermark moves to 12:05."
+              },
+              {
+                "label": "More progress",
+                "detail": "An event stamped 12:17 arrives. The watermark moves to 12:07 and passes the window end 12:05."
+              },
+              {
+                "label": "Window closes",
+                "detail": "The engine emits the final count for 12:00 to 12:05 and releases its state."
+              },
+              {
+                "label": "Late event dropped",
+                "detail": "An event stamped 12:03 arrives now. It is behind the watermark, so it is dropped and counted in the late_events metric."
+              }
+            ],
+            "staticFrame": "Five steps: mixed events open a 12:00 window, watermark reaches 12:05 then 12:07, the window emits its final count, an event stamped 12:03 is dropped as late."
+          },
+          "examples": [
+            {
+              "title": "A transactional Kafka producer",
+              "lang": "python",
+              "code": "from confluent_kafka import Producer\n\nproducer = Producer({\n    \"bootstrap.servers\": \"localhost:9092\",\n    \"transactional.id\": \"orders-sink-1\",   # stable id per producer instance\n})\nproducer.init_transactions()\nproducer.begin_transaction()\nproducer.produce(\"orders-clean\", key=\"1001\",\n                 value=b'{\"order_id\":\"1001\",\"amount\":59.9}')\n# Offsets and output records become visible together at commit\nproducer.commit_transaction()",
+              "explain": "Records become visible to transactional readers only after commit_transaction. If the process dies first, the broker aborts the transaction and the next run reads the input again.",
+              "output": "Transaction committed; 1 record visible"
+            },
+            {
+              "title": "A 5-minute tumbling window over stored events",
+              "lang": "sql",
+              "code": "SELECT\n  time_bucket(INTERVAL '5 minutes', event_time) AS window_start,\n  count(*) AS orders,\n  sum(amount) AS revenue\nFROM orders_stream\nWHERE event_time >= :watermark - INTERVAL '1 hour'\nGROUP BY 1\nORDER BY 1;",
+              "explain": "DuckDB's time_bucket assigns each event to one 5-minute bucket. This query works on stored events; a stream processor applies the same idea continuously with state and watermarks.",
+              "output": "2026-12-17 12:00 | 42 | 2310.50\n2026-12-17 12:05 | 39 | 1874.20"
+            }
+          ],
+          "terminal": {
+            "welcome": "Start a local broker, produce events, consume them, and watch a late event get dropped.",
+            "cwd": {
+              "linux": "~/shopstream",
+              "windows": "C:\\Users\\learner\\shopstream"
+            },
+            "commands": [
+              {
+                "name": "docker compose up -d",
+                "description": "Start Kafka and Debezium locally in the background.",
+                "linux": "docker compose up -d",
+                "windows": "docker compose up -d",
+                "output": "Container shopstream-kafka  Started\nContainer shopstream-debezium  Started"
+              },
+              {
+                "name": "python3 produce_events.py",
+                "description": "Send 20 order events with mixed event times.",
+                "linux": "python3 produce_events.py --count 20",
+                "windows": "py produce_events.py --count 20",
+                "output": "produced 20 events to orders; partition 0 has 12, partition 2 has 8"
+              },
+              {
+                "name": "python3 consume_events.py --group",
+                "description": "Read the events as a consumer group member.",
+                "linux": "python3 consume_events.py --group etl-sink",
+                "windows": "py consume_events.py --group etl-sink",
+                "output": "group=etl-sink assigned partitions [0, 2]\nwindow 12:00 -> 42 orders (final at watermark 12:07)\nwindow 12:05 -> 39 orders (open)\noffset saved: p0=112 p2=44"
+              },
+              {
+                "name": "python3 late_event_demo.py",
+                "description": "Send one event stamped before the watermark and watch it drop.",
+                "linux": "python3 late_event_demo.py",
+                "windows": "py late_event_demo.py",
+                "output": "sent event event_time=12:03 current_watermark=12:07\nevent dropped: behind watermark\nlate_events_total=1"
+              }
+            ]
+          },
+          "useCases": {
+            "good": [
+              "Fraud checks that must act within seconds",
+              "Keeping a search index close to changes in the source database",
+              "Per-minute operational dashboards fed by change data capture"
+            ],
+            "avoid": [
+              {
+                "when": "The business accepts fresh data once an hour",
+                "instead": "a scheduled batch pipeline",
+                "why": "Batch is simpler to test, backfill, and debug."
+              },
+              {
+                "when": "The source cannot emit events or expose a log position",
+                "instead": "scheduled incremental extracts",
+                "why": "Polling without a change feed adds cost and still misses the seconds you wanted."
+              }
+            ]
+          },
+          "alternatives": {
+            "baseline": "Kafka log with a stream processor (micro-batch or record-at-a-time)",
+            "rows": [
+              {
+                "approach": "Scheduled batch (hourly)",
+                "pros": [
+                  "Simple to reason about",
+                  "Easy backfills and reruns"
+                ],
+                "cons": [
+                  "Data is up to an hour old",
+                  "Tuning the schedule is guesswork"
+                ],
+                "performance": "High throughput, high latency",
+                "ecosystem": "Airflow, dbt, cron",
+                "bestFor": "Reports that can wait"
+              },
+              {
+                "approach": "Micro-batch streaming (Spark Structured Streaming)",
+                "pros": [
+                  "Reuses Spark SQL skills",
+                  "Checkpointing handles recovery"
+                ],
+                "cons": [
+                  "Latency in seconds to minutes",
+                  "State tuning for watermark windows"
+                ],
+                "performance": "High throughput, seconds of latency",
+                "ecosystem": "Spark 4.3 and Kafka",
+                "bestFor": "Event-time aggregates over high-volume topics"
+              },
+              {
+                "approach": "Record-at-a-time streaming (Flink, Kafka Streams)",
+                "pros": [
+                  "Lowest latency",
+                  "Fine-grained state and timers"
+                ],
+                "cons": [
+                  "More complex operations",
+                  "Harder to unit test"
+                ],
+                "performance": "Sub-second latency",
+                "ecosystem": "Flink, Kafka Streams",
+                "bestFor": "Alerting and per-event reactions"
+              }
+            ]
+          },
+          "references": [
+            {
+              "title": "Apache Kafka documentation: introduction",
+              "url": "https://kafka.apache.org/documentation/#intro_concepts_and_terms",
+              "kind": "official"
+            },
+            {
+              "title": "Apache Kafka documentation: design and semantics",
+              "url": "https://kafka.apache.org/documentation/#design",
+              "kind": "official"
+            },
+            {
+              "title": "Debezium documentation",
+              "url": "https://debezium.io/documentation/",
+              "kind": "official"
+            },
+            {
+              "title": "Spark Structured Streaming programming guide",
+              "url": "https://spark.apache.org/docs/latest/structured-streaming-programming-guide.html",
+              "kind": "official"
+            }
+          ]
+        },
+        {
+          "id": "d4-schema-evolution-and-lineage",
+          "title": "Schema Evolution, Metadata, and Lineage",
+          "plainSummary": "Schema evolution lets the shape of data change over time without breaking the programs that read it, and lineage maps where each column comes from.",
+          "analogy": "Adding a new field to a paper form while old filled forms stay valid. The analogy stops at meaning: changing what an existing field means can break a reader even though the form still looks fine.",
+          "estimatedMinutes": 19,
+          "tags": [
+            "schema",
+            "avro",
+            "iceberg",
+            "lineage"
+          ],
+          "explanation": [
+            {
+              "type": "p",
+              "text": "Schemas change. Someone adds a column, renames a field, or widens a type. A good system handles those changes without rewriting old data or breaking old readers."
+            },
+            {
+              "type": "h",
+              "text": "Compatibility rules"
+            },
+            {
+              "type": "list",
+              "items": [
+                "Backward compatible: a new reader can read data written with the old schema. Adding an optional field with a default value keeps this.",
+                "Forward compatible: an old reader can read data written with the new schema by skipping fields it does not know.",
+                "Full compatibility: both directions hold.",
+                "Breaking: removing a field, renaming one without a field id, or changing a type. Old readers fail or misread it."
+              ]
+            },
+            {
+              "type": "p",
+              "text": "Avro stores the writer schema with the data and matches it against the reader schema. A new field with a default is backward compatible. Protobuf identifies fields by number, so renaming a field in code stays compatible while changing its number breaks it."
+            },
+            {
+              "type": "code",
+              "lang": "json",
+              "caption": "An Avro record schema with one backward-compatible new field",
+              "code": "{\n  \"type\": \"record\",\n  \"name\": \"Order\",\n  \"fields\": [\n    { \"name\": \"order_id\", \"type\": \"string\" },\n    { \"name\": \"amount\", \"type\": \"double\" },\n    { \"name\": \"currency\", \"type\": \"string\", \"default\": \"EUR\" }\n  ]\n}"
+            },
+            {
+              "type": "p",
+              "text": "The `default` makes old data readable: rows without `currency` resolve to EUR. Without a default, the same addition breaks readers that need the field."
+            },
+            {
+              "type": "h",
+              "text": "Table formats and field ids"
+            },
+            {
+              "type": "p",
+              "text": "Apache Iceberg (version 1.12 is the current line) tracks columns by numeric field id, not by name or position. Parquet files store those ids. Renaming a column updates only the table metadata, and old data files stay readable. The commit is a new metadata file that points to new manifest lists and a new snapshot."
+            },
+            {
+              "type": "p",
+              "text": "Each commit writes a metadata file with the current schema, partition spec, and snapshot list. Readers open the table by reading the latest metadata. Time travel selects an older snapshot id from the same list."
+            },
+            {
+              "type": "h",
+              "text": "Lineage"
+            },
+            {
+              "type": "p",
+              "text": "Lineage records which inputs produced which outputs. Table-level lineage answers which reports break when orders is late. Column-level lineage answers where a reported number comes from. OpenLineage is an open specification for emitting these events from jobs."
+            },
+            {
+              "type": "code",
+              "lang": "json",
+              "caption": "An OpenLineage run event that records inputs and outputs",
+              "code": "{\n  \"eventType\": \"COMPLETE\",\n  \"eventTime\": \"2026-12-17T02:14:03Z\",\n  \"run\": { \"runId\": \"8f14e45f-0000-4000-8000-000000000001\" },\n  \"job\": { \"namespace\": \"shopstream\", \"name\": \"orders_daily\" },\n  \"inputs\": [{ \"namespace\": \"shopstream\", \"name\": \"raw_orders\" }],\n  \"outputs\": [{ \"namespace\": \"shopstream\", \"name\": \"fact_orders\" }],\n  \"producer\": \"https://github.com/OpenLineage/OpenLineage\"\n}"
+            },
+            {
+              "type": "p",
+              "text": "Compare two schemas with `python3 check_compat.py schemas/order_v1.avsc schemas/order_v2.avsc`. Apply a safe change with `duckdb -c \"ALTER TABLE fact_orders ADD COLUMN currency VARCHAR DEFAULT 'EUR'\"`. Ask `python3 lineage.py fact_orders` which outputs depend on a table, and `python3 lineage.py --column revenue` which inputs feed a column."
+            }
+          ],
+          "diagram": {
+            "engine": "animated-svg",
+            "title": "Adding a column without rewriting old files",
+            "caption": "Field ids link file columns to the current schema. Old files and old snapshots keep working because the mapping lives in metadata.",
+            "steps": [
+              {
+                "label": "Snapshot 1",
+                "detail": "Metadata v1 defines order_id and amount. Data file A stores field ids 1 and 2."
+              },
+              {
+                "label": "Add column",
+                "detail": "ALTER TABLE adds currency. Metadata v2 defines field id 3. Data file A is not touched."
+              },
+              {
+                "label": "Read old row",
+                "detail": "A reader maps file ids to columns and fills currency with the column default."
+              },
+              {
+                "label": "Write new file",
+                "detail": "Data file B stores ids 1, 2, and 3. An old reader skips id 3 and keeps working."
+              },
+              {
+                "label": "Time travel",
+                "detail": "A query at snapshot 1 still returns the old rows, because each snapshot keeps its own schema."
+              }
+            ],
+            "staticFrame": "Five steps: metadata v1 with ids 1 and 2, add field id 3 in metadata v2, old file A stays untouched, new file B writes all three ids, snapshot 1 remains readable."
+          },
+          "examples": [
+            {
+              "title": "A safe change in SQL",
+              "lang": "sql",
+              "code": "-- Adding with a default is backward compatible\nALTER TABLE fact_orders ADD COLUMN currency VARCHAR DEFAULT 'EUR';\n-- Dropping or retyping a column needs a migration plan for every reader",
+              "explain": "Adding a column with a default lets old rows resolve a value. Document that default choice in the data contract so readers do not guess.",
+              "output": "Column currency added; existing rows read EUR"
+            },
+            {
+              "title": "Compare two schema versions before release",
+              "lang": "python",
+              "code": "import json\n\nold = json.load(open(\"schemas/order_v1.avsc\"))   # previous writer schema\nnew = json.load(open(\"schemas/order_v2.avsc\"))   # proposed writer schema\nold_fields = {f[\"name\"]: f for f in old[\"fields\"]}\n\nfor field in new[\"fields\"]:\n    if field[\"name\"] not in old_fields and \"default\" not in field:\n        raise SystemExit(f\"not backward compatible: {field['name']} has no default\")\nfor name in old_fields - {f[\"name\"] for f in new[\"fields\"]}:\n    raise SystemExit(f\"field removed: {name} needs a migration plan\")\nprint(\"backward compatible\")",
+              "explain": "A new field needs a default so old data can resolve. Removed fields and changed types need a person to check, because a script cannot judge meaning.",
+              "output": "backward compatible"
+            }
+          ],
+          "terminal": {
+            "welcome": "Check schema compatibility, apply a safe change, and query lineage.",
+            "cwd": {
+              "linux": "~/shopstream",
+              "windows": "C:\\Users\\learner\\shopstream"
+            },
+            "commands": [
+              {
+                "name": "python3 check_compat.py",
+                "description": "Compare an old and a new Avro schema.",
+                "linux": "python3 check_compat.py schemas/order_v1.avsc schemas/order_v2.avsc",
+                "windows": "py check_compat.py schemas/order_v1.avsc schemas/order_v2.avsc",
+                "output": "added field currency (default EUR): backward compatible\nremoved fields: none\nchanged types: none\nresult: BACKWARD compatible"
+              },
+              {
+                "name": "duckdb -c \"ALTER TABLE",
+                "description": "Apply a safe additive change to the table.",
+                "linux": "duckdb warehouse.duckdb -c \"ALTER TABLE fact_orders ADD COLUMN currency VARCHAR DEFAULT 'EUR'\"",
+                "windows": "duckdb warehouse.duckdb -c \"ALTER TABLE fact_orders ADD COLUMN currency VARCHAR DEFAULT 'EUR'\"",
+                "output": "Column currency added with default EUR"
+              },
+              {
+                "name": "python3 lineage.py fact_orders",
+                "description": "List the inputs and downstream outputs of a table.",
+                "linux": "python3 lineage.py fact_orders",
+                "windows": "py lineage.py fact_orders",
+                "output": "fact_orders\n  inputs: raw_orders, stg_orders, dim_customers, dim_products\n  outputs: daily_revenue, customer_lifetime_value, vw_orders_safe"
+              },
+              {
+                "name": "python3 lineage.py --column revenue",
+                "description": "Trace a single column back to its source.",
+                "linux": "python3 lineage.py --column daily_revenue.revenue",
+                "windows": "py lineage.py --column daily_revenue.revenue",
+                "output": "daily_revenue.revenue\n  <- fact_orders.amount\n  <- stg_orders.amount\n  <- raw_orders.amount (source column)"
+              }
+            ]
+          },
+          "useCases": {
+            "good": [
+              "A product team that adds a column to events every week",
+              "One warehouse table read by many dashboards",
+              "Tracing which source columns feed a reported number"
+            ],
+            "avoid": [
+              {
+                "when": "Every change is coordinated in one release with all readers",
+                "instead": "a versioned schema with a written migration",
+                "why": "Formal compatibility rules add process where one team can coordinate directly."
+              },
+              {
+                "when": "You only need a diagram with table names",
+                "instead": "a hand-drawn map kept in the repository",
+                "why": "A lineage system needs setup and upkeep that a small static map does not."
+              }
+            ]
+          },
+          "alternatives": {
+            "baseline": "Field-id based table format (Apache Iceberg 1.12)",
+            "rows": [
+              {
+                "approach": "Schema-on-read CSV with positional columns",
+                "pros": [
+                  "No schema work at all",
+                  "Readable by any tool"
+                ],
+                "cons": [
+                  "A new column shifts positions and breaks readers",
+                  "Types are guessed on every read"
+                ],
+                "performance": "Slow scans, no statistics",
+                "ecosystem": "Every tool",
+                "bestFor": "Throwaway files and quick exports"
+              },
+              {
+                "approach": "Schema registry with Avro or Protobuf",
+                "pros": [
+                  "Explicit compatibility checks before publish",
+                  "Compact binary messages"
+                ],
+                "cons": [
+                  "Needs a registry service",
+                  "Readers must fetch the schema"
+                ],
+                "performance": "Very fast serialization",
+                "ecosystem": "Kafka plus a schema registry",
+                "bestFor": "Event streams shared across teams"
+              },
+              {
+                "approach": "Table format with field ids (Iceberg 1.12)",
+                "pros": [
+                  "Rename and add columns without rewriting files",
+                  "Time travel and snapshots"
+                ],
+                "cons": [
+                  "Extra catalog and metadata layer",
+                  "Small files need maintenance"
+                ],
+                "performance": "Metadata-driven planning and pruning",
+                "ecosystem": "Spark, DuckDB, Trino, warehouses",
+                "bestFor": "Shared analytical tables on object storage"
+              }
+            ]
+          },
+          "references": [
+            {
+              "title": "Apache Iceberg table specification",
+              "url": "https://iceberg.apache.org/spec/",
+              "kind": "spec"
+            },
+            {
+              "title": "Apache Avro documentation",
+              "url": "https://avro.apache.org/docs/",
+              "kind": "official"
+            },
+            {
+              "title": "Protocol Buffers: language guide (proto3)",
+              "url": "https://protobuf.dev/programming-guides/proto3/",
+              "kind": "official"
+            },
+            {
+              "title": "OpenLineage documentation",
+              "url": "https://openlineage.io/docs/",
+              "kind": "official"
+            }
+          ]
+        },
+        {
+          "id": "d5-building-an-elt-engine",
+          "title": "Building a Mini ELT Engine",
+          "plainSummary": "A small ELT engine turns model files into an ordered plan, runs each model, and remembers what already succeeded.",
+          "analogy": "A foreman who reads a recipe, decides the order of jobs, and checks the pantry first. The analogy stops at failure: the foreman must also undo a half-finished job and know what can be skipped.",
+          "estimatedMinutes": 22,
+          "tags": [
+            "engine",
+            "dbt",
+            "internals",
+            "project"
+          ],
+          "explanation": [
+            {
+              "type": "p",
+              "text": "Orchestrators schedule work. A transformation engine such as dbt (version 2.0 is the current line, with a Rust-based runtime) decides how to build tables from SQL refs. Building a tiny version shows how the parts fit together."
+            },
+            {
+              "type": "h",
+              "text": "Four parts of an engine"
+            },
+            {
+              "type": "list",
+              "items": [
+                "Parser: reads model files and finds each ref('model') dependency.",
+                "Planner: builds a DAG from refs and sorts it so every model runs after its inputs.",
+                "Executor: runs each model's SQL against a target and writes the result.",
+                "State store: records a fingerprint of the SQL and its inputs so unchanged models are skipped."
+              ]
+            },
+            {
+              "type": "code",
+              "lang": "python",
+              "caption": "A minimal engine: parse, plan, run on DuckDB",
+              "code": "import pathlib\nimport re\n\nimport duckdb\n\nMODELS = pathlib.Path(\"models\")\ncon = duckdb.connect(\"warehouse.duckdb\")\n\nREF = re.compile(r\"\\{\\{\\s*ref\\('([a-z0-9_]+)'\\)\\s*\\}\\}\")\n\ndef dependencies(sql: str) -> list[str]:\n    # Only the simple ref('name') form is supported in this teaching engine\n    return REF.findall(sql)\n\ndef render(sql: str) -> str:\n    # Turn {{ ref('stg_orders') }} into the table name stg_orders\n    return REF.sub(r\"\\1\", sql)\n\ndef plan(models: dict) -> list[str]:\n    done, order = set(), []\n    while len(order) < len(models):\n        ready = sorted(\n            name for name, (_, deps) in models.items()\n            if name not in done and all(d in done for d in deps)\n        )\n        if not ready:\n            raise SystemExit(\"Dependency cycle or missing ref\")\n        for name in ready:\n            order.append(name)\n            done.add(name)\n    return order\n\nmodels = {}\nfor path in MODELS.glob(\"*.sql\"):\n    sql = path.read_text()\n    models[path.stem] = (sql, dependencies(sql))\n\nfor name in plan(models):\n    sql, _ = models[name]\n    con.sql(f\"CREATE OR REPLACE TABLE {name} AS {render(sql)}\")\n    print(f\"built {name}\")"
+            },
+            {
+              "type": "p",
+              "text": "This engine skips templating details to stay readable. It shows the three decisions every ELT engine makes: what depends on what, which order to run, and what to skip. Real engines add macros, incremental strategies, tests, and adapters for each warehouse. The engine.py commands below refer to the same core wrapped in a small command line tool that also saves the state file."
+            },
+            {
+              "type": "callout",
+              "variant": "info",
+              "text": "Incremental models trade simplicity for cost. An append model adds rows newer than the last run. A merge model upserts on a key. Both need a unique key and a lookback window for late data, and the full refresh path must always remain available."
+            },
+            {
+              "type": "p",
+              "text": "Inspect what the engine will do with `python3 engine.py graph`. Build with `python3 engine.py run`. Run `python3 engine.py run` again to see unchanged models skipped. Force a rebuild with `python3 engine.py run --full`, and check results with `python3 engine.py test`."
+            }
+          ],
+          "diagram": {
+            "engine": "animated-svg",
+            "title": "One engine run: from model files to built tables",
+            "caption": "Parsing and planning are pure functions of the files. Only the changed model runs, inside a transaction, then tests gate the result.",
+            "steps": [
+              {
+                "label": "Parse",
+                "detail": "The engine reads 4 model files and finds 5 refs between them."
+              },
+              {
+                "label": "Plan",
+                "detail": "Topological sort orders them: stg_orders and stg_customers first, then dim_customers, then fact_orders."
+              },
+              {
+                "label": "Fingerprint",
+                "detail": "Each model hashes its SQL plus input fingerprints. Only fact_orders changed since the last run."
+              },
+              {
+                "label": "Execute",
+                "detail": "fact_orders runs inside a transaction and replaces its table atomically."
+              },
+              {
+                "label": "Test and record",
+                "detail": "Data tests pass on the new table, and the new fingerprints are saved for the next run."
+              }
+            ],
+            "staticFrame": "Five steps: parse 4 models, plan topological order, hash finds fact_orders changed, execute in a transaction, tests pass and state is saved."
+          },
+          "examples": [
+            {
+              "title": "An incremental model definition for the engine",
+              "lang": "sql",
+              "code": "{{ config(materialized='incremental', unique_key='order_id') }}\nSELECT order_id, customer_id, amount, updated_at\nFROM {{ ref('stg_orders') }}\n{% if is_incremental() %}\nWHERE updated_at > (\n  SELECT coalesce(max(updated_at), TIMESTAMP '1970-01-01 00:00:00') FROM {{ this }}\n) - INTERVAL '10 minutes'\n{% endif %}",
+              "explain": "The first run builds the full table. Later runs read the maximum timestamp from the table itself and re-read a small overlap. unique_key turns the write into an upsert.",
+              "output": "first run: 1163 rows inserted; second run: 312 rows merged"
+            },
+            {
+              "title": "Skipping unchanged models in dbt v2",
+              "lang": "bash",
+              "code": "dbt build --select state:modified+",
+              "explain": "dbt State compares hashes against a previous manifest and runs only changed models plus their downstream dependents. The same fingerprint idea appears in the mini engine above.",
+              "output": "6 unchanged models skipped, 1 model built, 4 tests passed"
+            }
+          ],
+          "terminal": {
+            "welcome": "Drive the mini engine: inspect the plan, build, rebuild, and test.",
+            "cwd": {
+              "linux": "~/shopstream",
+              "windows": "C:\\Users\\learner\\shopstream"
+            },
+            "commands": [
+              {
+                "name": "python3 engine.py graph",
+                "description": "Parse model files and print the dependency order.",
+                "linux": "python3 engine.py graph",
+                "windows": "py engine.py graph",
+                "output": "stg_customers\nstg_orders -> stg_customers\nboth upstream of dim_customers\ndim_customers -> stg_customers\nfact_orders -> stg_orders, stg_customers, dim_customers"
+              },
+              {
+                "name": "python3 engine.py run",
+                "description": "Build every model whose fingerprint changed.",
+                "linux": "python3 engine.py run",
+                "windows": "py engine.py run",
+                "output": "4 models found, 4 changed, 1 changed since last run\nbuilt stg_orders\nbuilt stg_customers\nbuilt dim_customers\nbuilt fact_orders\nstate saved to .engine_state.json"
+              },
+              {
+                "name": "python3 engine.py run (again)",
+                "description": "Run again with no file changes to see models skipped.",
+                "linux": "python3 engine.py run",
+                "windows": "py engine.py run",
+                "output": "4 models found, 0 changed\nskipped stg_orders\nskipped stg_customers\nskipped dim_customers\nskipped fact_orders"
+              },
+              {
+                "name": "python3 engine.py run --full",
+                "description": "Rebuild everything from scratch.",
+                "linux": "python3 engine.py run --full",
+                "windows": "py engine.py run --full",
+                "output": "full refresh requested\nbuilt stg_orders\nbuilt stg_customers\nbuilt dim_customers\nbuilt fact_orders"
+              },
+              {
+                "name": "python3 engine.py test",
+                "description": "Run data tests against the built tables.",
+                "linux": "python3 engine.py test",
+                "windows": "py engine.py test",
+                "output": "PASS stg_orders.order_id unique\nPASS stg_orders.amount range\nPASS fact_orders.customer_id exists in dim_customers\n3 passed, 0 failed"
+              }
+            ]
+          },
+          "useCases": {
+            "good": [
+              "Understanding dbt or Airflow behaviour while you debug a real pipeline",
+              "A small team that needs repeatable SQL builds without a platform",
+              "Preparing for data platform interviews with concrete knowledge"
+            ],
+            "avoid": [
+              {
+                "when": "Your team already runs dbt or a warehouse-native tool",
+                "instead": "the existing tool with its tests and docs",
+                "why": "A custom engine lacks the ecosystem fixes and testing features of the established one."
+              },
+              {
+                "when": "Pipelines must be scheduled, retried, and monitored",
+                "instead": "an orchestrator plus a transformation tool",
+                "why": "An engine plans transforms. It does not schedule runs or send alerts by itself."
+              }
+            ]
+          },
+          "alternatives": {
+            "baseline": "This mini engine (about 60 lines of Python with DuckDB)",
+            "rows": [
+              {
+                "approach": "Hand-written SQL scripts with a runner",
+                "pros": [
+                  "No framework",
+                  "Every script is visible"
+                ],
+                "cons": [
+                  "Order and skipping are manual",
+                  "No shared test report"
+                ],
+                "performance": "Depends on the runner",
+                "ecosystem": "Python or shell",
+                "bestFor": "A handful of stable queries"
+              },
+              {
+                "approach": "dbt v2 (Rust-based engine)",
+                "pros": [
+                  "Parsing and compile much faster than v1",
+                  "Built-in tests, docs, and state-based skipping"
+                ],
+                "cons": [
+                  "Stricter language than v1",
+                  "Project layout to learn"
+                ],
+                "performance": "Rust runtime with parallel execution",
+                "ecosystem": "Large adapter ecosystem and community",
+                "bestFor": "Most SQL-based teams"
+              },
+              {
+                "approach": "Spark plus a custom scheduler",
+                "pros": [
+                  "Scales to large clusters",
+                  "Full programming model"
+                ],
+                "cons": [
+                  "Cluster to run and tune",
+                  "You build the planning and state layers yourself"
+                ],
+                "performance": "Fast at scale, with shuffle overhead",
+                "ecosystem": "Spark 4.3 and orchestration tools",
+                "bestFor": "Large event pipelines outside a warehouse"
+              }
+            ]
+          },
+          "references": [
+            {
+              "title": "dbt documentation: introduction",
+              "url": "https://docs.getdbt.com/docs/introduction",
+              "kind": "official"
+            },
+            {
+              "title": "dbt documentation: incremental models",
+              "url": "https://docs.getdbt.com/docs/build/incremental-models",
+              "kind": "official"
+            },
+            {
+              "title": "Airflow 3.4: authoring DAGs",
+              "url": "https://airflow.apache.org/docs/apache-airflow/3.4.0/core-concepts/dags.html",
+              "kind": "official"
+            },
+            {
+              "title": "DuckDB documentation: overview",
+              "url": "https://duckdb.org/docs/",
+              "kind": "official"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

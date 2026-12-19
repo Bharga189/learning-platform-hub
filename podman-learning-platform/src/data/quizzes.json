@@ -1,0 +1,458 @@
+{
+  "meta": {
+    "topic": "Podman",
+    "slug": "podman"
+  },
+  "quizzes": [
+    {
+      "id": "q-basic",
+      "tier": "basic",
+      "title": "Basic Tier Check",
+      "moduleIds": [
+        "b1-what-is-podman",
+        "b2-images-and-containers",
+        "b3-volumes-and-networking",
+        "b4-pods-and-compose"
+      ],
+      "questions": [
+        {
+          "id": "qb1",
+          "type": "mcq",
+          "prompt": "What runs between the `podman` CLI and the OCI runtime for each container?",
+          "options": [
+            "A persistent system daemon shared by all containers",
+            "`conmon`, a per-container monitor that owns stdio and records the exit code",
+            "The kernel's container supervisor",
+            "A sidecar container named `infra`"
+          ],
+          "answerIndex": 1,
+          "explanation": "conmon is spawned per container. It stays as the container's parent after the CLI exits, forwards signals, and writes the exit status. There is no shared daemon.",
+          "difficulty": "easy",
+          "tags": [
+            "architecture"
+          ]
+        },
+        {
+          "id": "qb2",
+          "type": "mcq",
+          "prompt": "Which statement about rootless Podman is correct?",
+          "options": [
+            "Container UID 0 maps to an unprivileged host UID through a user namespace",
+            "Rootless containers cannot publish ports",
+            "Rootless mode requires the Docker daemon but not root",
+            "Rootless containers run with real host root but drop capabilities"
+          ],
+          "answerIndex": 0,
+          "explanation": "User namespaces map container root to a subordinate host ID from /etc/subuid. Ports below 1024 need a sysctl tweak, but ports above that are published by a rootless helper.",
+          "difficulty": "easy",
+          "tags": [
+            "rootless"
+          ]
+        },
+        {
+          "id": "qb3",
+          "type": "code-output",
+          "prompt": "You run `podman run --rm -v data:/var/lib/app alpine:3.20` where `data` is a named volume. Where does the data live?",
+          "options": [
+            "In the container's writable layer, removed with --rm",
+            "In a Podman-managed directory that survives the container",
+            "In the current working directory on the host",
+            "In the image layer, shared by every container"
+          ],
+          "answerIndex": 1,
+          "explanation": "A named volume is owned by Podman's storage and outlives the container. The writable layer is discarded by --rm; a bind mount would be needed for a host path.",
+          "difficulty": "easy",
+          "tags": [
+            "volumes"
+          ]
+        },
+        {
+          "id": "qb4",
+          "type": "mcq",
+          "prompt": "Two containers are in the same pod. How do they reach each other?",
+          "options": [
+            "Through published host ports",
+            "By container name over a user-defined network",
+            "Via `localhost` because they share a network namespace",
+            "Only through a mounted Unix socket"
+          ],
+          "answerIndex": 2,
+          "explanation": "Pod containers share network, UTS, and IPC namespaces. They see the same loopback interface, so `localhost:PORT` works without publishing anything.",
+          "difficulty": "medium",
+          "tags": [
+            "pods"
+          ]
+        },
+        {
+          "id": "qb5",
+          "type": "scenario",
+          "prompt": "A rootless container writes to a bind-mounted directory and the files appear on the host owned by a subordinate UID such as 100999. What is the cause?",
+          "options": [
+            "The volume driver is misconfigured",
+            "Container root maps to that subordinate UID, and you did not use `--userns=keep-id`",
+            "SELinux relabeled the files",
+            "The host filesystem does not support containers"
+          ],
+          "answerIndex": 1,
+          "explanation": "Without keep-id, container UID 0 maps to the first subordinate ID. The files are correct for the mapping but awkward for the host user, which is exactly what keep-id fixes.",
+          "difficulty": "medium",
+          "tags": [
+            "rootless",
+            "volumes"
+          ]
+        },
+        {
+          "id": "qb6",
+          "type": "mcq",
+          "prompt": "What is the honest role of `podman generate kube`?",
+          "options": [
+            "It deploys a pod to a Kubernetes cluster",
+            "It exports a local pod as a plain Kubernetes Pod manifest",
+            "It converts Kubernetes Deployments into compose files",
+            "It replaces kubectl for local development"
+          ],
+          "answerIndex": 1,
+          "explanation": "It serialises the local pod spec to YAML that `kubectl apply` or `podman play kube` can consume. It does not contact a cluster or create higher-level objects.",
+          "difficulty": "medium",
+          "tags": [
+            "kubernetes",
+            "pods"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "q-advanced",
+      "tier": "advanced",
+      "title": "Advanced Tier Check",
+      "moduleIds": [
+        "a1-rootless-and-user-namespaces",
+        "a2-systemd-and-quadlet",
+        "a3-builds-and-registries",
+        "a4-security-and-observability"
+      ],
+      "questions": [
+        {
+          "id": "qa1",
+          "type": "mcq",
+          "prompt": "Which file grants a user the subordinate UID range needed for full rootless mappings?",
+          "options": [
+            "/etc/passwd",
+            "/etc/subuid and /etc/subgid",
+            "/etc/containers/registries.conf",
+            "~/.config/containers/auth.json"
+          ],
+          "answerIndex": 1,
+          "explanation": "subuid and subgid define the ranges that newuidmap/newgidmap may map. Without them a user gets only a single-ID mapping, which breaks images expecting multiple UIDs.",
+          "difficulty": "medium",
+          "tags": [
+            "rootless",
+            "userns"
+          ]
+        },
+        {
+          "id": "qa2",
+          "type": "mcq",
+          "prompt": "Where does a rootless Quadlet `.container` file belong?",
+          "options": [
+            "/etc/systemd/system/",
+            "~/.config/containers/systemd/",
+            "/usr/share/containers/",
+            "/etc/containers/registries.conf.d/"
+          ],
+          "answerIndex": 1,
+          "explanation": "Rootless Quadlet units live under ~/.config/containers/systemd/ and are turned into user units by the generator. Rootful ones go in /etc/containers/systemd/.",
+          "difficulty": "medium",
+          "tags": [
+            "quadlet",
+            "systemd"
+          ]
+        },
+        {
+          "id": "qa3",
+          "type": "code-output",
+          "prompt": "A rootless Quadlet service stops when the user logs out. Which command fixes it?",
+          "options": [
+            "systemctl --user enable notes.service",
+            "loginctl enable-linger $USER",
+            "podman generate systemd --new",
+            "systemctl daemon-reexec"
+          ],
+          "answerIndex": 1,
+          "explanation": "Lingering keeps the user's systemd manager running without a session. Quadlet units are generated, so `systemctl enable` is not the mechanism and may not even find the unit.",
+          "difficulty": "medium",
+          "tags": [
+            "systemd",
+            "quadlet"
+          ]
+        },
+        {
+          "id": "qa4",
+          "type": "mcq",
+          "prompt": "Why put dependency installation before `COPY . .` in a Containerfile?",
+          "options": [
+            "It makes the image smaller",
+            "It preserves the dependency layer cache when only source files change",
+            "It is required for multi-stage builds",
+            "It prevents the build from running as root"
+          ],
+          "answerIndex": 1,
+          "explanation": "Layer caching keys on the instruction and its inputs. Copying source last means an edit invalidates only the cheap final layers, not the expensive install.",
+          "difficulty": "medium",
+          "tags": [
+            "build",
+            "caching"
+          ]
+        },
+        {
+          "id": "qa5",
+          "type": "scenario",
+          "prompt": "You need to pass a database password to a container without it appearing in `podman inspect` or the process environment. What do you use?",
+          "options": [
+            "`-e DB_PASSWORD=...`",
+            "`--env-file` with mode 0600",
+            "`podman secret create` and `--secret`",
+            "Baking it into the image with a build arg"
+          ],
+          "answerIndex": 2,
+          "explanation": "Secrets are mounted as files under /run/secrets and are not part of the container's environment. Build args are recorded in image history; env vars leak through inspect and /proc.",
+          "difficulty": "medium",
+          "tags": [
+            "secrets",
+            "security"
+          ]
+        },
+        {
+          "id": "qa6",
+          "type": "mcq",
+          "prompt": "Which combination actually hardens a container against escape?",
+          "options": [
+            "`--privileged` plus a read-only root",
+            "`--cap-drop=ALL`, `no-new-privileges`, and a non-root user",
+            "`--network host` plus a seccomp profile",
+            "Running as root but with `--memory 256m`"
+          ],
+          "answerIndex": 1,
+          "explanation": "Dropping capabilities removes the primitives, no-new-privileges blocks setuid regaining them, and a non-root user removes the target. Privileged disables the other controls rather than adding safety.",
+          "difficulty": "medium",
+          "tags": [
+            "security",
+            "capabilities"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "q-deep",
+      "tier": "deep",
+      "title": "Deep Tier Check",
+      "moduleIds": [
+        "d1-oci-runtime-and-conmon",
+        "d2-rootless-networking-internals",
+        "d3-podman-api-and-socket",
+        "d4-troubleshooting-and-debugging"
+      ],
+      "questions": [
+        {
+          "id": "qd1",
+          "type": "mcq",
+          "prompt": "After `crun` execs the container entrypoint and exits, who is the container process's parent?",
+          "options": [
+            "The `podman run` process",
+            "PID 1 of the host",
+            "`conmon`",
+            "The OCI runtime, which stays resident"
+          ],
+          "answerIndex": 2,
+          "explanation": "conmon is the stable parent for the container's lifetime. That is why the CLI can exit while the container keeps running, and why conmon can reap the exit status.",
+          "difficulty": "hard",
+          "tags": [
+            "conmon",
+            "internals"
+          ]
+        },
+        {
+          "id": "qd2",
+          "type": "mcq",
+          "prompt": "What does `netavark` do that the OCI runtime does not?",
+          "options": [
+            "It clones the user namespace",
+            "It creates veth pairs, bridges, firewall rules, and per-network DNS",
+            "It execs the entrypoint",
+            "It applies seccomp filters"
+          ],
+          "answerIndex": 1,
+          "explanation": "The runtime sets up namespaces and mounts; netavark configures the network after the namespace exists. aardvark-dns provides name resolution for containers on that network.",
+          "difficulty": "hard",
+          "tags": [
+            "networking",
+            "netavark"
+          ]
+        },
+        {
+          "id": "qd3",
+          "type": "code-output",
+          "prompt": "A container exits with status 137 and an empty log. What should you check first?",
+          "options": [
+            "The entrypoint path",
+            "`State.OOMKilled` and the cgroup memory limit",
+            "Whether the image has a shell",
+            "The registry credentials"
+          ],
+          "answerIndex": 1,
+          "explanation": "137 means SIGKILL, and the OOM killer is the usual cause. An empty log fits a process killed before it could flush output; the memory limit is the first check, not the entrypoint.",
+          "difficulty": "medium",
+          "tags": [
+            "troubleshooting",
+            "cgroups"
+          ]
+        },
+        {
+          "id": "qd4",
+          "type": "mcq",
+          "prompt": "Why does a bind mount fail with permission denied on an SELinux host even though the file mode is 0644?",
+          "options": [
+            "The container user namespace blocks all reads",
+            "The file's SELinux type is not accessible to the container domain; `:z` or `:Z` relabels it",
+            "Podman cannot read ext4 filesystems",
+            "The volume must be named instead of bind-mounted"
+          ],
+          "answerIndex": 1,
+          "explanation": "SELinux checks the label, not the mode bits. Relabeling with :z (shared) or :Z (private) gives the container domain access without disabling SELinux.",
+          "difficulty": "medium",
+          "tags": [
+            "selinux",
+            "troubleshooting"
+          ]
+        },
+        {
+          "id": "qd5",
+          "type": "scenario",
+          "prompt": "An existing Docker SDK client must keep working against Podman. What is the correct approach?",
+          "options": [
+            "Point it at the libpod API path",
+            "Run `podman system service` and point the client at the Docker-compatible socket",
+            "Use `podman generate kube` to emulate the API",
+            "Compile Podman with the Docker daemon enabled"
+          ],
+          "answerIndex": 1,
+          "explanation": "The compatibility socket serves the Docker API schema. The libpod API has different paths and models. Podman remains daemonless; `system service` is an on-demand foreground process.",
+          "difficulty": "hard",
+          "tags": [
+            "api",
+            "compatibility"
+          ]
+        },
+        {
+          "id": "qd6",
+          "type": "mcq",
+          "prompt": "Rootless container DNS between two containers on a user-defined network is handled by which component?",
+          "options": [
+            "systemd-resolved",
+            "aardvark-dns",
+            "dnsmasq inside each container",
+            "The host's /etc/hosts"
+          ],
+          "answerIndex": 1,
+          "explanation": "aardvark-dns runs per network and answers names for attached containers. The host resolver is not consulted for those names, and /etc/hosts is not shared.",
+          "difficulty": "medium",
+          "tags": [
+            "dns",
+            "networking"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "q-kubernetes",
+      "tier": "kubernetes",
+      "title": "Kubernetes Track Check",
+      "moduleIds": [
+        "k1-podman-to-kubernetes-yaml",
+        "k2-kind-clusters-on-podman",
+        "k3-deploying-workloads-to-kind",
+        "k4-hybrid-debugging-and-ci"
+      ],
+      "questions": [
+        {
+          "id": "qk1",
+          "type": "mcq",
+          "prompt": "Which command writes a Kubernetes Pod manifest for a pod that is already running under Podman?",
+          "options": [
+            "`podman kube play web -f web.yaml`",
+            "`podman kube generate web -f web.yaml`",
+            "`podman generate deployment web`",
+            "`kubectl create pod --from-podman web`"
+          ],
+          "answerIndex": 1,
+          "explanation": "`podman kube generate` serialises a live pod or container into YAML. `kube play` consumes such a file; there is no `generate deployment` or `--from-podman` command."
+        },
+        {
+          "id": "qk2",
+          "type": "mcq",
+          "prompt": "Which object does `podman kube play` **not** implement?",
+          "options": [
+            "Deployment",
+            "Job",
+            "Service",
+            "DaemonSet"
+          ],
+          "answerIndex": 2,
+          "explanation": "kube play handles Pod, Deployment, PVC, ConfigMap, Secret, DaemonSet, and Job. Service, Ingress, and NetworkPolicy are ignored, so a manifest that relies on a Service must be tested on a real cluster."
+        },
+        {
+          "id": "qk3",
+          "type": "scenario",
+          "prompt": "You build `localhost/app:1.0.0` with Podman, apply a manifest to kind, and every pod shows `ErrImagePull`. What is the most likely cause?",
+          "options": [
+            "The cluster needs the image pushed to Docker Hub first",
+            "The node's containerd store does not contain the image, so the tag cannot be resolved",
+            "kind cannot run images built by Podman",
+            "The Deployment is missing a Service"
+          ],
+          "answerIndex": 1,
+          "explanation": "Host and node image stores are separate. `podman save` plus `kind load image-archive` imports the tag into each node's containerd, so kubelet can resolve it without a registry."
+        },
+        {
+          "id": "qk4",
+          "type": "mcq",
+          "prompt": "What does a rootless kind cluster on Podman require from the host?",
+          "options": [
+            "cgroup v1 and Docker installed alongside Podman",
+            "cgroup v2 with systemd delegation for the user session",
+            "A rootful Podman socket",
+            "Kubernetes 1.30+ and a registry"
+          ],
+          "answerIndex": 1,
+          "explanation": "Rootless node containers need cgroup v2 and delegation so kubelet can manage cgroups. Without it the node container runs but never becomes Ready."
+        },
+        {
+          "id": "qk5",
+          "type": "mcq",
+          "prompt": "`podman kube generate` produced a manifest. Which Kubernetes object should you add if the workload needs replicas and self-healing?",
+          "options": [
+            "A Service of type LoadBalancer",
+            "A Deployment that wraps the generated container spec",
+            "A second Pod with the same name",
+            "A ConfigMap containing the Pod spec"
+          ],
+          "answerIndex": 1,
+          "explanation": "The generator emits a bare Pod. A Deployment supplies replicas, a selector, and a pod template, so a failed pod is replaced and the spec can roll out."
+        },
+        {
+          "id": "qk6",
+          "type": "scenario",
+          "prompt": "`curl notesd:8080` works when the manifest runs under `podman kube play`, but the same manifest in kind cannot reach the container by name. What is missing?",
+          "options": [
+            "An `imagePullPolicy: Always` setting",
+            "A Service that selects the pod labels",
+            "A `hostNetwork: true` entry",
+            "A PersistentVolumeClaim for the container filesystem"
+          ],
+          "answerIndex": 1,
+          "explanation": "Podman's network provides DNS aliases for container names; Kubernetes resolves Service names through CoreDNS. Without a Service with a matching selector, the name has no address — and an empty endpoint slice usually confirms it."
+        }
+      ]
+    }
+  ]
+}
