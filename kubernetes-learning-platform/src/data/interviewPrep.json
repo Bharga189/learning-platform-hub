@@ -1,0 +1,417 @@
+{
+  "meta": {
+    "topic": "Kubernetes",
+    "slug": "kubernetes"
+  },
+  "levels": [
+    {
+      "id": "junior",
+      "title": "Junior",
+      "summary": "What a 0-2 year candidate is expected to know cold: objects, kubectl, and the basic deploy loop.",
+      "qa": [
+        {
+          "q": "What is a Pod?",
+          "a": "A Pod is the smallest unit Kubernetes runs. It holds one or more containers that share one IP address and can share volumes. Pods are disposable and are replaced under a random name, so you rarely create them directly.",
+          "tags": [
+            "pods"
+          ]
+        },
+        {
+          "q": "What is the difference between a Deployment and a ReplicaSet?",
+          "a": "A ReplicaSet keeps a fixed number of identical Pods running. A Deployment manages ReplicaSets and adds rolling updates and rollback. You declare a Deployment; it creates the ReplicaSet for the current template.",
+          "tags": [
+            "workloads"
+          ]
+        },
+        {
+          "q": "Why does a Service exist?",
+          "a": "Pod IP addresses change when Pods restart. A Service gives a stable virtual IP and DNS name in front of a group of Pods selected by labels, and it only sends traffic to Pods that are ready.",
+          "tags": [
+            "services"
+          ]
+        },
+        {
+          "q": "Compare ClusterIP, NodePort, and LoadBalancer Services.",
+          "a": "ClusterIP is reachable only inside the cluster and is the default. NodePort opens the same high port (30000-32767) on every node. LoadBalancer asks the cloud for an external load balancer that forwards to the Service.",
+          "tags": [
+            "services"
+          ]
+        },
+        {
+          "q": "What is the difference between a ConfigMap and a Secret?",
+          "a": "A ConfigMap holds non-private settings as key-value pairs or files. A Secret holds private values and stores them base64-encoded. Base64 is not encryption, so protect Secrets with RBAC and etcd encryption.",
+          "tags": [
+            "config"
+          ]
+        },
+        {
+          "q": "Readiness probe versus liveness probe?",
+          "a": "Readiness decides whether the Pod receives traffic. A failing Pod stays running but leaves the Service endpoints. Liveness restarts a stuck container. A liveness probe should check the process itself, not slow external dependencies.",
+          "tags": [
+            "probes"
+          ]
+        },
+        {
+          "q": "How do you read the logs of a container that just crashed and restarted?",
+          "a": "Run `kubectl logs <pod> --previous`, or `kubectl logs deployment/<name> --previous`. Plain `kubectl logs` shows only the current container instance.",
+          "tags": [
+            "kubectl"
+          ]
+        },
+        {
+          "q": "You delete a Pod that belongs to a Deployment. What happens?",
+          "a": "The Deployment's ReplicaSet sees that fewer than the desired number of Pods exist and creates a new one with a new name and IP. The count returns to the replica value.",
+          "tags": [
+            "workloads"
+          ]
+        },
+        {
+          "q": "What is a Namespace for?",
+          "a": "A Namespace groups objects and scopes names, RBAC, and resource quotas. Names must be unique inside a namespace, not across the cluster. Short DNS names only resolve inside the same namespace.",
+          "tags": [
+            "namespaces"
+          ]
+        },
+        {
+          "q": "What is the difference between a patch upgrade and a minor upgrade?",
+          "a": "A patch upgrade changes the third number, as in 1.36.4 to 1.36.9, and carries bug and security fixes. A minor upgrade changes the second number, as in 1.36 to 1.37, adds features, and can remove deprecated APIs. Kubernetes keeps patch support for the three most recent minor releases.",
+          "tags": [
+            "upgrades"
+          ]
+        }
+      ],
+      "challenges": [
+        {
+          "title": "Write a Deployment and Service for nginx",
+          "statement": "Write a Deployment named `web` with 3 replicas of `nginx:1.28`, a readiness probe on `/` port 80, and requests of 50m CPU and 64Mi memory. Add a ClusterIP Service named `web` on port 80. State how you verify it works.",
+          "hints": [
+            "Use `apps/v1` and `v1`.",
+            "The Service selector must match the Pod template labels.",
+            "Verify with `kubectl get endpointslices` and `kubectl port-forward`."
+          ],
+          "solution": "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: web\nspec:\n  replicas: 3\n  selector:\n    matchLabels:\n      app: web\n  template:\n    metadata:\n      labels:\n        app: web\n    spec:\n      containers:\n        - name: nginx\n          image: nginx:1.28\n          ports:\n            - containerPort: 80\n          resources:\n            requests:\n              cpu: 50m\n              memory: 64Mi\n          readinessProbe:\n            httpGet:\n              path: /\n              port: 80\n            periodSeconds: 5\n---\napiVersion: v1\nkind: Service\nmetadata:\n  name: web\nspec:\n  selector:\n    app: web\n  ports:\n    - port: 80\n      targetPort: 80\n# Verify:\n# kubectl apply -f web.yaml\n# kubectl get pods -l app=web\n# kubectl get endpointslices -l kubernetes.io/service-name=web",
+          "lang": "yaml",
+          "complexity": "Time O(1) to apply; space O(1) in object count: one Deployment, one Service, and three Pods."
+        },
+        {
+          "title": "Find why a Service returns connection refused",
+          "statement": "`kubectl get pods -l app=api` shows two Running Pods with labels `app=api,tier=backend`. The Service has selector `app: api` and `targetPort: 8080`. `curl http://api` from a test Pod gets connection refused. `kubectl get endpointslices -l kubernetes.io/service-name=api` lists both Pod IPs on port 8080. List the next three checks in order.",
+          "hints": [
+            "Endpoints exist, so the selector is fine.",
+            "The container port may differ from targetPort.",
+            "Check the process listening inside the container."
+          ],
+          "solution": "1. Confirm the application listens on 8080 in the container: `kubectl exec -it <pod> -- ss -tulpn` or read its startup log. A container listening on 80 causes connection refused on 8080.\n2. Check the containerPort and the Service targetPort. If the app listens on 3000, set `targetPort: 3000`.\n3. Check that the test Pod and the endpoints are in the same namespace and that no NetworkPolicy denies traffic. A NetworkPolicy drop looks like a timeout, not a refused connection, so it is lower on the list here.",
+          "lang": "text",
+          "complexity": "Time O(1) checks for one Service; space O(1). Each check reads a fixed number of objects."
+        }
+      ],
+      "systemDesign": [
+        {
+          "prompt": "Design the Kubernetes layout for a small shop with a web front end, an API, and a database on one cluster.",
+          "talkingPoints": [
+            "Separate namespaces for dev and prod, or one namespace per app with quotas.",
+            "Deployments plus Services for web and API; a StatefulSet with a PVC or a managed database outside the cluster.",
+            "ConfigMaps for settings and a Secret for credentials; one ServiceAccount per app.",
+            "Ingress or Gateway for one public entry with TLS; probes and requests on every workload."
+          ]
+        },
+        {
+          "prompt": "A teammate wants to run a one-off CSV import as a Deployment. How do you design it instead?",
+          "talkingPoints": [
+            "Use a Job with `restartPolicy: OnFailure` and `backoffLimit`, not a Deployment.",
+            "Mount the CSV from a ConfigMap or a volume; set a memory request that fits the file.",
+            "If it must run on a schedule, wrap the Job in a CronJob.",
+            "Check completion with `kubectl wait --for=condition=complete job/import`."
+          ]
+        }
+      ],
+      "redFlags": [
+        "Says a Pod is the same as a container, then cannot explain shared network or restarts",
+        "Cannot say what happens to endpoints when a readiness probe fails",
+        "Creates Secrets with plain passwords in a committed YAML file and thinks base64 protects them"
+      ],
+      "proTips": [
+        "Interviewers listen for the label-to-selector link. Say it out loud when you draw a Service and a Deployment.",
+        "Learn five diagnostic commands cold: get, describe, logs --previous, get events, and exec. Many junior interviews are a debugging story."
+      ]
+    },
+    {
+      "id": "mid",
+      "title": "Mid",
+      "summary": "What a 2-5 year candidate is expected to run in production: scheduling, security, rollouts, and troubleshooting.",
+      "qa": [
+        {
+          "q": "Explain resource requests, limits, and QoS classes.",
+          "a": "Requests reserve capacity for the scheduler and set the guarantee. Limits cap use at runtime. CPU over the limit is throttled; memory over the limit is killed with OOMKilled. BestEffort has neither, Burstable has requests not equal to limits, and Guaranteed has requests equal to limits on every container.",
+          "tags": [
+            "resources"
+          ]
+        },
+        {
+          "q": "How does the scheduler pick a node?",
+          "a": "It runs filter plugins to remove nodes that do not fit, for example insufficient CPU, taints without toleration, or failed affinity. Then score plugins rank the rest, for example by spreading load. The highest score wins, and binding writes `spec.nodeName`.",
+          "tags": [
+            "scheduling"
+          ]
+        },
+        {
+          "q": "What is a PodDisruptionBudget and when do you need one?",
+          "a": "A PDB limits how many Pods of a selector may be unavailable during a voluntary disruption such as `kubectl drain` or a node upgrade. Set `minAvailable` or `maxUnavailable`. It does not protect against node crashes or bad rollouts.",
+          "tags": [
+            "availability"
+          ]
+        },
+        {
+          "q": "Ingress versus Gateway API?",
+          "a": "Ingress is one object with controller-specific annotations and is tied to a single controller. Gateway API splits GatewayClass, Gateway, and HTTPRoute, so platform and app teams own different objects and routes are portable across controllers. ingress-nginx was announced for retirement, which pushes new work to Gateway API.",
+          "tags": [
+            "networking"
+          ]
+        },
+        {
+          "q": "How does a Pod get permission to call the API server?",
+          "a": "Through a ServiceAccount. The kubelet projects a short-lived, audience-bound token into the Pod, and RBAC bindings grant verbs on resources. Set `automountServiceAccountToken: false` when the app does not call the API, and grant the smallest Role in the Pod's own namespace.",
+          "tags": [
+            "rbac"
+          ]
+        },
+        {
+          "q": "How does a NetworkPolicy work, and when does it not work?",
+          "a": "A policy selects Pods and allows traffic by direction, source or destination selectors, and ports. Once a Pod is selected for a direction, traffic in that direction is denied unless allowed. The CNI must enforce policy; Calico and Cilium do, Flannel does not.",
+          "tags": [
+            "network-policy"
+          ]
+        },
+        {
+          "q": "What do maxSurge and maxUnavailable control, and how do you roll back?",
+          "a": "They set how many extra or missing Pods a rolling update may have. `kubectl rollout status` follows progress and `kubectl rollout undo` returns to the previous ReplicaSet, or `--to-revision` picks one. Undo does not fix a bad ConfigMap or database migration.",
+          "tags": [
+            "delivery"
+          ]
+        },
+        {
+          "q": "When would you use Helm, and when Kustomize?",
+          "a": "Use Helm when you distribute a reusable package with many parameters and want release revisions. Use Kustomize for plain YAML with small per-environment patches, because it is built into kubectl and renders no template logic. Many teams use Kustomize to patch a Helm-rendered base, or pick one and standardize.",
+          "tags": [
+            "delivery"
+          ]
+        },
+        {
+          "q": "Walk through diagnosing CrashLoopBackOff.",
+          "a": "Run `kubectl describe pod` and read Last State and Events, then `kubectl logs <pod> --previous` for the app error. Common causes are a wrong command, a failing config or Secret mount, a missing dependency at startup, or OOMKilled from a low memory limit (exit 137). Fix the cause; deleting the Pod only repeats it.",
+          "tags": [
+            "troubleshooting"
+          ]
+        },
+        {
+          "q": "Which component is upgraded first in a Kubernetes cluster, and why?",
+          "a": "kube-apiserver goes first. Other components must never be newer than the API server they talk to. kube-controller-manager and kube-scheduler follow and may lag by one minor version. Kubelets follow node by node after a drain. They may lag by up to three minor versions but must never lead.",
+          "tags": [
+            "upgrades"
+          ]
+        },
+        {
+          "q": "How do you prepare for a minor cluster upgrade?",
+          "a": "Read the release notes and the Deprecated API Migration Guide for the target version. Check the apiserver_requested_deprecated_apis metric for live callers. Run kubeadm upgrade plan, take an etcd snapshot and copy it off the cluster, and confirm replica counts and PodDisruptionBudgets allow drains. Upgrade one minor version at a time, and test the same steps in staging first.",
+          "tags": [
+            "upgrades"
+          ]
+        }
+      ],
+      "challenges": [
+        {
+          "title": "Write default-deny NetworkPolicies for a three-tier app",
+          "statement": "Namespace `shop` runs `web`, `api`, and `db` (port 5432). Only `web` should accept traffic from the Gateway namespace's Pods labelled `app: gateway`. `web` may call `api` on 8080. `api` may call `db` on 5432. `api` also needs DNS to `kube-system`. Write the policies that enforce this.",
+          "hints": [
+            "Start with default-deny for both Ingress and Egress in the namespace.",
+            "DNS egress needs UDP and TCP on port 53 to kube-system Pods.",
+            "A podSelector with a namespaceSelector in the same `from` item means AND; separate items mean OR."
+          ],
+          "solution": "apiVersion: networking.k8s.io/v1\nkind: NetworkPolicy\nmetadata:\n  name: default-deny\n  namespace: shop\nspec:\n  podSelector: {}\n  policyTypes: [\"Ingress\", \"Egress\"]\n---\napiVersion: networking.k8s.io/v1\nkind: NetworkPolicy\nmetadata:\n  name: allow-dns\n  namespace: shop\nspec:\n  podSelector: {}\n  policyTypes: [\"Egress\"]\n  egress:\n    - to:\n        - namespaceSelector:\n            matchLabels:\n              kubernetes.io/metadata.name: kube-system\n      ports:\n        - protocol: UDP\n          port: 53\n        - protocol: TCP\n          port: 53\n---\napiVersion: networking.k8s.io/v1\nkind: NetworkPolicy\nmetadata:\n  name: web\n  namespace: shop\nspec:\n  podSelector:\n    matchLabels:\n      app: web\n  policyTypes: [\"Ingress\", \"Egress\"]\n  ingress:\n    - from:\n        - namespaceSelector:\n            matchLabels:\n              kubernetes.io/metadata.name: gateway\n          podSelector:\n            matchLabels:\n              app: gateway\n      ports:\n        - protocol: TCP\n          port: 8080\n  egress:\n    - to:\n        - podSelector:\n            matchLabels:\n              app: api\n      ports:\n        - protocol: TCP\n          port: 8080\n---\napiVersion: networking.k8s.io/v1\nkind: NetworkPolicy\nmetadata:\n  name: api\n  namespace: shop\nspec:\n  podSelector:\n    matchLabels:\n      app: api\n  policyTypes: [\"Ingress\", \"Egress\"]\n  ingress:\n    - from:\n        - podSelector:\n            matchLabels:\n              app: web\n      ports:\n        - protocol: TCP\n          port: 8080\n  egress:\n    - to:\n        - podSelector:\n            matchLabels:\n              app: db\n      ports:\n        - protocol: TCP\n          port: 5432\n---\napiVersion: networking.k8s.io/v1\nkind: NetworkPolicy\nmetadata:\n  name: db\n  namespace: shop\nspec:\n  podSelector:\n    matchLabels:\n      app: db\n  policyTypes: [\"Ingress\"]\n  ingress:\n    - from:\n        - podSelector:\n            matchLabels:\n              app: api\n      ports:\n        - protocol: TCP\n          port: 5432",
+          "lang": "yaml",
+          "complexity": "Time O(1) to apply and O(P) rule evaluations per packet where P is the number of policies selecting a Pod; space O(1) objects, five policies for three tiers."
+        },
+        {
+          "title": "Add an autoscaling/v2 HPA with safe scale-down",
+          "statement": "Write an HPA for Deployment `api` that keeps CPU at 60% of requests, runs between 2 and 10 replicas, scales up quickly, and waits 300 seconds before scaling down.",
+          "hints": [
+            "Use `autoscaling/v2`.",
+            "Set `scaleUp` and `scaleDown` under `behavior`.",
+            "The Deployment needs CPU requests for CPU utilization to work."
+          ],
+          "solution": "apiVersion: autoscaling/v2\nkind: HorizontalPodAutoscaler\nmetadata:\n  name: api\n  namespace: shop\nspec:\n  scaleTargetRef:\n    apiVersion: apps/v1\n    kind: Deployment\n    name: api\n  minReplicas: 2\n  maxReplicas: 10\n  metrics:\n    - type: Resource\n      resource:\n        name: cpu\n        target:\n          type: Utilization\n          averageUtilization: 60\n  behavior:\n    scaleUp:\n      stabilizationWindowSeconds: 0\n      policies:\n        - type: Percent\n          value: 100\n          periodSeconds: 30\n    scaleDown:\n      stabilizationWindowSeconds: 300\n      policies:\n        - type: Percent\n          value: 50\n          periodSeconds: 60\n# The HPA controller needs metrics-server or a custom metrics adapter.\n# CPU utilization is a percentage of the sum of container CPU requests.",
+          "lang": "yaml",
+          "complexity": "Time O(1) per reconcile (the controller polls every 15 seconds by default); space O(1) extra objects. Scale-up capacity depends on scheduler headroom."
+        }
+      ],
+      "systemDesign": [
+        {
+          "prompt": "Design a shared cluster for six product teams.",
+          "talkingPoints": [
+            "One namespace per team, plus a platform namespace; RBAC RoleBindings scoped to each namespace.",
+            "ResourceQuota and LimitRange per namespace to stop one team from starving others.",
+            "Default-deny NetworkPolicy and restricted Pod Security in every team namespace.",
+            "Gateway API with a platform-owned Gateway and team-owned HTTPRoutes; admission policies for required labels and registries.",
+            "Cost and usage visibility per namespace with labels and Prometheus queries."
+          ]
+        },
+        {
+          "prompt": "Design a zero-downtime release pipeline for a stateless API.",
+          "talkingPoints": [
+            "Build, scan, and tag an immutable image; update the tag in a Git overlay or chart values.",
+            "GitOps controller applies the change; RollingUpdate with maxUnavailable 0 and readiness probes plus minReadySeconds.",
+            "PodDisruptionBudget and multiple replicas spread across nodes or zones.",
+            "Database changes stay backward compatible across one release so old and new Pods can run at once.",
+            "Automatic rollback on failed analysis or on a failed rollout deadline; alerts on error rate and latency."
+          ]
+        }
+      ],
+      "redFlags": [
+        "Sets memory limits without ever looking at real usage, then blames Kubernetes for OOMKilled",
+        "Grants cluster-admin to every ServiceAccount because RBAC is annoying",
+        "Writes NetworkPolicies on a Flannel cluster and claims the app is isolated"
+      ],
+      "proTips": [
+        "Bring one debugging story with numbers: what you saw in events, what you checked, what the cause was. Interviewers trust specifics more than definitions.",
+        "Know the difference between a rollout that stalls and a rollback. Saying that undo does not revert a database migration shows production judgment."
+      ]
+    },
+    {
+      "id": "senior",
+      "title": "Senior",
+      "summary": "What a 5+ year candidate is expected to explain: control-plane internals, failure modes at scale, and platform design.",
+      "qa": [
+        {
+          "q": "How would you design etcd for high availability, and how do you recover it?",
+          "a": "Use three or five members on separate fast disks in separate failure zones. A three-member cluster needs two for quorum, so one may fail. Take scheduled snapshots with `etcdctl snapshot save`, copy them off the machine, and test restore on a spare node. Monitor leader changes, database size, and fsync latency; slow disks cause lost quorum.",
+          "tags": [
+            "etcd"
+          ]
+        },
+        {
+          "q": "Walk through an API server write from authentication to etcd.",
+          "a": "Authentication maps the credential to a user and groups. Authorization runs authorizers such as RBAC and Node. Mutating admission applies defaults and webhook changes, then the object is validated. Validating admission runs schemas, CEL ValidatingAdmissionPolicy rules, and webhooks. The object is written to etcd, a new resourceVersion is assigned, and watch events fan out through the watch cache.",
+          "tags": [
+            "apiserver"
+          ]
+        },
+        {
+          "q": "Why do controllers use informers, and why does reconcile get called again without a new event?",
+          "a": "An informer keeps a local cache in sync with LIST and WATCH, so the controller avoids repeated API calls. A work queue deduplicates keys and retries with backoff. Resyncs and retries re-enqueue the same key. Controllers are level-triggered: they compare desired and actual state, so a missed event is repaired by the next reconcile.",
+          "tags": [
+            "controllers"
+          ]
+        },
+        {
+          "q": "Explain how a packet reaches a Pod through a Service, and when kube-proxy stops scaling.",
+          "a": "The client resolves the Service name to the virtual IP. On the node, kube-proxy iptables rules in KUBE-SERVICES jump to KUBE-SVC-* and then KUBE-SEP-*, which DNATs to a ready Pod IP, while conntrack holds the mapping for the reply. iptables rule count grows with Services and endpoints, so updates get slow in large clusters. IPVS or eBPF kube-proxy replacement (for example Cilium) scales better.",
+          "tags": [
+            "networking"
+          ]
+        },
+        {
+          "q": "What does the kubelet ask the runtime to do, and how are memory and CPU limits enforced?",
+          "a": "The kubelet creates a Pod sandbox (pause container) through CRI, asks the CNI to wire its network, then starts app containers through CRI with mounts and env vars. cgroups v2 under kubepods.slice enforces limits using memory.max and cpu.max. Crossing memory.max triggers the OOM killer (exit 137); crossing cpu.max only throttles the process.",
+          "tags": [
+            "kubelet"
+          ]
+        },
+        {
+          "q": "What are the risks of admission webhooks, and what do CEL admission policies replace?",
+          "a": "A webhook is an extra service in the write path. With `failurePolicy: Fail`, its outage blocks matching writes, and a webhook that matches its own namespace can deadlock recovery. Keep timeouts short, scope with namespaceSelector, and avoid matching kube-system. ValidatingAdmissionPolicy uses CEL inside the API server, has no network hop, and replaces many simple validating webhooks.",
+          "tags": [
+            "admission"
+          ]
+        },
+        {
+          "q": "Describe a safe Kubernetes version upgrade.",
+          "a": "Check the skew policy: kubelet may not be newer than the API server, and the API server may be at most one minor version ahead of kubelets. Upgrade the control plane one minor at a time, then kubelets node by node after draining with PodDisruptionBudgets respected, then switch deprecated APIs before removal. Keep etcd backups and verify workloads with deprecated API usage first.",
+          "tags": [
+            "upgrades"
+          ]
+        },
+        {
+          "q": "Every Pod in the cluster suddenly fails DNS lookups. How do you debug it?",
+          "a": "Check CoreDNS Pods and their logs, then the kube-dns Service and EndpointSlice. Confirm NetworkPolicy egress to kube-system port 53 and that the Pod resolv.conf points at the DNS Service IP. For intermittent failures, suspect conntrack races with UDP DNS, high ndots:5 amplification, or CoreDNS CPU limits. NodeLocal DNSCache and TCP fallback reduce the problem.",
+          "tags": [
+            "dns"
+          ]
+        },
+        {
+          "q": "How do HA API servers narrow the allowed versions of the other components?",
+          "a": "In an HA cluster the newest and oldest kube-apiserver instances may be at most one minor version apart. No component may be newer than any API server it can reach. With API servers at 1.37 and 1.36, kube-controller-manager and kube-scheduler are supported at 1.36 only if they reach both, and kubelets are supported at 1.36, 1.35, and 1.34. Finish upgrading all API servers before moving the other control-plane components up.",
+          "tags": [
+            "upgrades",
+            "high-availability"
+          ]
+        },
+        {
+          "q": "Can you roll back a Kubernetes upgrade? What does recovery really look like?",
+          "a": "There is no supported downgrade. kubeadm cannot downgrade, kubelet minor downgrades are not supported, and etcd or API storage may already be in the new format. Recovery means restoring the pre-upgrade etcd snapshot and reinstalling the old control-plane binaries, which loses changes made after the snapshot. Managed providers usually do not roll the control plane back either, so high-risk upgrades should use a blue-green cluster or a canary node pool.",
+          "tags": [
+            "upgrades",
+            "recovery"
+          ]
+        }
+      ],
+      "challenges": [
+        {
+          "title": "Design the reconcile loop for a BackupSchedule operator",
+          "statement": "You are writing a CRD `BackupSchedule` with fields `schedule` (cron) and `targetNamespace`. Describe the objects you create, how you make reconcile idempotent, how you clean up on delete, and what status you report. You may use pseudo-code or Go.",
+          "hints": [
+            "Create one CronJob owned by the BackupSchedule.",
+            "Use a finalizer if you need to delete external snapshots.",
+            "Report conditions and observedGeneration."
+          ],
+          "solution": "Objects: one `batch/v1` CronJob named `<name>-backup` in the operator's namespace, owned through `SetControllerReference`, so deleting the BackupSchedule garbage-collects the CronJob.\n\nReconcile steps:\n1. Get the BackupSchedule. If NotFound, return; children are already gone.\n2. If `DeletionTimestamp` is set and the finalizer `shop.example.org/backup-cleanup` is present, delete any external snapshot records, then remove the finalizer and update. Requeue on error.\n3. If no finalizer and the object is live, add it and update.\n4. Build the desired CronJob from spec. Get the existing one.\n   - NotFound: create it, then patch status.\n   - Found and spec differs (compare the rendered job template, not the whole object, because the controller sets some defaults): update the fields you own.\n   - Found and equal: no write. This keeps reconcile idempotent and avoids hot loops.\n5. Read the CronJob's status (lastScheduleTime, lastSuccessfulTime). Patch the BackupSchedule /status with conditions and set `observedGeneration` to `metadata.generation`.\n\nPseudo-code:\n```go\nfunc (r *BackupReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {\n    var bs shopv1.BackupSchedule\n    if err := r.Get(ctx, req.NamespacedName, &bs); err != nil {\n        return ctrl.Result{}, client.IgnoreNotFound(err)\n    }\n    if !bs.DeletionTimestamp.IsZero() {\n        if controllerutil.ContainsFinalizer(&bs, finalizer) {\n            if err := r.cleanupExternal(ctx, &bs); err != nil {\n                return ctrl.Result{}, err\n            }\n            controllerutil.RemoveFinalizer(&bs, finalizer)\n            return ctrl.Result{}, r.Update(ctx, &bs)\n        }\n        return ctrl.Result{}, nil\n    }\n    if !controllerutil.ContainsFinalizer(&bs, finalizer) {\n        controllerutil.AddFinalizer(&bs, finalizer)\n        return ctrl.Result{}, r.Update(ctx, &bs)\n    }\n    desired := buildCronJob(&bs)\n    var live batchv1.CronJob\n    err := r.Get(ctx, types.NamespacedName{Name: desired.Name, Namespace: desired.Namespace}, &live)\n    switch {\n    case apierrors.IsNotFound(err):\n        if err := controllerutil.SetControllerReference(&bs, desired, r.Scheme); err != nil {\n            return ctrl.Result{}, err\n        }\n        if err := r.Create(ctx, desired); err != nil {\n            return ctrl.Result{}, err\n        }\n    case err != nil:\n        return ctrl.Result{}, err\n    default:\n        if !metav1.IsControlledBy(&live, &bs) {\n            return ctrl.Result{}, fmt.Errorf(\"cronjob %s is not owned by this BackupSchedule\", live.Name)\n        }\n        if !cronJobMatches(&live, desired) {\n            desired.ResourceVersion = live.ResourceVersion // optimistic concurrency\n            if err := r.Update(ctx, desired); err != nil {\n                return ctrl.Result{}, err // conflict retries via queue\n            }\n        }\n    }\n    return ctrl.Result{}, r.patchStatus(ctx, &bs, &live)\n}\n```\n\nWatch CronJobs with `Owns(&batchv1.CronJob{})` so status updates trigger reconcile. Requeue with a short delay after a schedule time passes if the CronJob has not reported yet. Keep reconcile idempotent: rerunning it with no change writes nothing except an unchanged status patch.",
+          "lang": "go",
+          "complexity": "Time O(1) API calls per reconcile for one CronJob (one GET plus at most one write); space O(1) objects per BackupSchedule. Under many objects, API server and work queue throughput are the limit."
+        },
+        {
+          "title": "Diagnose intermittent 5-second API timeouts at scale",
+          "statement": "An app calls `http://orders.shop` from Pods. Under load, about 1% of requests fail after 5 seconds, mostly at startup. CoreDNS shows normal CPU. Describe the likely cause and the fix.",
+          "hints": [
+            "Look at the Pod's resolv.conf and ndots setting.",
+            "A short name like `orders` triggers several search-domain queries.",
+            "Maybe some responses came from the 5-second UDP DNS timeout and then retried on TCP."
+          ],
+          "solution": "Likely cause: the default `ndots:5` in the Pod's resolv.conf. A name like `orders` has fewer than five dots, so glibc tries it with each search domain before the bare name. Under load, UDP DNS conntrack races can drop a response, and the resolver waits 5 seconds before retrying over TCP. The same applies to in-cluster names written as short names.\n\nFixes, in order of impact:\n1. Use fully qualified names with a trailing dot, or at least `orders.shop.svc.cluster.local`, so no search domains are needed.\n2. Set `dnsConfig.options` with `ndots:2` for apps that mostly use cluster names, or use `dnsPolicy: None` with explicit nameservers.\n3. Install NodeLocal DNSCache on each node so Pods cache DNS locally.\n4. Check `nf_conntrack_udp_timeout` and conntrack table pressure; keep CoreDNS on dedicated nodes with enough CPU and no low CPU limit.\n5. Verify NetworkPolicy allows UDP 53 and CoreDNS logs have no SERVFAIL bursts.",
+          "lang": "text",
+          "complexity": "Time: removes one 5-second timeout per affected lookup; space O(1) extra config per Pod, plus about 100Mi memory per node for NodeLocal DNSCache."
+        }
+      ],
+      "systemDesign": [
+        {
+          "prompt": "Design a highly available control plane for a production cluster.",
+          "talkingPoints": [
+            "Three control-plane nodes, each with etcd, API server, scheduler, and controller-manager (stacked etcd), or three dedicated etcd members with five control-plane nodes.",
+            "A load balancer in front of the API server with a stable VIP and health checks on port 6443.",
+            "Leader election through Lease objects; kubelets and controllers point at the VIP.",
+            "Automated etcd snapshots copied off-cluster, with a tested restore runbook.",
+            "Certificate rotation, audit log collection, and alerts on etcd fsync latency and quorum loss."
+          ]
+        },
+        {
+          "prompt": "Design cluster networking for 200 nodes and 30,000 Pods.",
+          "talkingPoints": [
+            "Pick a CNI with scale data: Calico with BGP or Cilium with eBPF; decide overlay versus native routing based on the underlay network.",
+            "Size Pod and Service CIDRs without overlap with the corporate or VPC network; plan IPAM blocks per node.",
+            "Replace iptables kube-proxy at this scale with IPVS or eBPF; watch conntrack and NAT table growth.",
+            "Run NodeLocal DNSCache plus a highly available CoreDNS deployment, and monitor DNS latency.",
+            "Enforce NetworkPolicy by default and plan egress control for internet access through a proxy or NAT gateway."
+          ]
+        }
+      ],
+      "redFlags": [
+        "Treats etcd like a normal backup target and has never restored a snapshot",
+        "Says iptables mode is fine at any scale without mentioning update cost or conntrack",
+        "Writes a webhook with failurePolicy Fail and a namespaceSelector that matches everything"
+      ],
+      "proTips": [
+        "Senior interviews reward failure stories with a timeline and a root cause. Name the metric or event that told you the answer.",
+        "Know the two or three places where Kubernetes is not self-healing: a stalled rollout does not undo itself, a PDB does not stop crashes, and a CRD does not add any behavior."
+      ]
+    }
+  ]
+}

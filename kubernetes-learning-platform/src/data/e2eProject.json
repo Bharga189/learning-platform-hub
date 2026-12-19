@@ -1,0 +1,762 @@
+{
+  "meta": {
+    "topic": "Kubernetes",
+    "slug": "kubernetes",
+    "title": "Capstone: KubeShop, a full shop stack on a local kind cluster"
+  },
+  "overview": "KubeShop runs on a local kind cluster and covers all three tiers. You create a three-node kind cluster with fixed ports, install metrics-server, cert-manager, and the Gateway API with NGINX Gateway Fabric, then deploy PostgreSQL (StatefulSet with a PVC), a Go API built and loaded into kind, and an nginx web front end. The Gateway routes / to the web Pods and /api to the API, with a self-signed TLS certificate. HPA, a PodDisruptionBudget, default-deny NetworkPolicies, RBAC, and a pg_dump CronJob make it production-shaped. Kustomize overlays and a GitHub Actions workflow close the loop. Everything runs on one laptop with Docker.",
+  "architecture": {
+    "engine": "animated-svg",
+    "title": "KubeShop on kind",
+    "caption": "Traffic enters through kind port 8080 to the NGINX Gateway, which routes to the web and api Services. The api Pod talks to PostgreSQL over a headless Service.",
+    "steps": [
+      {
+        "label": "Browser on host",
+        "detail": "The browser calls http://shop.local:8080 with a --resolve record pointing at 127.0.0.1, or 127.0.0.1:8080 with a Host header."
+      },
+      {
+        "label": "kind port map",
+        "detail": "Docker maps host port 8080 to container port 31437 on the control-plane node. That NodePort belongs to the gateway-nginx Service."
+      },
+      {
+        "label": "NGINX Gateway",
+        "detail": "The Gateway in namespace nginx-gateway has listeners on 80 and 8443. It terminates TLS with the shop-tls Secret and reads the shop HTTPRoute."
+      },
+      {
+        "label": "HTTPRoute split",
+        "detail": "PathPrefix /api goes to Service api:8080. Everything else goes to Service web:8080."
+      },
+      {
+        "label": "Pods",
+        "detail": "api Pods (Go, read-only root, non-root) connect to Service postgres:5432, a headless Service for StatefulSet shop-db-0. web Pods serve index.html from a mounted ConfigMap."
+      },
+      {
+        "label": "Storage and jobs",
+        "detail": "Each API Pod has a tmp emptyDir. PostgreSQL writes to a PVC from kind's local-path StorageClass. A nightly CronJob runs pg_dump to a backup PVC."
+      }
+    ],
+    "staticFrame": "Host browser to kind NodePort to Gateway to HTTPRoute to web and api Services; api Service to PostgreSQL StatefulSet with PVC; backup CronJob writing to backup PVC."
+  },
+  "prerequisites": [
+    "Docker Desktop running with at least 6 GB of memory free",
+    "kubectl, kind, Helm 3, and Go-docker build access (only Docker is used to build the API image)",
+    "curl for the test requests (curl.exe on Windows)",
+    "The open policy on port 8080 and 8443 is free on the host"
+  ],
+  "steps": [
+    {
+      "n": 1,
+      "title": "Create the project folders and the kind cluster with add-ons",
+      "explain": "The cluster definition maps host ports 8080 and 8443 to NodePorts 31437 and 30478 on the control-plane node. Those NodePorts are later bound to the Gateway Service. The add-ons are metrics-server (for HPA and kubectl top), the Gateway API CRDs, NGINX Gateway Fabric, and cert-manager. The NodePort values in the Helm flags must match containerPort in cluster-config.yaml and listenerPort in the Gateway listeners.",
+      "commands": [
+        {
+          "label": "Create the project folders on Linux",
+          "linux": "mkdir -p ~/k8s-lab/kubeshop/{api,web,base,overlays/dev,overlays/prod,.github/workflows} && cd ~/k8s-lab/kubeshop",
+          "windows": "@('api','web','base','overlays\\dev','overlays\\prod','.github\\workflows') | ForEach-Object { New-Item -ItemType Directory -Force (Join-Path 'kubeshop' $_) | Out-Null }; Set-Location ~\\k8s-lab\\kubeshop",
+          "output": "Folder tree created: api, web, base, overlays/dev, overlays/prod, .github/workflows."
+        },
+        {
+          "label": "Create the cluster",
+          "linux": "kind create cluster --name k8s-shop --config cluster-config.yaml",
+          "windows": "kind create cluster --name k8s-shop --config cluster-config.yaml",
+          "output": "Creating cluster \"k8s-shop\" ...\n ✓ Ensuring node image (kindest/node) 🖼\n ✓ Preparing nodes 📦\n ✓ Writing configuration 📜\n ✓ Starting control-plane 🕹\n ✓ Installing CNI 🔌\n ✓ Installing StorageClass 💾\nSet kubectl context to \"kind-k8s-shop\"\nHave a Kubernetes cluster running!"
+        },
+        {
+          "label": "Install metrics-server",
+          "linux": "kubectl apply -f https://github.com/kubernetes-sigs/metrics-server/releases/latest/download/components.yaml\nkubectl patch deployment metrics-server -n kube-system --type=json -p='[{\"op\":\"add\",\"path\":\"/spec/template/spec/containers/0/args/-\",\"value\":\"--kubelet-insecure-tls\"}]'",
+          "windows": "kubectl apply -f https://github.com/kubernetes-sigs/metrics-server/releases/latest/download/components.yaml\nkubectl patch deployment metrics-server -n kube-system --type=json -p='[{\"op\":\"add\",\"path\":\"/spec/template/spec/containers/0/args/-\",\"value\":\"--kubelet-insecure-tls\"}]'",
+          "output": "serviceaccount/metrics-server created\ndeployment.apps/metrics-server created\ndeployment.apps/metrics-server patched",
+          "note": "kind kubelets use self-signed certificates, so metrics-server needs --kubelet-insecure-tls."
+        },
+        {
+          "label": "Install the Gateway API CRDs and NGINX Gateway Fabric",
+          "linux": "kubectl kustomize \"https://github.com/nginx/nginx-gateway-fabric/config/crd/gateway-api/standard\" | kubectl apply -f -\nhelm install ngf oci://ghcr.io/nginx/charts/nginx-gateway-fabric --create-namespace -n nginx-gateway --set nginx.service.type=NodePort --set-json 'nginx.service.nodePorts=[{\"port\":31437,\"listenerPort\":80},{\"port\":30478,\"listenerPort\":8443}]'",
+          "windows": "kubectl kustomize \"https://github.com/nginx/nginx-gateway-fabric/config/crd/gateway-api/standard\" | kubectl apply -f -\nhelm install ngf oci://ghcr.io/nginx/charts/nginx-gateway-fabric --create-namespace -n nginx-gateway --set nginx.service.type=NodePort --set-json 'nginx.service.nodePorts=[{\"port\":31437,\"listenerPort\":80},{\"port\":30478,\"listenerPort\":8443}]'",
+          "output": "customresourcedefinition.apiextensions.k8s.io/gatewayclasses.gateway.networking.k8s.io created\ncustomresourcedefinition.apiextensions.k8s.io/gateways.gateway.networking.k8s.io created\ncustomresourcedefinition.apiextensions.k8s.io/httproutes.gateway.networking.k8s.io created\nNAME: ngf\nNAMESPACE: nginx-gateway\nSTATUS: deployed\nREVISION: 1"
+        },
+        {
+          "label": "Install cert-manager and wait for it",
+          "linux": "kubectl apply -f https://github.com/cert-manager/cert-manager/releases/latest/download/cert-manager.yaml\nkubectl wait --for=condition=Available deployment --all -n cert-manager --timeout=180s",
+          "windows": "kubectl apply -f https://github.com/cert-manager/cert-manager/releases/latest/download/cert-manager.yaml\nkubectl wait --for=condition=Available deployment --all -n cert-manager --timeout=180s",
+          "output": "namespace/cert-manager created\ndeployment.apps/cert-manager started\ndeployment.apps/cert-manager-cainjector condition met\ndeployment.apps/cert-manager-webhook condition met"
+        }
+      ],
+      "files": [
+        {
+          "path": "cluster-config.yaml",
+          "lang": "yaml",
+          "code": "apiVersion: kind.x-k8s.io/v1alpha4\nkind: Cluster\nname: k8s-shop\nnodes:\n  - role: control-plane\n    extraPortMappings:\n      - containerPort: 31437   # NodePort bound to Gateway listener 80\n        hostPort: 8080\n        protocol: TCP\n      - containerPort: 30478   # NodePort bound to Gateway listener 8443\n        hostPort: 8443\n        protocol: TCP\n"
+        },
+        {
+          "path": ".gitignore",
+          "lang": "text",
+          "code": "# Never commit credentials or local dumps\n*.env\n*.key\n*.pem\nbackup/\n"
+        }
+      ],
+      "terminal": {
+        "welcome": "Step 1: these commands are simulated. The cluster commands are the real ones from the step text.",
+        "cwd": {
+          "linux": "~/k8s-lab/kubeshop",
+          "windows": "C:\\Users\\learner\\k8s-lab\\kubeshop"
+        },
+        "commands": [
+          {
+            "name": "kind create cluster",
+            "description": "Create the k8s-shop cluster from cluster-config.yaml.",
+            "linux": "kind create cluster --name k8s-shop --config cluster-config.yaml",
+            "windows": "kind create cluster --name k8s-shop --config cluster-config.yaml",
+            "output": "Creating cluster \"k8s-shop\" ...\n ✓ Ensuring node image (kindest/node) 🖼\n ✓ Preparing nodes 📦\nSet kubectl context to \"kind-k8s-shop\"\nHave a Kubernetes cluster running!"
+          },
+          {
+            "name": "kubectl get nodes",
+            "description": "Confirm the node is Ready.",
+            "linux": "kubectl get nodes",
+            "windows": "kubectl get nodes",
+            "output": "NAME                    STATUS   ROLES           AGE   VERSION\nk8s-shop-control-plane  Ready    control-plane   38s   v1.34.1"
+          },
+          {
+            "name": "helm list",
+            "description": "Confirm the NGINX Gateway Fabric release is deployed.",
+            "linux": "helm list -n nginx-gateway",
+            "windows": "helm list -n nginx-gateway",
+            "output": "NAME   NAMESPACE        REVISION   UPDATED                                 STATUS     CHART                             APP VERSION\nngf    nginx-gateway    1          Sat Dec 19 09:40:12 2026                deployed   nginx-gateway-fabric-2.9.2       2.9.2"
+          },
+          {
+            "name": "kubectl get crds",
+            "description": "Check that the Gateway API and cert-manager CRDs exist.",
+            "linux": "kubectl get crds",
+            "windows": "kubectl get crds",
+            "output": "NAME                                  CREATED AT\ngatewayclasses.gateway.networking.k8s.io   2026-12-19T09:38:50Z\ngateways.gateway.networking.k8s.io         2026-12-19T09:38:50Z\nhttproutes.gateway.networking.k8s.io       2026-12-19T09:38:50Z\ncertificates.cert-manager.io               2026-12-19T09:40:31Z\nissuers.cert-manager.io                    2026-12-19T09:40:31Z"
+          },
+          {
+            "name": "kubectl get pods -n nginx-gateway",
+            "description": "Check the Gateway controller is running.",
+            "linux": "kubectl get pods -n nginx-gateway",
+            "windows": "kubectl get pods -n nginx-gateway",
+            "output": "NAME                                     READY   STATUS    RESTARTS   AGE\nngf-nginx-gateway-fabric-5c8d7b9f4-x2lqp 1/1     Running   0          74s"
+          }
+        ]
+      }
+    },
+    {
+      "n": 2,
+      "title": "Create the namespace, settings, and PostgreSQL",
+      "explain": "The shop namespace holds a ResourceQuota and a LimitRange so the whole project fits a laptop. The ConfigMap app-config carries non-private settings, and the Secret db-creds carries the database user and password. PostgreSQL runs as a one-replica StatefulSet with a 1Gi PersistentVolumeClaim created from volumeClaimTemplates. Its init script runs once on first start from /docker-entrypoint-initdb.d. The headless Service gives the database the stable name postgres.",
+      "commands": [
+        {
+          "label": "Apply the namespace, quota, and settings",
+          "linux": "kubectl apply -f base/00-namespace.yaml -f base/10-config.yaml",
+          "windows": "kubectl apply -f base/00-namespace.yaml -f base/10-config.yaml",
+          "output": "namespace/shop created\nresourcequota/shop-quota created\nlimitrange/shop-limits created\nconfigmap/app-config created\nsecret/db-creds created"
+        },
+        {
+          "label": "Apply PostgreSQL and wait",
+          "linux": "kubectl apply -f base/20-postgres.yaml\nkubectl rollout status statefulset/shop-db -n shop --timeout=180s",
+          "windows": "kubectl apply -f base/20-postgres.yaml\nkubectl rollout status statefulset/shop-db -n shop --timeout=180s",
+          "output": "service/postgres created\nstatefulset.apps/shop-db created\nWaiting for 1 pods to be ready...\npartitioned roll out complete: 1 new pods have been updated..."
+        },
+        {
+          "label": "Check the Pod and the volume",
+          "linux": "kubectl get pods,pvc -n shop -l app=postgres",
+          "windows": "kubectl get pods,pvc -n shop -l app=postgres",
+          "output": "NAME            READY   STATUS    RESTARTS   AGE\npod/shop-db-0   1/1     Running   0          52s\nNAME                                  STATUS   VOLUME                                     CAPACITY   ACCESS MODES   STORAGECLASS   AGE\npersistentvolumeclaim/data-shop-db-0  Bound    pvc-5d8a2e7c-0b1a-4c62-9a11-0d1f5a3d2b10   1Gi        RWO            standard       52s"
+        }
+      ],
+      "files": [
+        {
+          "path": "base/00-namespace.yaml",
+          "lang": "yaml",
+          "code": "apiVersion: v1\nkind: Namespace\nmetadata:\n  name: shop\n  labels:\n    pod-security.kubernetes.io/enforce: restricted\n    pod-security.kubernetes.io/enforce-version: latest\n---\napiVersion: v1\nkind: ResourceQuota\nmetadata:\n  name: shop-quota\n  namespace: shop\nspec:\n  hard:\n    requests.cpu: \"1\"\n    requests.memory: 1Gi\n    limits.cpu: \"2\"\n    limits.memory: 2Gi\n    pods: \"12\"\n---\napiVersion: v1\nkind: LimitRange\nmetadata:\n  name: shop-limits\n  namespace: shop\nspec:\n  limits:\n    - type: Container\n      defaultRequest:\n        cpu: 50m\n        memory: 64Mi\n      default:\n        memory: 256Mi\n"
+        },
+        {
+          "path": "base/10-config.yaml",
+          "lang": "yaml",
+          "code": "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: app-config\n  namespace: shop\ndata:\n  APP_ENV: development\n  LOG_LEVEL: info\n  DB_HOST: postgres\n  DB_PORT: \"5432\"\n  DB_NAME: shop\n---\napiVersion: v1\nkind: Secret\nmetadata:\n  name: db-creds\n  namespace: shop\ntype: Opaque\nstringData:\n  # Lab value only. In production, sync this from an external secret store.\n  POSTGRES_USER: app\n  POSTGRES_PASSWORD: lab-only-change-me\n  DB_USER: app\n  DB_PASSWORD: lab-only-change-me\n---\napiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: db-init\n  namespace: shop\ndata:\n  init.sql: |\n    CREATE TABLE IF NOT EXISTS items (\n      id serial PRIMARY KEY,\n      name text NOT NULL CHECK (length(name) BETWEEN 1 AND 80),\n      created_at timestamptz NOT NULL DEFAULT now()\n    );\n    INSERT INTO items (name) VALUES ('First item'), ('Second item');\n"
+        },
+        {
+          "path": "base/20-postgres.yaml",
+          "lang": "yaml",
+          "code": "apiVersion: v1\nkind: Service\nmetadata:\n  name: postgres\n  namespace: shop\nspec:\n  clusterIP: None          # headless: DNS returns the StatefulSet Pod name\n  selector:\n    app: postgres\n  ports:\n    - name: pg\n      port: 5432\n      targetPort: 5432\n---\napiVersion: apps/v1\nkind: StatefulSet\nmetadata:\n  name: shop-db\n  namespace: shop\nspec:\n  serviceName: postgres\n  replicas: 1\n  selector:\n    matchLabels:\n      app: postgres\n  template:\n    metadata:\n      labels:\n        app: postgres\n    spec:\n      automountServiceAccountToken: false\n      securityContext:\n        runAsNonRoot: true\n        runAsUser: 999\n        runAsGroup: 999\n        fsGroup: 999\n        seccompProfile:\n          type: RuntimeDefault\n      containers:\n        - name: postgres\n          image: postgres:17-alpine\n          ports:\n            - containerPort: 5432\n              name: pg\n          envFrom:\n            - secretRef:\n                name: db-creds       # supplies POSTGRES_USER and POSTGRES_PASSWORD\n          env:\n            - name: POSTGRES_DB\n              value: shop\n            - name: PGDATA\n              value: /var/lib/postgresql/data/pgdata\n          resources:\n            requests:\n              cpu: 100m\n              memory: 256Mi\n            limits:\n              cpu: 500m\n              memory: 512Mi\n          startupProbe:\n            exec:\n              command: [\"pg_isready\", \"-U\", \"app\", \"-d\", \"shop\"]\n            periodSeconds: 3\n            failureThreshold: 30\n          readinessProbe:\n            exec:\n              command: [\"pg_isready\", \"-U\", \"app\", \"-d\", \"shop\"]\n            periodSeconds: 5\n          livenessProbe:\n            exec:\n              command: [\"pg_isready\", \"-U\", \"app\", \"-d\", \"shop\"]\n            periodSeconds: 15\n          securityContext:\n            allowPrivilegeEscalation: false\n            readOnlyRootFilesystem: false   # the entrypoint writes config in /var/run/postgresql\n            capabilities:\n              drop: [\"ALL\"]\n          volumeMounts:\n            - name: data\n              mountPath: /var/lib/postgresql/data\n            - name: init\n              mountPath: /docker-entrypoint-initdb.d\n              readOnly: true\n      volumes:\n        - name: init\n          configMap:\n            name: db-init\n  volumeClaimTemplates:\n    - metadata:\n        name: data\n      spec:\n        accessModes: [\"ReadWriteOnce\"]\n        resources:\n          requests:\n            storage: 1Gi"
+        }
+      ],
+      "terminal": {
+        "welcome": "Step 2: simulated apply and checks for the namespace and database.",
+        "cwd": {
+          "linux": "~/k8s-lab/kubeshop",
+          "windows": "C:\\Users\\learner\\k8s-lab\\kubeshop"
+        },
+        "commands": [
+          {
+            "name": "kubectl apply namespace",
+            "description": "Create the shop namespace with quota, limits, ConfigMap, and Secret.",
+            "linux": "kubectl apply -f base/00-namespace.yaml -f base/10-config.yaml",
+            "windows": "kubectl apply -f base/00-namespace.yaml -f base/10-config.yaml",
+            "output": "namespace/shop created\nresourcequota/shop-quota created\nlimitrange/shop-limits created\nconfigmap/app-config created\nsecret/db-creds created"
+          },
+          {
+            "name": "kubectl apply postgres",
+            "description": "Create the headless Service and the PostgreSQL StatefulSet.",
+            "linux": "kubectl apply -f base/20-postgres.yaml",
+            "windows": "kubectl apply -f base/20-postgres.yaml",
+            "output": "service/postgres created\nstatefulset.apps/shop-db created"
+          },
+          {
+            "name": "kubectl rollout status statefulset",
+            "description": "Wait for PostgreSQL to become ready.",
+            "linux": "kubectl rollout status statefulset/shop-db -n shop --timeout=180s",
+            "windows": "kubectl rollout status statefulset/shop-db -n shop --timeout=180s",
+            "output": "Waiting for 1 pods to be ready...\npartitioned roll out complete: 1 new pods have been updated..."
+          },
+          {
+            "name": "kubectl get pods -n shop",
+            "description": "List Pods in the shop namespace.",
+            "linux": "kubectl get pods -n shop",
+            "windows": "kubectl get pods -n shop",
+            "output": "NAME            READY   STATUS    RESTARTS   AGE\nshop-db-0       1/1     Running   0          55s"
+          },
+          {
+            "name": "kubectl describe quota",
+            "description": "Show how much of the namespace quota is used.",
+            "linux": "kubectl describe quota shop-quota -n shop",
+            "windows": "kubectl describe quota shop-quota -n shop",
+            "output": "Name:            shop-quota\nNamespace:       shop\nResource         Used   Hard\n--------         ----   ----\nlimits.cpu       500m   2\nlimits.memory    512Mi  2Gi\npods             1      12\nrequests.cpu     100m   1\nrequests.memory  256Mi  1Gi"
+          }
+        ]
+      }
+    },
+    {
+      "n": 3,
+      "title": "Build the API image and deploy the API",
+      "explain": "The API is a small Go service that stores items in PostgreSQL. It reads settings from environment variables filled by the ConfigMap and Secret. The container runs as a non-root user on a distroless image with a read-only root filesystem; only /tmp is writable. The readiness probe checks the database, so a Pod leaves Service endpoints while the database is down, and the liveness probe checks only the process. kind load docker-image copies the image into the cluster without a registry.",
+      "commands": [
+        {
+          "label": "Build and load the image",
+          "linux": "docker build -t shop-api:1.0.0 ./api\nkind load docker-image shop-api:1.0.0 --name k8s-shop",
+          "windows": "docker build -t shop-api:1.0.0 ./api\nkind load docker-image shop-api:1.0.0 --name k8s-shop",
+          "output": "[+] Building 18.4s (14/14) FINISHED\n => [build 1/5] FROM docker.io/library/golang:1.24-alpine\n => [build 5/5] RUN CGO_ENABLED=0 go build -trimpath -ldflags=\"-s -w\" -o /out/shop-api .\n => exporting to image\nImage loaded to kind cluster \"k8s-shop\"."
+        },
+        {
+          "label": "Deploy the API and wait",
+          "linux": "kubectl apply -f base/30-api.yaml\nkubectl rollout status deployment/api -n shop --timeout=180s",
+          "windows": "kubectl apply -f base/30-api.yaml\nkubectl rollout status deployment/api -n shop --timeout=180s",
+          "output": "serviceaccount/api created\nservice/api created\ndeployment.apps/api created\ndeployment \"api\" successfully rolled out"
+        },
+        {
+          "label": "Check readiness and logs",
+          "linux": "kubectl get pods -n shop -l app=api\nkubectl logs deployment/api -n shop --tail=5",
+          "windows": "kubectl get pods -n shop -l app=api\nkubectl logs deployment/api -n shop --tail=5",
+          "output": "NAME                   READY   STATUS    RESTARTS   AGE\napi-6b7c9d8f5-4x2lm    1/1     Running   0          46s\napi-6b7c9d8f5-9k4pz    1/1     Running   0          46s\n2026-12-19T09:52:01Z GET /healthz 200 0.2ms\n2026-12-19T09:52:06Z GET /readyz 200 1.1ms\n2026-12-19T09:52:11Z GET /readyz 200 0.9ms"
+        }
+      ],
+      "files": [
+        {
+          "path": "api/go.mod",
+          "lang": "text",
+          "code": "module example.org/shop/api\n\ngo 1.24\n\nrequire github.com/jackc/pgx/v5 v5.7.2\n"
+        },
+        {
+          "path": "api/main.go",
+          "lang": "go",
+          "code": "package main\n\nimport (\n\t\"context\"\n\t\"database/sql\"\n\t\"encoding/json\"\n\t\"errors\"\n\t\"fmt\"\n\t\"log\"\n\t\"net/http\"\n\t\"net/url\"\n\t\"os\"\n\t\"os/signal\"\n\t\"strings\"\n\t\"syscall\"\n\t\"time\"\n\n\t_ \"github.com/jackc/pgx/v5/stdlib\"\n)\n\ntype item struct {\n\tID        int       `json:\"id\"`\n\tName      string    `json:\"name\"`\n\tCreatedAt time.Time `json:\"createdAt\"`\n}\n\nfunc main() {\n\tport := getenv(\"PORT\", \"8080\")\n\n\t// Build the connection string from separate env vars so the password comes from a Secret only.\n\tdsn := fmt.Sprintf(\"postgres://%s:%s@%s:%s/%s?sslmode=disable\",\n\t\turl.QueryEscape(getenv(\"DB_USER\", \"app\")),\n\t\turl.QueryEscape(os.Getenv(\"DB_PASSWORD\")),\n\t\tgetenv(\"DB_HOST\", \"postgres\"),\n\t\tgetenv(\"DB_PORT\", \"5432\"),\n\t\tgetenv(\"DB_NAME\", \"shop\"),\n\t)\n\n\tdb, err := sql.Open(\"pgx\", dsn)\n\tif err != nil {\n\t\tlog.Fatalf(\"open database: %v\", err)\n\t}\n\tdefer db.Close()\n\tdb.SetMaxOpenConns(10)\n\tdb.SetConnMaxLifetime(5 * time.Minute)\n\n\t// The API may start before PostgreSQL is ready, so retry for up to 60 seconds.\n\tdeadline := time.Now().Add(60 * time.Second)\n\tfor {\n\t\tctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)\n\t\terr = db.PingContext(ctx)\n\t\tcancel()\n\t\tif err == nil {\n\t\t\tbreak\n\t\t}\n\t\tif time.Now().After(deadline) {\n\t\t\tlog.Fatalf(\"database not reachable: %v\", err)\n\t\t}\n\t\tlog.Printf(\"waiting for database: %v\", err)\n\t\ttime.Sleep(2 * time.Second)\n\t}\n\n\tif err := migrate(db); err != nil {\n\t\tlog.Fatalf(\"migrate: %v\", err)\n\t}\n\n\tmux := http.NewServeMux()\n\n\t// Liveness: the process is alive. Never depends on the database.\n\tmux.HandleFunc(\"GET /healthz\", func(w http.ResponseWriter, r *http.Request) {\n\t\tw.WriteHeader(http.StatusOK)\n\t\t_, _ = w.Write([]byte(\"ok\\n\"))\n\t})\n\n\t// Readiness: the Pod can serve queries only when the database answers.\n\tmux.HandleFunc(\"GET /readyz\", func(w http.ResponseWriter, r *http.Request) {\n\t\tctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)\n\t\tdefer cancel()\n\t\tif err := db.PingContext(ctx); err != nil {\n\t\t\thttp.Error(w, \"database not ready\", http.StatusServiceUnavailable)\n\t\t\treturn\n\t\t}\n\t\tw.WriteHeader(http.StatusOK)\n\t\t_, _ = w.Write([]byte(\"ready\\n\"))\n\t})\n\n\tmux.HandleFunc(\"GET /api/items\", func(w http.ResponseWriter, r *http.Request) {\n\t\trows, err := db.QueryContext(r.Context(), \"SELECT id, name, created_at FROM items ORDER BY id DESC LIMIT 50\")\n\t\tif err != nil {\n\t\t\thttp.Error(w, \"query failed\", http.StatusInternalServerError)\n\t\t\tlog.Printf(\"query items: %v\", err)\n\t\t\treturn\n\t\t}\n\t\tdefer rows.Close()\n\n\t\titems := make([]item, 0, 16)\n\t\tfor rows.Next() {\n\t\t\tvar it item\n\t\t\tif err := rows.Scan(&it.ID, &it.Name, &it.CreatedAt); err != nil {\n\t\t\t\thttp.Error(w, \"scan failed\", http.StatusInternalServerError)\n\t\t\t\treturn\n\t\t\t}\n\t\t\titems = append(items, it)\n\t\t}\n\t\twriteJSON(w, http.StatusOK, items)\n\t})\n\n\tmux.HandleFunc(\"POST /api/items\", func(w http.ResponseWriter, r *http.Request) {\n\t\tvar in struct {\n\t\t\tName string `json:\"name\"`\n\t\t}\n\t\tif err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&in); err != nil {\n\t\t\thttp.Error(w, \"invalid JSON body\", http.StatusBadRequest)\n\t\t\treturn\n\t\t}\n\t\tname := strings.TrimSpace(in.Name)\n\t\tif name == \"\" || len(name) > 80 {\n\t\t\thttp.Error(w, \"name must be 1 to 80 characters\", http.StatusBadRequest)\n\t\t\treturn\n\t\t}\n\n\t\tvar it item\n\t\terr := db.QueryRowContext(r.Context(),\n\t\t\t\"INSERT INTO items (name) VALUES ($1) RETURNING id, name, created_at\", name,\n\t\t).Scan(&it.ID, &it.Name, &it.CreatedAt)\n\t\tif err != nil {\n\t\t\thttp.Error(w, \"insert failed\", http.StatusInternalServerError)\n\t\t\tlog.Printf(\"insert item: %v\", err)\n\t\t\treturn\n\t\t}\n\t\twriteJSON(w, http.StatusCreated, it)\n\t})\n\n\tsrv := &http.Server{\n\t\tAddr:              \":\" + port,\n\t\tHandler:           logRequests(mux),\n\t\tReadHeaderTimeout: 5 * time.Second,\n\t}\n\n\tgo func() {\n\t\tlog.Printf(\"shop-api listening on :%s (env=%s)\", port, getenv(\"APP_ENV\", \"unknown\"))\n\t\tif err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {\n\t\t\tlog.Fatalf(\"server error: %v\", err)\n\t\t}\n\t}()\n\n\t// The kubelet sends SIGTERM on Pod delete and waits for graceful shutdown.\n\tstop := make(chan os.Signal, 1)\n\tsignal.Notify(stop, syscall.SIGTERM, os.Interrupt)\n\t<-stop\n\tctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)\n\tdefer cancel()\n\t_ = srv.Shutdown(ctx)\n}\n\nfunc migrate(db *sql.DB) error {\n\t_, err := db.Exec(\"CREATE TABLE IF NOT EXISTS items (id serial PRIMARY KEY, name text NOT NULL, created_at timestamptz NOT NULL DEFAULT now())\")\n\treturn err\n}\n\nfunc writeJSON(w http.ResponseWriter, status int, v any) {\n\tw.Header().Set(\"Content-Type\", \"application/json\")\n\tw.WriteHeader(status)\n\t_ = json.NewEncoder(w).Encode(v)\n}\n\nfunc logRequests(next http.Handler) http.Handler {\n\treturn http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {\n\t\tstart := time.Now()\n\t\tnext.ServeHTTP(w, r)\n\t\tlog.Printf(\"%s %s %s\", r.Method, r.URL.Path, time.Since(start).Round(time.Millisecond))\n\t})\n}\n\nfunc getenv(key, fallback string) string {\n\tif v := os.Getenv(key); v != \"\" {\n\t\treturn v\n\t}\n\treturn fallback\n}\n"
+        },
+        {
+          "path": "api/Dockerfile",
+          "lang": "dockerfile",
+          "code": "# Build stage: compile a static binary.\nFROM golang:1.24-alpine AS build\nWORKDIR /src\nCOPY go.mod ./\n# go mod tidy writes go.sum inside the build, so the repo needs no vendored checksums.\nRUN go mod tidy\nCOPY main.go ./\nRUN CGO_ENABLED=0 go build -trimpath -ldflags=\"-s -w\" -o /out/shop-api .\n\n# Runtime stage: distroless static, non-root, no shell.\nFROM gcr.io/distroless/static-debian12:nonroot\nCOPY --from=build /out/shop-api /shop-api\nUSER 65532:65532\nEXPOSE 8080\nENTRYPOINT [\"/shop-api\"]\n"
+        },
+        {
+          "path": "base/30-api.yaml",
+          "lang": "yaml",
+          "code": "apiVersion: v1\nkind: ServiceAccount\nmetadata:\n  name: api\n  namespace: shop\n  labels:\n    app: api\n---\napiVersion: v1\nkind: Service\nmetadata:\n  name: api\n  namespace: shop\n  labels:\n    app: api\nspec:\n  selector:\n    app: api\n  ports:\n    - name: http\n      port: 8080\n      targetPort: 8080\n---\napiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: api\n  namespace: shop\n  labels:\n    app: api\nspec:\n  replicas: 2\n  selector:\n    matchLabels:\n      app: api\n  template:\n    metadata:\n      labels:\n        app: api\n    spec:\n      serviceAccountName: api\n      automountServiceAccountToken: false   # the app never calls the API server\n      securityContext:\n        runAsNonRoot: true\n        runAsUser: 65532\n        seccompProfile:\n          type: RuntimeDefault\n      topologySpreadConstraints:\n        - maxSkew: 1\n          topologyKey: kubernetes.io/hostname\n          whenUnsatisfiable: ScheduleAnyway\n          labelSelector:\n            matchLabels:\n              app: api\n      containers:\n        - name: api\n          image: shop-api:1.0.0   # loaded into kind; no registry needed\n          imagePullPolicy: IfNotPresent\n          ports:\n            - containerPort: 8080\n              name: http\n          envFrom:\n            - configMapRef:\n                name: app-config   # APP_ENV, LOG_LEVEL, DB_HOST, DB_PORT, DB_NAME\n            - secretRef:\n                name: db-creds     # adds DB_USER and DB_PASSWORD\n          resources:\n            requests:\n              cpu: 50m\n              memory: 64Mi\n            limits:\n              cpu: 300m\n              memory: 128Mi\n          startupProbe:\n            httpGet:\n              path: /healthz\n              port: http\n            periodSeconds: 2\n            failureThreshold: 30\n          readinessProbe:\n            httpGet:\n              path: /readyz\n              port: http\n            periodSeconds: 5\n          livenessProbe:\n            httpGet:\n              path: /healthz\n              port: http\n            periodSeconds: 10\n          securityContext:\n            allowPrivilegeEscalation: false\n            readOnlyRootFilesystem: true\n            capabilities:\n              drop: [\"ALL\"]\n          volumeMounts:\n            - name: tmp\n              mountPath: /tmp\n      volumes:\n        - name: tmp\n          emptyDir: {}"
+        }
+      ],
+      "terminal": {
+        "welcome": "Step 3: simulated build, load, and rollout for the API.",
+        "cwd": {
+          "linux": "~/k8s-lab/kubeshop",
+          "windows": "C:\\Users\\learner\\k8s-lab\\kubeshop"
+        },
+        "commands": [
+          {
+            "name": "docker build",
+            "description": "Build the API image from the api folder.",
+            "linux": "docker build -t shop-api:1.0.0 ./api",
+            "windows": "docker build -t shop-api:1.0.0 ./api",
+            "output": "[+] Building 18.4s (14/14) FINISHED\n => [build 1/5] FROM docker.io/library/golang:1.24-alpine\n => [build 5/5] RUN CGO_ENABLED=0 go build -trimpath -ldflags=\"-s -w\" -o /out/shop-api .\n => => naming to docker.io/library/shop-api:1.0.0"
+          },
+          {
+            "name": "kind load docker-image",
+            "description": "Copy the image into the kind cluster nodes.",
+            "linux": "kind load docker-image shop-api:1.0.0 --name k8s-shop",
+            "windows": "kind load docker-image shop-api:1.0.0 --name k8s-shop",
+            "output": "Image: \"shop-api:1.0.0\" with ID \"sha256:9b1c7d2e4f5a\" not yet present on node \"k8s-shop-control-plane\", loading...\nImage loaded to kind cluster \"k8s-shop\"."
+          },
+          {
+            "name": "kubectl apply api",
+            "description": "Create the API ServiceAccount, Service, and Deployment.",
+            "linux": "kubectl apply -f base/30-api.yaml",
+            "windows": "kubectl apply -f base/30-api.yaml",
+            "output": "serviceaccount/api created\nservice/api created\ndeployment.apps/api created"
+          },
+          {
+            "name": "kubectl rollout status",
+            "description": "Wait for both API Pods to be ready.",
+            "linux": "kubectl rollout status deployment/api -n shop --timeout=180s",
+            "windows": "kubectl rollout status deployment/api -n shop --timeout=180s",
+            "output": "Waiting for deployment \"api\" rollout to finish: 1 of 2 updated replicas are available...\ndeployment \"api\" successfully rolled out"
+          },
+          {
+            "name": "kubectl logs deployment",
+            "description": "Read the latest API logs.",
+            "linux": "kubectl logs deployment/api -n shop --tail=5",
+            "windows": "kubectl logs deployment/api -n shop --tail=5",
+            "output": "2026-12-19T09:52:01Z GET /healthz 200 0.2ms\n2026-12-19T09:52:06Z GET /readyz 200 1.1ms\n2026-12-19T09:52:11Z GET /readyz 200 0.9ms"
+          },
+          {
+            "name": "kubectl get endpointslices",
+            "description": "Check that both API Pods are in the Service endpoints.",
+            "linux": "kubectl get endpointslices -n shop -l kubernetes.io/service-name=api",
+            "windows": "kubectl get endpointslices -n shop -l kubernetes.io/service-name=api",
+            "output": "NAME          ADDRESSTYPE   PORTS   ENDPOINTS                  AGE\napi-7d4b2     IPv4          8080    10.244.0.21,10.244.0.22   48s"
+          }
+        ]
+      }
+    },
+    {
+      "n": 4,
+      "title": "Deploy the web front end, TLS, and the Gateway routes",
+      "explain": "The web Pods run nginx-unprivileged as a non-root user and serve index.html from a ConfigMap created from the web/index.html file. The Gateway lives in the nginx-gateway namespace because the platform team owns it. Its allowedRoutes setting lets HTTPRoutes from the shop namespace attach. The Certificate in nginx-gateway is issued by a self-signed ClusterIssuer and named shop-tls, and the HTTPS listener references that Secret. The HTTPRoute routes /api to the api Service and / to the web Service.",
+      "commands": [
+        {
+          "label": "Create the web ConfigMap and apply the web Deployment",
+          "linux": "kubectl create configmap web-content --from-file=index.html=web/index.html --dry-run=client -o yaml > base/40-web-configmap.yaml\nkubectl apply -f base/40-web-configmap.yaml -f base/41-web.yaml\nkubectl rollout status deployment/web -n shop --timeout=180s",
+          "windows": "kubectl create configmap web-content --from-file=index.html=web/index.html --dry-run=client -o yaml > base/40-web-configmap.yaml\nkubectl apply -f base/40-web-configmap.yaml -f base/41-web.yaml\nkubectl rollout status deployment/web -n shop --timeout=180s",
+          "output": "configmap/web-content created\nserviceaccount/web created\nservice/web created\ndeployment.apps/web created\ndeployment \"web\" successfully rolled out"
+        },
+        {
+          "label": "Apply the issuer, certificate, gateway, and route",
+          "linux": "kubectl apply -f base/50-gateway.yaml\nkubectl wait --for=condition=Ready certificate/shop-tls -n nginx-gateway --timeout=120s",
+          "windows": "kubectl apply -f base/50-gateway.yaml\nkubectl wait --for=condition=Ready certificate/shop-tls -n nginx-gateway --timeout=120s",
+          "output": "clusterissuer.cert-manager.io/selfsigned created\ncertificate.cert-manager.io/shop-tls created\ngateway.gateway.networking.k8s.io/shop-gateway created\nhttproute.gateway.networking.k8s.io/shop created\ncertificate.cert-manager.io/shop-tls condition met"
+        },
+        {
+          "label": "Test HTTP and HTTPS through the Gateway",
+          "linux": "curl -s --resolve shop.local:8080:127.0.0.1 http://shop.local:8080/api/items\ncurl -sk --resolve shop.local:8443:127.0.0.1 https://shop.local:8443/api/items",
+          "windows": "curl.exe -s --resolve shop.local:8080:127.0.0.1 http://shop.local:8080/api/items\ncurl.exe -sk --resolve shop.local:8443:127.0.0.1 https://shop.local:8443/api/items",
+          "output": "[{\"id\":2,\"name\":\"Second item\",\"createdAt\":\"2026-12-19T09:44:10Z\"},{\"id\":1,\"name\":\"First item\",\"createdAt\":\"2026-12-19T09:44:10Z\"}]\n[{\"id\":2,\"name\":\"Second item\",\"createdAt\":\"2026-12-19T09:44:10Z\"},{\"id\":1,\"name\":\"First item\",\"createdAt\":\"2026-12-19T09:44:10Z\"}]",
+          "note": "-k accepts the self-signed certificate. In production, use a real issuer such as Let's Encrypt."
+        },
+        {
+          "label": "Add an item and open the site",
+          "linux": "curl -s --resolve shop.local:8080:127.0.0.1 -H 'Content-Type: application/json' -d '{\"name\":\"Third item\"}' http://shop.local:8080/api/items",
+          "windows": "curl.exe -s --resolve shop.local:8080:127.0.0.1 -H 'Content-Type: application/json' -d '{\"name\":\"Third item\"}' http://shop.local:8080/api/items\nstart http://localhost:8080/",
+          "output": "{\"id\":3,\"name\":\"Third item\",\"createdAt\":\"2026-12-19T10:02:44Z\"}",
+          "note": "The page loads at http://localhost:8080/ when you send Host: shop.local, or use a hosts entry. See the note below."
+        }
+      ],
+      "files": [
+        {
+          "path": "web/index.html",
+          "lang": "html",
+          "code": "<!doctype html>\n<html lang=\"en\">\n<head>\n  <meta charset=\"utf-8\">\n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n  <title>KubeShop</title>\n  <style>\n    body { font-family: system-ui, sans-serif; margin: 2rem; max-width: 40rem; }\n    li { margin: 0.25rem 0; }\n    .error { color: #b91c1c; }\n  </style>\n</head>\n<body>\n  <h1>KubeShop</h1>\n  <form id=\"add\">\n    <input id=\"name\" aria-label=\"New item\" maxlength=\"80\" required>\n    <button type=\"submit\">Add</button>\n  </form>\n  <p id=\"status\">Loading...</p>\n  <ul id=\"items\"></ul>\n  <script>\n    const list = document.getElementById('items');\n    const status = document.getElementById('status');\n\n    async function load() {\n      try {\n        const res = await fetch('/api/items');\n        if (!res.ok) throw new Error('HTTP ' + res.status);\n        const items = await res.json();\n        list.innerHTML = '';\n        for (const it of items) {\n          const li = document.createElement('li');\n          // textContent, not innerHTML: item names are user input.\n          li.textContent = '#' + it.id + ' ' + it.name;\n          list.appendChild(li);\n        }\n        status.textContent = items.length + ' items';\n      } catch (err) {\n        status.textContent = 'Could not load items: ' + err.message;\n        status.className = 'error';\n      }\n    }\n\n    document.getElementById('add').addEventListener('submit', async (event) => {\n      event.preventDefault();\n      const input = document.getElementById('name');\n      const res = await fetch('/api/items', {\n        method: 'POST',\n        headers: { 'Content-Type': 'application/json' },\n        body: JSON.stringify({ name: input.value }),\n      });\n      if (res.ok) input.value = '';\n      await load();\n    });\n\n    load();\n  </script>\n</body>\n</html>\n"
+        },
+        {
+          "path": "base/41-web.yaml",
+          "lang": "yaml",
+          "code": "apiVersion: v1\nkind: ServiceAccount\nmetadata:\n  name: web\n  namespace: shop\n  labels:\n    app: web\n---\napiVersion: v1\nkind: Service\nmetadata:\n  name: web\n  namespace: shop\n  labels:\n    app: web\nspec:\n  selector:\n    app: web\n  ports:\n    - name: http\n      port: 8080\n      targetPort: 8080\n---\napiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: web\n  namespace: shop\n  labels:\n    app: web\nspec:\n  replicas: 2\n  selector:\n    matchLabels:\n      app: web\n  template:\n    metadata:\n      labels:\n        app: web\n    spec:\n      serviceAccountName: web\n      automountServiceAccountToken: false\n      securityContext:\n        runAsNonRoot: true\n        seccompProfile:\n          type: RuntimeDefault\n      containers:\n        - name: web\n          image: nginxinc/nginx-unprivileged:1.28\n          ports:\n            - containerPort: 8080\n              name: http\n          resources:\n            requests:\n              cpu: 25m\n              memory: 32Mi\n            limits:\n              cpu: 100m\n              memory: 64Mi\n          readinessProbe:\n            httpGet:\n              path: /index.html\n              port: http\n            periodSeconds: 5\n          livenessProbe:\n            httpGet:\n              path: /index.html\n              port: http\n            periodSeconds: 15\n          securityContext:\n            allowPrivilegeEscalation: false\n            readOnlyRootFilesystem: true\n            capabilities:\n              drop: [\"ALL\"]\n          volumeMounts:\n            - name: content\n              mountPath: /usr/share/nginx/html\n              readOnly: true\n            - name: tmp\n              mountPath: /tmp\n      volumes:\n        - name: content\n          configMap:\n            name: web-content\n        - name: tmp\n          emptyDir: {}"
+        },
+        {
+          "path": "base/50-gateway.yaml",
+          "lang": "yaml",
+          "code": "apiVersion: cert-manager.io/v1\nkind: ClusterIssuer\nmetadata:\n  name: selfsigned\nspec:\n  selfSigned: {}\n---\napiVersion: cert-manager.io/v1\nkind: Certificate\nmetadata:\n  name: shop-tls\n  namespace: nginx-gateway      # must sit next to the Gateway that references it\nspec:\n  secretName: shop-tls\n  dnsNames:\n    - shop.local\n  issuerRef:\n    name: selfsigned\n    kind: ClusterIssuer\n---\napiVersion: gateway.networking.k8s.io/v1\nkind: Gateway\nmetadata:\n  name: shop-gateway\n  namespace: nginx-gateway\nspec:\n  gatewayClassName: nginx\n  listeners:\n    - name: http\n      protocol: HTTP\n      port: 80\n      hostname: shop.local\n      allowedRoutes:\n        namespaces:\n          from: All                      # app teams attach their own HTTPRoutes\n    - name: https\n      protocol: HTTPS\n      port: 8443\n      hostname: shop.local\n      tls:\n        mode: Terminate\n        certificateRefs:\n          - name: shop-tls\n      allowedRoutes:\n        namespaces:\n          from: All\n---\napiVersion: gateway.networking.k8s.io/v1\nkind: HTTPRoute\nmetadata:\n  name: shop\n  namespace: shop\nspec:\n  parentRefs:\n    - name: shop-gateway\n      namespace: nginx-gateway\n      sectionName: http\n    - name: shop-gateway\n      namespace: nginx-gateway\n      sectionName: https\n  hostnames:\n    - shop.local\n  rules:\n    - matches:\n        - path:\n            type: PathPrefix\n            value: /api\n      backendRefs:\n        - name: api\n          port: 8080\n    - matches:\n        - path:\n            type: PathPrefix\n            value: /\n      backendRefs:\n        - name: web\n          port: 8080"
+        }
+      ],
+      "terminal": {
+        "welcome": "Step 4: simulated web, certificate, and Gateway checks.",
+        "cwd": {
+          "linux": "~/k8s-lab/kubeshop",
+          "windows": "C:\\Users\\learner\\k8s-lab\\kubeshop"
+        },
+        "commands": [
+          {
+            "name": "kubectl create configmap web-content",
+            "description": "Generate a ConfigMap manifest from web/index.html.",
+            "linux": "kubectl create configmap web-content --from-file=index.html=web/index.html --dry-run=client -o yaml > base/40-web-configmap.yaml",
+            "windows": "kubectl create configmap web-content --from-file=index.html=web/index.html --dry-run=client -o yaml > base/40-web-configmap.yaml",
+            "output": "Wrote base/40-web-configmap.yaml",
+            "note": "This writes a file in base/. Re-run it whenever the HTML changes."
+          },
+          {
+            "name": "kubectl apply web",
+            "description": "Apply the web ConfigMap and Deployment.",
+            "linux": "kubectl apply -f base/40-web-configmap.yaml -f base/41-web.yaml",
+            "windows": "kubectl apply -f base/40-web-configmap.yaml -f base/41-web.yaml",
+            "output": "configmap/web-content created\nserviceaccount/web created\nservice/web created\ndeployment.apps/web created"
+          },
+          {
+            "name": "kubectl apply gateway",
+            "description": "Apply the issuer, certificate, Gateway, and HTTPRoute.",
+            "linux": "kubectl apply -f base/50-gateway.yaml",
+            "windows": "kubectl apply -f base/50-gateway.yaml",
+            "output": "clusterissuer.cert-manager.io/selfsigned created\ncertificate.cert-manager.io/shop-tls created\ngateway.gateway.networking.k8s.io/shop-gateway created\nhttproute.gateway.networking.k8s.io/shop created"
+          },
+          {
+            "name": "kubectl get gateway",
+            "description": "Confirm the Gateway is accepted and programmed.",
+            "linux": "kubectl get gateway -n nginx-gateway",
+            "windows": "kubectl get gateway -n nginx-gateway",
+            "output": "NAME           CLASS   ADDRESS      PROGRAMMED   AGE\nshop-gateway   nginx   10.96.14.20  True         42s"
+          },
+          {
+            "name": "kubectl get httproute",
+            "description": "Confirm the route is attached to the Gateway.",
+            "linux": "kubectl get httproute -n shop",
+            "windows": "kubectl get httproute -n shop",
+            "output": "NAME   HOSTNAMES         AGE\nshop   [\"shop.local\"]    40s"
+          },
+          {
+            "name": "curl through the Gateway",
+            "description": "Request the API items through the Gateway HTTP listener.",
+            "linux": "curl -s --resolve shop.local:8080:127.0.0.1 http://shop.local:8080/api/items",
+            "windows": "curl.exe -s --resolve shop.local:8080:127.0.0.1 http://shop.local:8080/api/items",
+            "output": "[{\"id\":2,\"name\":\"Second item\",\"createdAt\":\"2026-12-19T09:44:10Z\"},{\"id\":1,\"name\":\"First item\",\"createdAt\":\"2026-12-19T09:44:10Z\"}]"
+          }
+        ]
+      }
+    },
+    {
+      "n": 5,
+      "title": "Add autoscaling, a disruption budget, network policies, and RBAC",
+      "explain": "The HPA scales the API between 2 and 6 Pods when average CPU passes 60% of requests. The PodDisruptionBudget keeps at least one API Pod available during a drain. The NetworkPolicies start with default-deny for ingress and egress in the shop namespace, then allow only the paths the app needs: DNS to kube-system, the Gateway namespace to web and api, api to postgres, and postgres from api. The deployer ServiceAccount gets a Role that can manage only the objects in shop, not cluster-wide access.",
+      "commands": [
+        {
+          "label": "Apply HPA, PDB, policies, and RBAC",
+          "linux": "kubectl apply -f base/60-hpa.yaml -f base/61-pdb.yaml -f base/62-networkpolicy.yaml -f base/63-rbac.yaml",
+          "windows": "kubectl apply -f base/60-hpa.yaml -f base/61-pdb.yaml -f base/62-networkpolicy.yaml -f base/63-rbac.yaml",
+          "output": "horizontalpodautoscaler.autoscaling/api created\npoddisruptionbudget.policy/api created\nnetworkpolicy.networking.k8s.io/default-deny created\nnetworkpolicy.networking.k8s.io/allow-dns created\nnetworkpolicy.networking.k8s.io/web created\nnetworkpolicy.networking.k8s.io/api created\nnetworkpolicy.networking.k8s.io/postgres created\nserviceaccount/deployer created\nrole.rbac.authorization.k8s.io/deployer created\nrolebinding.rbac.authorization.k8s.io/deployer created"
+        },
+        {
+          "label": "Check the autoscaler",
+          "linux": "kubectl get hpa -n shop\nkubectl top pods -n shop",
+          "windows": "kubectl get hpa -n shop\nkubectl top pods -n shop",
+          "output": "NAME   REFERENCE         TARGETS   MINPODS   MAXPODS   REPLICAS   AGE\napi    Deployment/api    3%/60%    2         6         2          35s\nNAME                   CPU(cores)   MEMORY(bytes)\napi-6b7c9d8f5-4x2lm    3m           18Mi\napi-6b7c9d8f5-9k4pz    4m           19Mi\nshop-db-0              6m           34Mi\nweb-5c8f7d9b6-2jq7x    1m           9Mi\nweb-5c8f7d9b6-8pzl4    1m           9Mi",
+          "note": "CPU shows as a percentage of requests. Low traffic gives a low number."
+        },
+        {
+          "label": "Test least-privilege RBAC",
+          "linux": "kubectl auth can-i list pods --namespace shop --as=system:serviceaccount:shop:deployer\nkubectl auth can-i delete secrets --namespace shop --as=system:serviceaccount:shop:deployer",
+          "windows": "kubectl auth can-i list pods --namespace shop --as=system:serviceaccount:shop:deployer\nkubectl auth can-i delete secrets --namespace shop --as=system:serviceaccount:shop:deployer",
+          "output": "yes\nno"
+        },
+        {
+          "label": "Test default-deny with a temporary Pod",
+          "linux": "kubectl run curl-test --namespace shop --image=curlimages/curl:8.11.0 --rm -it --restart=Never -- curl -s --max-time 3 http://api:8080/healthz",
+          "windows": "kubectl run curl-test --namespace shop --image=curlimages/curl:8.11.0 --rm -it --restart=Never -- curl -s --max-time 3 http://api:8080/healthz",
+          "output": "curl: (28) Resumption timed out after 3 seconds\npod \"curl-test\" deleted",
+          "note": "The test Pod has no allowed egress, so the call times out. Traffic from a Pod labelled app=web would be allowed to reach api."
+        }
+      ],
+      "files": [
+        {
+          "path": "base/60-hpa.yaml",
+          "lang": "yaml",
+          "code": "apiVersion: autoscaling/v2\nkind: HorizontalPodAutoscaler\nmetadata:\n  name: api\n  namespace: shop\nspec:\n  scaleTargetRef:\n    apiVersion: apps/v1\n    kind: Deployment\n    name: api\n  minReplicas: 2\n  maxReplicas: 6\n  metrics:\n    - type: Resource\n      resource:\n        name: cpu\n        target:\n          type: Utilization\n          averageUtilization: 60\n  behavior:\n    scaleDown:\n      stabilizationWindowSeconds: 300\n"
+        },
+        {
+          "path": "base/61-pdb.yaml",
+          "lang": "yaml",
+          "code": "apiVersion: policy/v1\nkind: PodDisruptionBudget\nmetadata:\n  name: api\n  namespace: shop\nspec:\n  minAvailable: 1\n  selector:\n    matchLabels:\n      app: api\n"
+        },
+        {
+          "path": "base/62-networkpolicy.yaml",
+          "lang": "yaml",
+          "code": "apiVersion: networking.k8s.io/v1\nkind: NetworkPolicy\nmetadata:\n  name: default-deny\n  namespace: shop\nspec:\n  podSelector: {}\n  policyTypes: [\"Ingress\", \"Egress\"]\n---\napiVersion: networking.k8s.io/v1\nkind: NetworkPolicy\nmetadata:\n  name: allow-dns\n  namespace: shop\nspec:\n  podSelector: {}\n  policyTypes: [\"Egress\"]\n  egress:\n    - to:\n        - namespaceSelector:\n            matchLabels:\n              kubernetes.io/metadata.name: kube-system\n      ports:\n        - protocol: UDP\n          port: 53\n        - protocol: TCP\n          port: 53\n---\napiVersion: networking.k8s.io/v1\nkind: NetworkPolicy\nmetadata:\n  name: web\n  namespace: shop\nspec:\n  podSelector:\n    matchLabels:\n      app: web\n  policyTypes: [\"Ingress\"]\n  ingress:\n    - from:\n        - namespaceSelector:\n            matchLabels:\n              kubernetes.io/metadata.name: nginx-gateway\n          podSelector:\n            matchLabels:\n              app.kubernetes.io/name: nginx-gateway-fabric   # the data plane Pods\n---\napiVersion: networking.k8s.io/v1\nkind: NetworkPolicy\nmetadata:\n  name: api\n  namespace: shop\nspec:\n  podSelector:\n    matchLabels:\n      app: api\n  policyTypes: [\"Ingress\", \"Egress\"]\n  ingress:\n    - from:\n        - namespaceSelector:\n            matchLabels:\n              kubernetes.io/metadata.name: nginx-gateway\n      ports:\n        - protocol: TCP\n          port: 8080\n  egress:\n    - to:\n        - podSelector:\n            matchLabels:\n              app: postgres\n      ports:\n        - protocol: TCP\n          port: 5432\n---\napiVersion: networking.k8s.io/v1\nkind: NetworkPolicy\nmetadata:\n  name: postgres\n  namespace: shop\nspec:\n  podSelector:\n    matchLabels:\n      app: postgres\n  policyTypes: [\"Ingress\"]\n  ingress:\n    - from:\n        - podSelector:\n            matchLabels:\n              app: api\n      ports:\n        - protocol: TCP\n          port: 5432\n"
+        },
+        {
+          "path": "base/63-rbac.yaml",
+          "lang": "yaml",
+          "code": "apiVersion: v1\nkind: ServiceAccount\nmetadata:\n  name: deployer\n  namespace: shop\n---\napiVersion: rbac.authorization.k8s.io/v1\nkind: Role\nmetadata:\n  name: deployer\n  namespace: shop\nrules:\n  - apiGroups: [\"apps\"]\n    resources: [\"deployments\", \"replicasets\"]\n    verbs: [\"get\", \"list\", \"watch\", \"create\", \"update\", \"patch\"]\n  - apiGroups: [\"\"]\n    resources: [\"pods\", \"services\", \"configmaps\"]\n    verbs: [\"get\", \"list\", \"watch\"]\n  - apiGroups: [\"\"]\n    resources: [\"pods/log\"]\n    verbs: [\"get\"]\n---\napiVersion: rbac.authorization.k8s.io/v1\nkind: RoleBinding\nmetadata:\n  name: deployer\n  namespace: shop\nsubjects:\n  - kind: ServiceAccount\n    name: deployer\n    namespace: shop\nroleRef:\n  kind: Role\n  name: deployer\n  apiGroup: rbac.authorization.k8s.io\n"
+        }
+      ],
+      "terminal": {
+        "welcome": "Step 5: simulated autoscaling, policy, and RBAC checks.",
+        "cwd": {
+          "linux": "~/k8s-lab/kubeshop",
+          "windows": "C:\\Users\\learner\\k8s-lab\\kubeshop"
+        },
+        "commands": [
+          {
+            "name": "kubectl apply policies",
+            "description": "Apply HPA, PDB, NetworkPolicies, and RBAC.",
+            "linux": "kubectl apply -f base/60-hpa.yaml -f base/61-pdb.yaml -f base/62-networkpolicy.yaml -f base/63-rbac.yaml",
+            "windows": "kubectl apply -f base/60-hpa.yaml -f base/61-pdb.yaml -f base/62-networkpolicy.yaml -f base/63-rbac.yaml",
+            "output": "horizontalpodautoscaler.autoscaling/api created\npoddisruptionbudget.policy/api created\nnetworkpolicy.networking.k8s.io/default-deny created\nnetworkpolicy.networking.k8s.io/allow-dns created\nnetworkpolicy.networking.k8s.io/web created\nnetworkpolicy.networking.k8s.io/api created\nnetworkpolicy.networking.k8s.io/postgres created\nserviceaccount/deployer created\nrole.rbac.authorization.k8s.io/deployer created\nrolebinding.rbac.authorization.k8s.io/deployer created"
+          },
+          {
+            "name": "kubectl get hpa",
+            "description": "Check the autoscaler target and current replicas.",
+            "linux": "kubectl get hpa -n shop",
+            "windows": "kubectl get hpa -n shop",
+            "output": "NAME   REFERENCE         TARGETS   MINPODS   MAXPODS   REPLICAS   AGE\napi    Deployment/api    3%/60%    2         6         2          35s"
+          },
+          {
+            "name": "kubectl top pods",
+            "description": "Show CPU and memory use; needs metrics-server.",
+            "linux": "kubectl top pods -n shop",
+            "windows": "kubectl top pods -n shop",
+            "output": "NAME                   CPU(cores)   MEMORY(bytes)\napi-6b7c9d8f5-4x2lm    3m           18Mi\napi-6b7c9d8f5-9k4pz    4m           19Mi\nshop-db-0              6m           34Mi\nweb-5c8f7d9b6-2jq7x    1m           9Mi\nweb-5c8f7d9b6-8pzl4    1m           9Mi"
+          },
+          {
+            "name": "kubectl auth can-i",
+            "description": "Check what the deployer ServiceAccount may do.",
+            "linux": "kubectl auth can-i delete secrets --namespace shop --as=system:serviceaccount:shop:deployer",
+            "windows": "kubectl auth can-i delete secrets --namespace shop --as=system:serviceaccount:shop:deployer",
+            "output": "no"
+          },
+          {
+            "name": "kubectl get networkpolicies",
+            "description": "List the NetworkPolicies in shop.",
+            "linux": "kubectl get networkpolicies -n shop",
+            "windows": "kubectl get networkpolicies -n shop",
+            "output": "NAME           POD-SELECTOR   AGE\ndefault-deny   <none>         38s\nallow-dns      <none>         38s\nweb            app=web        38s\napi            app=api        38s\npostgres       app=postgres   38s"
+          },
+          {
+            "name": "kubectl run curl-test",
+            "description": "Confirm default-deny blocks a new Pod from calling the API.",
+            "linux": "kubectl run curl-test --namespace shop --image=curlimages/curl:8.11.0 --rm -it --restart=Never -- curl -s --max-time 3 http://api:8080/healthz",
+            "windows": "kubectl run curl-test --namespace shop --image=curlimages/curl:8.11.0 --rm -it --restart=Never -- curl -s --max-time 3 http://api:8080/healthz",
+            "output": "curl: (28) Resumption timed out after 3 seconds\npod \"curl-test\" deleted"
+          }
+        ]
+      }
+    },
+    {
+      "n": 6,
+      "title": "Add a backup CronJob and run failure drills",
+      "explain": "The backup CronJob runs pg_dump once per night into a PersistentVolumeClaim that is separate from the database volume. To test a rollout and a rollback, you will push a bad image tag and watch the rollout stall while the old Pods keep serving. The Deployment reports Progressing=False, and `kubectl rollout undo` returns to the healthy revision. Read the events with `kubectl get events` whenever a Pod does not start.",
+      "commands": [
+        {
+          "label": "Apply the backup job and run it once by hand",
+          "linux": "kubectl apply -f base/70-backup.yaml\nkubectl create job --from=cronjob/shop-backup -n shop manual-backup-1\nkubectl logs job/manual-backup-1 -n shop",
+          "windows": "kubectl apply -f base/70-backup.yaml\nkubectl create job --from=cronjob/shop-backup -n shop manual-backup-1\nkubectl logs job/manual-backup-1 -n shop",
+          "output": "persistentvolumeclaim/backup-data created\ncronjob.batch/shop-backup created\njob.batch/manual-backup-1 created\npg_dump: dumping contents of database \"shop\"\npg_dump: finished, wrote /backup/shop-2026-12-19.sql"
+        },
+        {
+          "label": "Push a bad image and watch the rollout stall",
+          "linux": "kubectl set image deployment/api api=shop-api:9.9.9 -n shop\nkubectl rollout status deployment/api -n shop --timeout=30s",
+          "windows": "kubectl set image deployment/api api=shop-api:9.9.9 -n shop\nkubectl rollout status deployment/api -n shop --timeout=30s",
+          "output": "deployment.apps/api image updated\nWaiting for deployment \"api\" rollout to finish: 0 out of 2 new replicas have been updated...\nerror: timed out waiting for the condition",
+          "note": "The command exits non-zero and the old Pods keep serving. Check `kubectl get events -n shop` or `kubectl describe deploy api -n shop` for ImagePullBackOff."
+        },
+        {
+          "label": "Roll back",
+          "linux": "kubectl rollout undo deployment/api -n shop\nkubectl rollout status deployment/api -n shop --timeout=120s",
+          "windows": "kubectl rollout undo deployment/api -n shop\nkubectl rollout status deployment/api -n shop --timeout=120s",
+          "output": "deployment.apps/api rolled back\ndeployment \"api\" successfully rolled out"
+        },
+        {
+          "label": "Drain the node to see the PDB protect the API",
+          "linux": "kubectl drain k8s-shop-control-plane --ignore-daemonsets --delete-emptydir-data",
+          "windows": "kubectl drain k8s-shop-control-plane --ignore-daemonsets --delete-emptydir-data",
+          "output": "node/k8s-shop-control-plane cordoned\nevicting pod shop/shop-db-0\ncannot evict pod as it would violate the pod's disruption budget (for api-6b7c9d8f5-4x2lm)\nevicting pod shop/api-6b7c9d8f5-9k4pz\npod/api-6b7c9d8f5-9k4pz evicted\nnode/k8s-shop-control-plane drained",
+          "note": "The StatefulSet Pod has no PDB, so it is evicted and rescheduled. In a one-node kind cluster the database has nowhere to move; run `kubectl uncordon k8s-shop-control-plane` right after."
+        }
+      ],
+      "files": [
+        {
+          "path": "base/70-backup.yaml",
+          "lang": "yaml",
+          "code": "apiVersion: v1\nkind: PersistentVolumeClaim\nmetadata:\n  name: backup-data\n  namespace: shop\nspec:\n  accessModes: [\"ReadWriteOnce\"]\n  resources:\n    requests:\n      storage: 1Gi\n---\napiVersion: batch/v1\nkind: CronJob\nmetadata:\n  name: shop-backup\n  namespace: shop\nspec:\n  schedule: \"0 2 * * *\"            # 02:00 every day, cluster local time\n  concurrencyPolicy: Forbid\n  successfulJobsHistoryLimit: 2\n  failedJobsHistoryLimit: 2\n  jobTemplate:\n    spec:\n      backoffLimit: 2\n      template:\n        metadata:\n          labels:\n            app: shop-backup\n        spec:\n          restartPolicy: Never\n          serviceAccountName: backup\n          automountServiceAccountToken: false\n          securityContext:\n            runAsNonRoot: true\n            runAsUser: 70             # postgres user in the alpine image\n            fsGroup: 70\n            seccompProfile:\n              type: RuntimeDefault\n          containers:\n            - name: pg-dump\n              image: postgres:17-alpine\n              envFrom:\n                - secretRef:\n                    name: db-creds\n              env:\n                - name: PGHOST\n                  value: postgres\n                - name: PGDATABASE\n                  value: shop\n              command: [\"sh\", \"-c\"]\n              args:\n                - |\n                  set -eu\n                  out=/backup/shop-$(date +%Y-%m-%d).sql\n                  pg_dump --no-owner --file \"$out\"\n                  echo \"pg_dump: finished, wrote $out\"\n                  # Keep the newest 7 files and delete older dumps.\n                  ls -1t /backup/shop-*.sql | tail -n +8 | xargs -r rm --\n              resources:\n                requests:\n                  cpu: 50m\n                  memory: 64Mi\n                limits:\n                  cpu: 250m\n                  memory: 128Mi\n              securityContext:\n                allowPrivilegeEscalation: false\n                capabilities:\n                  drop: [\"ALL\"]\n              volumeMounts:\n                - name: backup\n                  mountPath: /backup\n          volumes:\n            - name: backup\n              persistentVolumeClaim:\n                claimName: backup-data\n---\napiVersion: v1\nkind: ServiceAccount\nmetadata:\n  name: backup\n  namespace: shop\n"
+        }
+      ],
+      "terminal": {
+        "welcome": "Step 6: simulated backup and rollout drill commands.",
+        "cwd": {
+          "linux": "~/k8s-lab/kubeshop",
+          "windows": "C:\\Users\\learner\\k8s-lab\\kubeshop"
+        },
+        "commands": [
+          {
+            "name": "kubectl apply backup",
+            "description": "Create the backup PVC and CronJob.",
+            "linux": "kubectl apply -f base/70-backup.yaml",
+            "windows": "kubectl apply -f base/70-backup.yaml",
+            "output": "persistentvolumeclaim/backup-data created\ncronjob.batch/shop-backup created\nserviceaccount/backup created"
+          },
+          {
+            "name": "kubectl create job --from=cronjob",
+            "description": "Run the backup job once now.",
+            "linux": "kubectl create job --from=cronjob/shop-backup -n shop manual-backup-1",
+            "windows": "kubectl create job --from=cronjob/shop-backup -n shop manual-backup-1",
+            "output": "job.batch/manual-backup-1 created"
+          },
+          {
+            "name": "kubectl logs job",
+            "description": "Read the backup job output.",
+            "linux": "kubectl logs job/manual-backup-1 -n shop",
+            "windows": "kubectl logs job/manual-backup-1 -n shop",
+            "output": "pg_dump: dumping contents of database \"shop\"\npg_dump: finished, wrote /backup/shop-2026-12-19.sql"
+          },
+          {
+            "name": "kubectl set image",
+            "description": "Push a bad image tag to test the rollout guard.",
+            "linux": "kubectl set image deployment/api api=shop-api:9.9.9 -n shop",
+            "windows": "kubectl set image deployment/api api=shop-api:9.9.9 -n shop",
+            "output": "deployment.apps/api image updated",
+            "note": "This starts a rollout with an image that does not exist. The old Pods stay ready because maxUnavailable is 0."
+          },
+          {
+            "name": "kubectl rollout undo",
+            "description": "Roll back to the previous healthy revision.",
+            "linux": "kubectl rollout undo deployment/api -n shop",
+            "windows": "kubectl rollout undo deployment/api -n shop",
+            "output": "deployment.apps/api rolled back"
+          },
+          {
+            "name": "kubectl get events",
+            "description": "Show warning events to find why a Pod does not start.",
+            "linux": "kubectl get events -n shop --field-selector type=Warning",
+            "windows": "kubectl get events -n shop --field-selector type=Warning",
+            "output": "LAST SEEN   TYPE      REASON      OBJECT              MESSAGE\n2m          Warning   Failed      pod/api-6b7c9d8f5-x9k2p   Failed to pull image \"shop-api:9.9.9\": not found\n2m          Warning   BackOff     pod/api-6b7c9d8f5-x9k2p   Back-off pulling image \"shop-api:9.9.9\""
+          }
+        ]
+      }
+    },
+    {
+      "n": 7,
+      "title": "Add Kustomize overlays and a GitHub Actions workflow",
+      "explain": "The base kustomization lists every manifest, so `kubectl apply -k overlays/dev` applies the whole stack in one command. The dev overlay runs one replica and uses the dev tag. The prod overlay runs three API and web replicas and raises the HPA maximum. The workflow builds the API image, renders both overlays with kustomize to catch YAML errors, and runs a smoke test in a kind cluster on every push. Kustomize's `images` transformer changes tags in base manifests without editing them.",
+      "commands": [
+        {
+          "label": "Render overlays locally before applying",
+          "linux": "kubectl kustomize overlays/dev > /dev/null && kubectl kustomize overlays/prod > /dev/null && echo \"overlays render\"\nkubectl apply -k overlays/dev",
+          "windows": "kubectl kustomize overlays/dev > $null; kubectl kustomize overlays/prod > $null; Write-Output \"overlays render\"\nkubectl apply -k overlays/dev",
+          "output": "overlays render\nnamespace/shop unchanged\nresourcequota/shop-quota unchanged\ndeployment.apps/api configured\ndeployment.apps/web configured\nservice/api unchanged\nhttproute.gateway.networking.k8s.io/shop unchanged"
+        },
+        {
+          "label": "Confirm the prod overlay settings",
+          "linux": "kubectl kustomize overlays/prod | grep -E 'replicas:|newTag|maxReplicas|value: shop-api'",
+          "windows": "kubectl kustomize overlays/prod | Select-String -Pattern 'replicas:|newTag|maxReplicas|value: shop-api'",
+          "output": "  replicas: 3\n  replicas: 3\n  maxReplicas: 10\n  image: shop-api:1.5.0\n  image: nginxinc/nginx-unprivileged:1.28",
+          "note": "Rendering does not touch the cluster. Review the output before applying prod."
+        },
+        {
+          "label": "Check the finished tree",
+          "linux": "find . -maxdepth 3 -not -path './.git*' -not -path './node_modules*' | sort",
+          "windows": "Get-ChildItem -Recurse -Depth 3 -Name | Where-Object { $_ -notlike '.git*' } | Sort-Object",
+          "output": ".\n.github\n.github\\workflows\n.github\\workflows\\ci.yml\napi\napi\\Dockerfile\napi\\go.mod\napi\\main.go\nbase\nbase\\00-namespace.yaml\nbase\\10-config.yaml\nbase\\20-postgres.yaml\nbase\\30-api.yaml\nbase\\40-web-configmap.yaml\nbase\\41-web.yaml\nbase\\50-gateway.yaml\nbase\\60-hpa.yaml\nbase\\61-pdb.yaml\nbase\\62-networkpolicy.yaml\nbase\\63-rbac.yaml\nbase\\70-backup.yaml\nbase\\kustomization.yaml\ncluster-config.yaml\noverlays\noverlays\\dev\\kustomization.yaml\noverlays\\prod\\kustomization.yaml\nweb\\index.html"
+        }
+      ],
+      "files": [
+        {
+          "path": "base/kustomization.yaml",
+          "lang": "yaml",
+          "code": "apiVersion: kustomize.config.k8s.io/v1beta1\nkind: Kustomization\nresources:\n  - 00-namespace.yaml\n  - 10-config.yaml\n  - 20-postgres.yaml\n  - 30-api.yaml\n  - 40-web-configmap.yaml\n  - 41-web.yaml\n  - 50-gateway.yaml\n  - 60-hpa.yaml\n  - 61-pdb.yaml\n  - 62-networkpolicy.yaml\n  - 63-rbac.yaml\n  - 70-backup.yaml\n"
+        },
+        {
+          "path": "overlays/dev/kustomization.yaml",
+          "lang": "yaml",
+          "code": "apiVersion: kustomize.config.k8s.io/v1beta1\nkind: Kustomization\nresources:\n  - ../../base\npatches:\n  - target:\n      kind: Deployment\n      name: api\n    patch: |\n      - op: replace\n        path: /spec/replicas\n        value: 1\n  - target:\n      kind: Deployment\n      name: web\n    patch: |\n      - op: replace\n        path: /spec/replicas\n        value: 1\nimages:\n  - name: shop-api\n    newTag: dev\n"
+        },
+        {
+          "path": "overlays/prod/kustomization.yaml",
+          "lang": "yaml",
+          "code": "apiVersion: kustomize.config.k8s.io/v1beta1\nkind: Kustomization\nresources:\n  - ../../base\npatches:\n  - target:\n      kind: Deployment\n      name: api\n    patch: |\n      - op: replace\n        path: /spec/replicas\n        value: 3\n  - target:\n      kind: Deployment\n      name: web\n    patch: |\n      - op: replace\n        path: /spec/replicas\n        value: 3\n  - target:\n      kind: HorizontalPodAutoscaler\n      name: api\n    patch: |\n      - op: replace\n        path: /spec/maxReplicas\n        value: 10\nimages:\n  - name: shop-api\n    newTag: 1.5.0\n"
+        },
+        {
+          "path": ".github/workflows/ci.yml",
+          "lang": "yaml",
+          "code": "name: Build and smoke test KubeShop\n\non:\n  push:\n    branches: [main]\n  pull_request:\n\njobs:\n  smoke:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n\n      - name: Render both overlays\n        run: |\n          kubectl kustomize overlays/dev > /dev/null\n          kubectl kustomize overlays/prod > /dev/null\n\n      - name: Build the API image\n        run: docker build -t shop-api:dev ./api\n\n      - name: Create kind cluster\n        uses: helm/kind-action@v1\n        with:\n          cluster_name: k8s-shop\n\n      - name: Load image and install add-ons\n        run: |\n          kind load docker-image shop-api:dev --name k8s-shop\n          kubectl apply -f https://github.com/kubernetes-sigs/metrics-server/releases/latest/download/components.yaml\n          kubectl kustomize \"https://github.com/nginx/nginx-gateway-fabric/config/crd/gateway-api/standard\" | kubectl apply -f -\n          helm install ngf oci://ghcr.io/nginx/charts/nginx-gateway-fabric --create-namespace -n nginx-gateway --set nginx.service.type=NodePort\n\n      - name: Deploy dev overlay and wait\n        run: |\n          kubectl apply -k overlays/dev\n          kubectl rollout status deployment/api -n shop --timeout=180s\n          kubectl rollout status deployment/web -n shop --timeout=180s\n          kubectl wait --for=condition=Ready certificate/shop-tls -n nginx-gateway --timeout=120s\n\n      - name: Smoke test through the API port-forward\n        run: |\n          kubectl port-forward -n shop service/api 8080:8080 &\n          sleep 3\n          curl -fsS http://127.0.0.1:8080/healthz\n          curl -fsS http://127.0.0.1:8080/api/items | grep -q \"First item\"\n"
+        }
+      ],
+      "terminal": {
+        "welcome": "Step 7: simulated kustomize rendering and overlay checks.",
+        "cwd": {
+          "linux": "~/k8s-lab/kubeshop",
+          "windows": "C:\\Users\\learner\\k8s-lab\\kubeshop"
+        },
+        "commands": [
+          {
+            "name": "kubectl kustomize",
+            "description": "Render an overlay to check it before applying.",
+            "linux": "kubectl kustomize overlays/dev > /dev/null && echo \"overlays render\"",
+            "windows": "kubectl kustomize overlays/dev > $null; Write-Output \"overlays render\"",
+            "output": "overlays render"
+          },
+          {
+            "name": "kubectl apply -k",
+            "description": "Apply the dev overlay to the cluster.",
+            "linux": "kubectl apply -k overlays/dev",
+            "windows": "kubectl apply -k overlays/dev",
+            "output": "namespace/shop unchanged\nresourcequota/shop-quota unchanged\ndeployment.apps/api configured\ndeployment.apps/web configured\nservice/api unchanged\nhttproute.gateway.networking.k8s.io/shop unchanged"
+          },
+          {
+            "name": "kubectl get all -n shop",
+            "description": "Overview of what runs in the shop namespace.",
+            "linux": "kubectl get all -n shop",
+            "windows": "kubectl get all -n shop",
+            "output": "NAME                        READY   STATUS    RESTARTS   AGE\npod/api-6b7c9d8f5-4x2lm     1/1     Running   0          18m\npod/shop-db-0               1/1     Running   0          26m\npod/web-5c8f7d9b6-2jq7x     1/1     Running   0          21m\n\nNAME              TYPE        CLUSTER-IP      PORT(S)    AGE\nservice/api       ClusterIP   10.96.201.14    8080/TCP   18m\nservice/postgres  ClusterIP   None            5432/TCP   26m\nservice/web       ClusterIP   10.96.233.71    8080/TCP   21m\n\nNAME                   READY   UP-TO-DATE   AVAILABLE   AGE\ndeployment.apps/api    2/2     2            2           18m\ndeployment.apps/web    2/2     2            2           21m\n\nNAME                       READY   AGE\nstatefulset.apps/shop-db   1/1     26m",
+            "note": "Output edited: the AGE and Pod suffix values depend on your run."
+          }
+        ]
+      }
+    }
+  ],
+  "tree": "kubeshop/\n├── .github/workflows/ci.yml        # render overlays, build image, kind smoke test\n├── cluster-config.yaml             # kind cluster with host ports 8080 and 8443\n├── api/\n│   ├── Dockerfile                  # multi-stage build, distroless non-root runtime\n│   ├── go.mod                      # module and pgx driver\n│   └── main.go                     # HTTP API with /healthz, /readyz, /api/items\n├── web/\n│   └── index.html                  # static page that calls /api/items\n├── base/\n│   ├── kustomization.yaml          # lists every base manifest\n│   ├── 00-namespace.yaml           # Namespace, ResourceQuota, LimitRange\n│   ├── 10-config.yaml              # ConfigMaps app-config and db-init, Secret db-creds\n│   ├── 20-postgres.yaml            # headless Service and StatefulSet with PVC template\n│   ├── 30-api.yaml                 # ServiceAccount, Service, Deployment with probes\n│   ├── 40-web-configmap.yaml       # generated from web/index.html\n│   ├── 41-web.yaml                 # ServiceAccount, Service, nginx Deployment\n│   ├── 50-gateway.yaml             # ClusterIssuer, Certificate, Gateway, HTTPRoute\n│   ├── 60-hpa.yaml                 # autoscaling/v2 HPA for api\n│   ├── 61-pdb.yaml                 # PodDisruptionBudget for api\n│   ├── 62-networkpolicy.yaml       # default-deny plus allowed paths\n│   ├── 63-rbac.yaml                # deployer ServiceAccount, Role, RoleBinding\n│   └── 70-backup.yaml              # backup PVC and pg_dump CronJob\n└── overlays/\n    ├── dev/kustomization.yaml      # 1 replica, image tag dev\n    └── prod/kustomization.yaml     # 3 replicas, tag 1.5.0, maxReplicas 10\n",
+  "config": [
+    {
+      "path": "base/10-config.yaml (Secret excerpt)",
+      "lang": "yaml",
+      "code": "apiVersion: v1\nkind: Secret\nmetadata:\n  name: db-creds\n  namespace: shop\nstringData:\n  POSTGRES_USER: app\n  POSTGRES_PASSWORD: lab-only-change-me\n  DB_USER: app\n  DB_PASSWORD: lab-only-change-me\n# Lab only: the password is readable by anyone who can read this file or the Secret.\n# For real clusters use External Secrets Operator or the Secrets Store CSI driver.\n"
+    },
+    {
+      "path": ".env.example",
+      "lang": "bash",
+      "code": "# Values you might export for local scripts. Never commit a real secret.\nKUBECONFIG=~/.kube/config\nSHOP_HOST=shop.local\nSHOP_HTTP_PORT=8080\nSHOP_HTTPS_PORT=8443\n"
+    }
+  ],
+  "deploymentChecklist": [
+    "The kind cluster was created from cluster-config.yaml, so host ports 8080 and 8443 map to NodePorts 31437 and 30478",
+    "The Helm NodePort values and the Gateway listener ports match the cluster-config containerPorts",
+    "The API image is loaded into kind with kind load docker-image after every rebuild; imagePullPolicy is IfNotPresent",
+    "The shop namespace enforces the restricted Pod Security profile, and all Pods run as non-root with dropped capabilities",
+    "Each Deployment has requests, limits, startup, readiness, and liveness probes",
+    "The Service selector labels match the Deployment template labels exactly",
+    "The Gateway is in nginx-gateway, its Certificate Secret is in the same namespace, and allowedRoutes lets routes from shop attach",
+    "Default-deny NetworkPolicy is present, and you know that kind's default CNI (kindnet) does not enforce it; install Calico or Cilium to test policy locally",
+    "The deployer Role grants only the verbs CI needs; it cannot read or delete Secrets",
+    "Secrets in Git hold lab values only; use External Secrets Operator or the Secrets Store CSI driver for real clusters",
+    "Run kubectl get events -n shop --field-selector type=Warning and kubectl rollout status after each change",
+    "Backups run with pg_dump into a separate PVC; test a restore into a scratch namespace before you trust them"
+  ],
+  "failures": [
+    {
+      "symptom": "api Pods stay Pending with 0/1 nodes are available: Insufficient cpu",
+      "cause": "The namespace ResourceQuota or the node capacity is already fully requested by web, api, and postgres",
+      "fix": "Check `kubectl describe quota -n shop` and `kubectl describe node`. Raise the quota limits or lower requests; on a laptop, scale web and api down with the dev overlay."
+    },
+    {
+      "symptom": "api Pods show ImagePullBackOff or ErrImagePull for shop-api:1.0.0",
+      "cause": "The image was never loaded into the kind nodes, or the tag in the manifest differs from the loaded tag",
+      "fix": "Run `docker build -t shop-api:1.0.0 ./api` then `kind load docker-image shop-api:1.0.0 --name k8s-shop`. Confirm with `kubectl describe pod` that the image name and tag match."
+    },
+    {
+      "symptom": "curl http://shop.local:8080/api/items returns 502 Bad Gateway or 404 from the Gateway",
+      "cause": "The HTTPRoute is not accepted, the backend Service name or port is wrong, or the Gateway listener port does not match the NodePort mapping",
+      "fix": "Run `kubectl describe httproute shop -n shop` and `kubectl describe gateway shop-gateway -n nginx-gateway`. Check the ResolvedRefs and Accepted conditions, then confirm web and api Service ports and EndpointSlices are filled."
+    },
+    {
+      "symptom": "API Pod is Ready but every query returns database not ready, or the Pod never becomes Ready",
+      "cause": "The NetworkPolicy blocks api to postgres, or the Kind cluster's default CNI ignores policies so the failure is actually wrong DB_USER/DB_PASSWORD values",
+      "fix": "Test with `kubectl exec -n shop deploy/api -- wget` is not available on distroless, so check `kubectl logs` for database errors and confirm Secret keys match. If you installed Calico or Cilium, verify the policy allows TCP 5432 from app=api to app=postgres."
+    }
+  ],
+  "extensions": [
+    "Install Calico or Cilium in kind and prove the NetworkPolicy tests from step 5 actually block traffic",
+    "Add a worker Deployment that consumes a Redis queue and scale it with a KEDA ScaledObject on queue length",
+    "Write a Shop CRD and a small operator that creates this whole stack from one object",
+    "Move TLS to Let's Encrypt with a DNS-01 ClusterIssuer and a real domain",
+    "Add Prometheus and Grafana with ServiceMonitor objects, and alert on api 5xx rate and Pending Pods",
+    "Replace kind with a three-node kubeadm cluster and test draining a node while HPA and PDB keep the API available"
+  ]
+}

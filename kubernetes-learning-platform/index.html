@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      name="description"
+      content="Interactive Kubernetes learning platform: local clusters, Pods and Deployments, Services, ConfigMaps and Secrets, scheduling, Gateway API, RBAC, NetworkPolicy, Helm, Kustomize, and control-plane internals."
+    />
+    <title>Kubernetes — Three-Tier Learning Platform</title>
+    <script>
+      try {
+        var prefs = JSON.parse(localStorage.getItem("lp:prefs:v1") || "{}");
+        document.documentElement.dataset.theme =
+          prefs.theme === "light" ? "light" : "dark";
+      } catch (err) {
+        document.documentElement.dataset.theme = "dark";
+      }
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.jsx"></script>
+  </body>
+</html>

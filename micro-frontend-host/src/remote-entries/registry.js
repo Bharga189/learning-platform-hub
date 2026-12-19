@@ -12,6 +12,7 @@ import microservicesEntry from './microservices/platform-entry.js';
 import designPatternsEntry from './design-patterns/platform-entry.js';
 import talendEntry from './talend/platform-entry.js';
 import databricksEntry from './databricks/platform-entry.js';
+import kubernetesEntry from './kubernetes/platform-entry.js';
 
 export const remoteEntries = {
   etl: () => Promise.resolve({ default: etlEntry }),
@@ -24,4 +25,5 @@ export const remoteEntries = {
   'design-patterns': () => Promise.resolve({ default: designPatternsEntry }),
   talend: () => Promise.resolve({ default: talendEntry }),
   databricks: () => Promise.resolve({ default: databricksEntry }),
+  kubernetes: () => Promise.resolve({ default: kubernetesEntry }),
 };

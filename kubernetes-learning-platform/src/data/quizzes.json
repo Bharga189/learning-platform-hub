@@ -1,0 +1,408 @@
+{
+  "meta": {
+    "topic": "Kubernetes",
+    "slug": "kubernetes"
+  },
+  "quizzes": [
+    {
+      "id": "q-basic",
+      "tier": "basic",
+      "title": "Basic Tier Check",
+      "moduleIds": [
+        "b1-what-is-kubernetes",
+        "b2-pods-deployments-and-replicasets",
+        "b3-services-dns-and-exposing-apps",
+        "b4-configmaps-secrets-and-kubectl"
+      ],
+      "questions": [
+        {
+          "id": "q-basic-1",
+          "type": "mcq",
+          "prompt": "What does `kubectl apply -f web.yaml` do?",
+          "options": [
+            "It starts the containers directly on your laptop",
+            "It sends the desired objects in the file to the API server",
+            "It reads the live cluster and writes the result back to the file",
+            "It only validates the YAML and prints errors"
+          ],
+          "answerIndex": 1,
+          "explanation": "`apply` sends the objects to the API server, which authenticates the request, validates the objects, and saves them in etcd. Controllers then act on the stored goal.",
+          "difficulty": "easy",
+          "tags": [
+            "kubectl",
+            "apply"
+          ]
+        },
+        {
+          "id": "q-basic-2",
+          "type": "mcq",
+          "prompt": "Which controller keeps a fixed number of identical Pods running?",
+          "options": [
+            "Service",
+            "ReplicaSet",
+            "ConfigMap",
+            "PodDisruptionBudget"
+          ],
+          "answerIndex": 1,
+          "explanation": "A ReplicaSet adds or removes Pods to match its desired replica count. A Deployment creates ReplicaSets to manage rollouts on top of that.",
+          "difficulty": "easy",
+          "tags": [
+            "workloads",
+            "replicaset"
+          ]
+        },
+        {
+          "id": "q-basic-3",
+          "type": "code-output",
+          "prompt": "A Deployment has `replicas: 3`, `maxSurge: 1`, and `maxUnavailable: 0`. You change the image to a new version. What is the largest number of Pods that can exist at the same time during the rollout?",
+          "options": [
+            "3",
+            "4",
+            "5",
+            "6"
+          ],
+          "answerIndex": 1,
+          "explanation": "`maxSurge: 1` allows one extra Pod above the desired three. `maxUnavailable: 0` keeps the Pod count from going below three. So three old or ready Pods plus one new Pod gives a peak of four.",
+          "difficulty": "medium",
+          "tags": [
+            "deployment",
+            "rollout"
+          ]
+        },
+        {
+          "id": "q-basic-4",
+          "type": "scenario",
+          "prompt": "You create a Service with selector `app: web`. Requests to the Service time out. `kubectl get endpointslices` shows no addresses. What should you check first?",
+          "options": [
+            "Restart CoreDNS and wait five minutes",
+            "Compare the Service selector with the Pod labels using `kubectl get pods --show-labels`",
+            "Change the Service type to LoadBalancer",
+            "Delete and recreate the Deployment with more replicas"
+          ],
+          "answerIndex": 1,
+          "explanation": "A Service with no matching Pod labels has no endpoints, so there is nowhere to send traffic. Compare the selector with the Pod labels first. Only after the labels match should you look at networking.",
+          "difficulty": "medium",
+          "tags": [
+            "services",
+            "troubleshooting"
+          ]
+        },
+        {
+          "id": "q-basic-5",
+          "type": "mcq",
+          "prompt": "Which statement about a Kubernetes Secret is true?",
+          "options": [
+            "The API server encrypts its values automatically, so anyone who can read Secrets sees only ciphertext",
+            "Its values are base64-encoded and are readable by anyone allowed to read the Secret object",
+            "It can only be used as an environment variable, not as a mounted file",
+            "It is stored only in the kubelet memory and never in etcd"
+          ],
+          "answerIndex": 1,
+          "explanation": "Base64 is an encoding, not encryption. Anyone with read access to the Secret object can decode the value. Encrypt etcd at rest and limit who can read Secrets.",
+          "difficulty": "medium",
+          "tags": [
+            "secrets",
+            "security"
+          ]
+        },
+        {
+          "id": "q-basic-6",
+          "type": "mcq",
+          "prompt": "A Pod in namespace `shop` must call the Service `api` in namespace `billing`. Which URL name works from any namespace?",
+          "options": [
+            "http://api",
+            "http://api.shop",
+            "http://api.billing.svc.cluster.local",
+            "http://billing.api"
+          ],
+          "answerIndex": 2,
+          "explanation": "Short names resolve inside the same namespace. Across namespaces, use `service.namespace.svc.cluster.local`. The namespace `billing` comes before the service name in the pattern `<service>.<namespace>`.",
+          "difficulty": "easy",
+          "tags": [
+            "dns",
+            "services"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "q-advanced",
+      "tier": "advanced",
+      "title": "Advanced Tier Check",
+      "moduleIds": [
+        "a1-scheduling-probes-and-resources",
+        "a2-ingress-gateway-and-tls",
+        "a3-rbac-serviceaccounts-and-network-policies",
+        "a4-delivery-gitops-and-observability"
+      ],
+      "questions": [
+        {
+          "id": "q-advanced-1",
+          "type": "code-output",
+          "prompt": "A Pod stays `Pending`. Its event says: `0/3 nodes are available: 3 Insufficient cpu`. What does this mean?",
+          "options": [
+            "The image cannot be pulled because the registry is down",
+            "No node has enough unreserved CPU to satisfy the Pod's request",
+            "The Pod's liveness probe failed on every node",
+            "A NetworkPolicy is blocking the kubelet from starting the Pod"
+          ],
+          "answerIndex": 1,
+          "explanation": "The scheduler adds up the CPU requests of Pods on each node. `Insufficient cpu` means no node has that much unreserved CPU left. Reduce the request or add capacity.",
+          "difficulty": "medium",
+          "tags": [
+            "scheduling",
+            "resources"
+          ]
+        },
+        {
+          "id": "q-advanced-2",
+          "type": "scenario",
+          "prompt": "During a database outage, every API Pod enters CrashLoopBackOff at once. Each Pod has a liveness probe that pings the database. What is the best fix?",
+          "options": [
+            "Increase the liveness probe failure threshold to 30",
+            "Raise the CPU limit on the API Pods",
+            "Keep liveness for the process itself and move the database check to a readiness probe",
+            "Remove the Deployment and run one Pod by hand"
+          ],
+          "answerIndex": 2,
+          "explanation": "A failing liveness probe restarts the container, which fixes nothing when a dependency is down and makes recovery slower. A readiness probe removes the Pod from service endpoints while it stays running and reconnects when the database returns.",
+          "difficulty": "medium",
+          "tags": [
+            "probes",
+            "reliability"
+          ]
+        },
+        {
+          "id": "q-advanced-3",
+          "type": "code-output",
+          "prompt": "A container has `requests: cpu 100m, memory 128Mi` and `limits: cpu 500m, memory 512Mi`. Which QoS class does the Pod get?",
+          "options": [
+            "Guaranteed",
+            "Burstable",
+            "BestEffort",
+            "SystemNode"
+          ],
+          "answerIndex": 1,
+          "explanation": "Requests are set but do not equal limits, so the class is Burstable. BestEffort has neither. Guaranteed requires requests equal to limits on every container.",
+          "difficulty": "medium",
+          "tags": [
+            "resources",
+            "qos"
+          ]
+        },
+        {
+          "id": "q-advanced-4",
+          "type": "mcq",
+          "prompt": "In the Gateway API, which object does an application team usually own to route its host and paths to Services?",
+          "options": [
+            "GatewayClass",
+            "Gateway",
+            "HTTPRoute",
+            "IngressClass"
+          ],
+          "answerIndex": 2,
+          "explanation": "The platform team owns the GatewayClass and the Gateway. The application team attaches an HTTPRoute to the Gateway to define its own host, paths, and backend Services.",
+          "difficulty": "medium",
+          "tags": [
+            "gateway-api",
+            "ingress"
+          ]
+        },
+        {
+          "id": "q-advanced-5",
+          "type": "scenario",
+          "prompt": "A Pod in namespace `shop` needs to list Pods only in `shop`. An engineer creates a RoleBinding that grants the built-in `cluster-admin` ClusterRole to the Pod's ServiceAccount. What is the main problem?",
+          "options": [
+            "RoleBinding cannot reference ClusterRole, so the command fails",
+            "The ServiceAccount can now do anything in the whole cluster, far beyond listing Pods in one namespace",
+            "ServiceAccounts cannot be subjects of RoleBindings",
+            "Nothing is wrong; this is the least-privilege design"
+          ],
+          "answerIndex": 1,
+          "explanation": "A RoleBinding can reference a ClusterRole, which makes this worse: the binding grants cluster-admin permissions only in the shop namespace, but those permissions include full control of every resource there. Grant a Role with only `get` and `list` on `pods` instead.",
+          "difficulty": "hard",
+          "tags": [
+            "rbac",
+            "least-privilege"
+          ]
+        },
+        {
+          "id": "q-advanced-6",
+          "type": "code-output",
+          "prompt": "A Deployment has `replicas: 4`, `maxSurge: 1`, `maxUnavailable: 0`, and a new image whose Pods never pass their readiness probe. After `progressDeadlineSeconds`, what do you see?",
+          "options": [
+            "Zero Pods running, because Kubernetes deletes the old ReplicaSet at once",
+            "Four old Pods still ready, plus one or more not-ready new Pods, and Progressing=False",
+            "The Deployment is deleted automatically",
+            "Eight Pods running, because both ReplicaSets keep scaling"
+          ],
+          "answerIndex": 1,
+          "explanation": "The rollout pauses because the new Pod never becomes ready. maxUnavailable 0 keeps the old Pods serving. The Deployment reports Progressing=False with reason ProgressDeadlineExceeded until you fix the image or run `kubectl rollout undo`.",
+          "difficulty": "medium",
+          "tags": [
+            "rollout",
+            "delivery"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "q-deep",
+      "tier": "deep",
+      "title": "Deep Tier Check",
+      "moduleIds": [
+        "d1-control-plane-etcd-and-controller-internals",
+        "d2-pod-networking-cni-and-service-routing",
+        "d3-kubelet-cri-cgroups-and-storage-internals",
+        "d4-crds-controllers-and-admission-extensions",
+        "d5-cluster-upgrades-and-version-skew"
+      ],
+      "questions": [
+        {
+          "id": "q-deep-1",
+          "type": "mcq",
+          "prompt": "A control plane runs three etcd members. How many members can fail while the cluster still accepts writes?",
+          "options": [
+            "Zero",
+            "One",
+            "Two",
+            "All three, because etcd is read-only on failure"
+          ],
+          "answerIndex": 1,
+          "explanation": "Raft needs a majority to commit a write. Three members have a quorum of two, so one can fail. Two members have a quorum of two, so they tolerate zero failures.",
+          "difficulty": "medium",
+          "tags": [
+            "etcd",
+            "quorum"
+          ]
+        },
+        {
+          "id": "q-deep-2",
+          "type": "code-output",
+          "prompt": "Two controllers read the same Deployment at `resourceVersion: 48120`. Controller A patches it and succeeds. Then controller B sends a patch that also says `resourceVersion: 48120`. What does the API server return?",
+          "options": [
+            "200 OK, and B's patch silently overwrites A's change",
+            "409 Conflict, because the object changed since B read it",
+            "404 Not Found, because the Deployment no longer exists",
+            "500 Internal Server Error, because etcd is unavailable"
+          ],
+          "answerIndex": 1,
+          "explanation": "The API server compares the resourceVersion in the write with the stored one. If they differ, it returns 409 Conflict. The controller must read the object again and retry. This optimistic concurrency check prevents lost updates.",
+          "difficulty": "hard",
+          "tags": [
+            "apiserver",
+            "concurrency"
+          ]
+        },
+        {
+          "id": "q-deep-3",
+          "type": "scenario",
+          "prompt": "A custom controller reconciles by reading fields from the watch event and does nothing on resync. A watch connection drops for two minutes during a network fault. What is the likely result?",
+          "options": [
+            "No problem, because watches never miss events after reconnect",
+            "Some changes made during the gap are never reconciled, so the cluster drifts from the desired state",
+            "etcd rolls back the changes automatically",
+            "The Deployment controller re-creates the custom resources for the operator"
+          ],
+          "answerIndex": 1,
+          "explanation": "Level-triggered controllers should reconcile from the current state of the object, not from the event payload. When events are missed, a periodic resync or relist that calls reconcile fixes drift. Reading only the event payload makes the controller edge-triggered and fragile.",
+          "difficulty": "hard",
+          "tags": [
+            "controllers",
+            "reliability"
+          ]
+        },
+        {
+          "id": "q-deep-4",
+          "type": "code-output",
+          "prompt": "A container has a memory limit of 256Mi. Its log shows steady growth, then the Pod restarts with `Reason: OOMKilled` and exit code 137. What happened?",
+          "options": [
+            "The CPU quota throttled the container until it timed out",
+            "The container crossed `memory.max` and the kernel OOM killer stopped it",
+            "The readiness probe failed three times and restarted the container",
+            "The node ran out of disk space and the image was garbage-collected"
+          ],
+          "answerIndex": 1,
+          "explanation": "cgroups v2 enforces memory limits strictly. Crossing `memory.max` triggers the kernel OOM killer, which kills the process with signal 9, reported as exit code 137. CPU limits only throttle; they do not kill the container.",
+          "difficulty": "medium",
+          "tags": [
+            "cgroups",
+            "oomkilled"
+          ]
+        },
+        {
+          "id": "q-deep-5",
+          "type": "scenario",
+          "prompt": "You apply a new CustomResourceDefinition for `Shop`, then apply a `Shop` object. `kubectl get shops` shows the object, but no Pods or Deployments appear. What is missing?",
+          "options": [
+            "A conversion webhook for version v1",
+            "A controller or operator that watches Shop objects and creates the child resources",
+            "A NetworkPolicy that allows the API server to reach the operator",
+            "The object must be cluster-scoped before anything can act on it"
+          ],
+          "answerIndex": 1,
+          "explanation": "A CRD only registers a type and stores objects. It adds no behavior. A controller must watch Shop objects and reconcile them into Deployments, Services, and status fields. That controller is the operator.",
+          "difficulty": "medium",
+          "tags": [
+            "crds",
+            "operators"
+          ]
+        },
+        {
+          "id": "q-deep-6",
+          "type": "mcq",
+          "prompt": "In the common iptables kube-proxy mode, which chain selects one backend Pod for a packet sent to a Service IP?",
+          "options": [
+            "KUBE-SERVICES only",
+            "KUBE-SVC-* after KUBE-SERVICES matches the Service IP",
+            "KUBE-POSTROUTING",
+            "The CNI plugin bridge directly"
+          ],
+          "answerIndex": 1,
+          "explanation": "KUBE-SERVICES matches the destination Service IP and jumps to the KUBE-SVC chain for that Service. KUBE-SVC picks one KUBE-SEP endpoint chain with probability weights. KUBE-SEP then applies DNAT to rewrite the destination to the Pod IP.",
+          "difficulty": "hard",
+          "tags": [
+            "networking",
+            "kube-proxy"
+          ]
+        },
+        {
+          "id": "q-deep-7",
+          "type": "mcq",
+          "prompt": "The kube-apiserver runs at 1.37. Which kubelet versions does the version skew policy support?",
+          "options": [
+            "1.37 only",
+            "1.37 and 1.36",
+            "1.37, 1.36, 1.35, and 1.34",
+            "1.38, 1.37, and 1.36"
+          ],
+          "answerIndex": 2,
+          "explanation": "A kubelet must not be newer than kube-apiserver, and it may be up to three minor versions older. With kube-apiserver at 1.37, the supported kubelets are 1.37, 1.36, 1.35, and 1.34.",
+          "difficulty": "medium",
+          "tags": [
+            "upgrades",
+            "version-skew"
+          ]
+        },
+        {
+          "id": "q-deep-8",
+          "type": "scenario",
+          "prompt": "A cluster runs kube-apiserver at 1.36 and two worker kubelets at 1.33. The team wants to upgrade the control plane to 1.37. What must they do first?",
+          "options": [
+            "Nothing; kubelets may be any number of minor versions behind the API server",
+            "Upgrade the workers' kubelets to at least 1.34, then upgrade the control plane",
+            "Upgrade kubectl to 1.38 so it can reach the new API server",
+            "Delete the workers and join them again after the control plane reaches 1.37"
+          ],
+          "answerIndex": 1,
+          "explanation": "At 1.36, kubelets at 1.33 are exactly three minor versions behind, which is allowed. Once kube-apiserver moves to 1.37, kubelets may be at most three minor versions older, so the minimum is 1.34. Upgrade the kubelets before the control plane, or the cluster breaks the skew policy.",
+          "difficulty": "hard",
+          "tags": [
+            "upgrades",
+            "version-skew"
+          ]
+        }
+      ]
+    }
+  ]
+}
